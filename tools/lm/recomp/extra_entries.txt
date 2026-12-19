@@ -1,0 +1,5 @@
+# Entry points static analysis cannot find (reached only through pointers computed at run
+# time), from the recompiled build's "JIT entries" log line (src/core/arm/lm_aot/arm_aot.cpp).
+# One address per line; an odd address is Thumb code.
+# The Legend of Zelda: A Link Between Worlds (USA): none yet. A player's own sessions add those they reach for their
+# next build (build_module.py --extra, from user/lm/recomp-jit-entries-core-native.txt).
