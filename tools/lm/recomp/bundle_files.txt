@@ -9,8 +9,6 @@ tools/lm/recomp/emit_thumb.py
 tools/lm/recomp/extra_entries.txt
 tools/lm/recomp/generate.py
 tools/lm/recomp/patchable.txt
-tools/lm/recomp/release_map_europe.inc
-tools/lm/recomp/release_map_japan.inc
 tools/lm/recomp/ticks.cpp
 src/common/common_types.h
 src/common/string_literal.h

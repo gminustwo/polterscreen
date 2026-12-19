@@ -55,6 +55,8 @@ void input_pad_stick(int x, int y);             /* -32768..32767, y up positive 
 void input_pad_rstick(int x, int y);            /* the right stick, the same: the D-pad under the option below */
 void input_set_right_stick_dpad(int on);        /* the Aeion abilities (D-pad) on the right stick, the pad's D-pad the circle pad */
 int input_right_stick_dpad(void);
+double lm_test_clock(double t0);   /* tests: seconds since t0, or since the quick load (PWR_TEST_FROM_LOAD) */
+void input_cpp(float *x, float *y, int *zl, int *zr);   /* the Circle Pad Pro's: the right stick (-1..1, y up) and ZL, ZR (ir.c) */
 void input_touch(int down, int x, int y);       /* bottom-screen pixel coordinates */
 void input_mouse(int fire, int aim, float x, float y);   /* the mouse in play: Shoot, and Free Aim toward (x, y) (unit, y up) */
 void input_update(void);                        /* once per VBlank */

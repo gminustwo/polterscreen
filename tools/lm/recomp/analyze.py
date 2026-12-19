@@ -395,16 +395,6 @@ class Analyzer:
         return count, total
 
     extra_files = []  # more entry lists, e.g. user/lm/recomp-jit-entries-core0.txt
-    # The North American game's address -> this program's (None: it has none), for the lists beside this script, which
-    # name the North American game's (build_module.py sets it for the Japanese game: release_map.py); None: the same
-    translate = None
-
-    def here(self, value):
-        """An address from the lists beside this script, in this program (odd for Thumb); None when it has none."""
-        if self.translate is None:
-            return value
-        moved = self.translate(value & ~1)
-        return None if moved is None else moved | (value & 1)
 
     def extra_entries(self):
         """Entry points found at run time: extra_entries.txt beside this script, and any
@@ -419,10 +409,6 @@ class Analyzer:
                 line = line.split('#')[0].strip()
                 if line:
                     value = int(line.split()[0], 0)
-                    if path == shipped:
-                        value = self.here(value)
-                        if value is None:
-                            continue
                     out.append((value & ~1, bool(value & 1)))
         return out
 

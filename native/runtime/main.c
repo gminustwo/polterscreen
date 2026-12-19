@@ -31,6 +31,8 @@
 #include "dump.h"
 #include "release.h"
 #include "input.h"
+#include "motion.h"
+#include "ir.h"
 #include "log.h"
 #include "lm/lm.h"
 #include "recomp_saves/recomp_saves_c.h"
@@ -1158,9 +1160,11 @@ int main(int argc, char **argv) {
                 const double late = now_s() - next;
                 k_vblank_mark((uint64_t)(step * 1e9), late > 0 ? (uint64_t)(late * 1e9) : 0);
                 if (late > 0 && late < 0.25) g_main_tick_late_ns += (uint64_t)(late * 1e9);   /* (gsp.c: frames that missed their VBlank) */
+                motion_update(step);   /* the gyroscope and the accelerometer (motion.c) */
                 gsp_vblank();
             }
         }
+        ir_tick(now_s());   /* the Circle Pad Pro's reports (ir.c) */
         pt2 = now_s();
         stage_set(STAGE_MAIN, "applying the cheats and the camera");
         lm_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (lm/cheats.cpp) */

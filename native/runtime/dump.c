@@ -234,13 +234,13 @@ int dump_ncch(DumpFile *d, uint8_t h[0x200], uint64_t *ncch_offset, int *plain) 
 }
 
 int g_release = LM_USA;
-/* A Link Between Worlds: the North American, European and Japanese programs */
-static const uint64_t programs[LM_RELEASES] = { 0x00040000000EC300ull, 0x00040000000EC400ull, 0x00040000000EC200ull };
+/* Luigi's Mansion (2018): the North American program */
+static const uint64_t programs[LM_RELEASES] = { 0x00040000001D1900ull };
 int dump_release_of(uint64_t program) {
     for (int r = 0; r < LM_RELEASES; r++) if (programs[r] == program) return r;
     return -1;
 }
-const char *dump_release_name(int r) { return r == LM_USA ? "USA" : r == LM_EUROPE ? "Europe" : r == LM_JAPAN ? "Japan" : "?"; }
+const char *dump_release_name(int r) { return r == LM_USA ? "USA" : "?"; }
 uint64_t dump_release_program(int r) { return r >= 0 && r < LM_RELEASES ? programs[r] : 0; }
 
 /* ---- SHA-256 (FIPS 180-4) ---- */

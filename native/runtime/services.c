@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include "kernel.h"
 #include "input.h"
+#include "motion.h"
 #include "state.h"
 #include "lm/lm.h"
 #include "dump.h"
@@ -178,6 +179,9 @@ static void library_applet_start(uint32_t appid, uint32_t buf, uint32_t size, ui
     fprintf(stderr, "apt: library applet %#x started and closed (%u bytes back)\n", appid, size_back);
 }
 
+/* The console the game asks about: an original 3DS, or a New one (PWR_NEW_3DS=1) */
+static int new_3ds(void) { static int v = -1; if (v < 0) { const char *e = getenv("PWR_NEW_3DS"); v = e ? atoi(e) != 0 : 0; } return v; }
+
 static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
     (void)t; (void)s;
     uint32_t id = cmd[0] >> 16;
@@ -265,6 +269,9 @@ static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
     case 0x4B: cmd[0] = HDR(0x4B, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;         /* AppletUtility */
     case 0x3E: cmd[0] = HDR(0x3E, 1, 0); cmd[1] = RES_OK; return;                     /* ReplySleepQuery */
     case 0x3F: cmd[0] = HDR(0x3F, 1, 0); cmd[1] = RES_OK; return;                     /* ReplySleepNotificationComplete */
+    case 0x55: cmd[0] = HDR(0x55, 1, 0); cmd[1] = RES_OK; return;                     /* SetApplicationCpuTimeLimit... (the system's share of core 1) */
+    case 0x101: cmd[0] = HDR(0x101, 2, 0); cmd[1] = RES_OK; cmd[2] = (uint32_t)new_3ds(); return;   /* CheckNew3DSApp */
+    case 0x102: cmd[0] = HDR(0x102, 2, 0); cmd[1] = RES_OK; cmd[2] = (uint32_t)new_3ds(); return;   /* CheckNew3DS */
     default: unhandled("APT:U", cmd);
     }
 }
@@ -350,13 +357,13 @@ static void hid_handle(KThread *t, uint32_t *cmd, KObject *s) {
             KObject *m = k_alloc(KO_SHMEM); m->size = 0x2B0; handles[0] = k_new_handle(m);
             for (int i = 1; i < 6; i++) { KObject *e = k_alloc(KO_EVENT); e->reset_type = 0; handles[i] = k_new_handle(e); }
             input_bind(m, k_obj(handles[1]));
+            motion_bind(m, k_obj(handles[3]), k_obj(handles[4]));
         }
         cmd[0] = HDR(0xA, 1, 7); cmd[1] = RES_OK; cmd[2] = 0x14000000;
         for (int i = 0; i < 6; i++) cmd[3 + i] = handles[i];
         return;
     }
-    /* EnableAccelerometer/DisableAccelerometer/EnableGyroscopeLow/... */
-    if (id >= 0x11 && id <= 0x16) { cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK; return; }
+    if (motion_command(cmd)) return;   /* EnableAccelerometer, EnableGyroscopeLow, its calibration... (motion.c) */
     unhandled("hid:USER", cmd);
 }
 
@@ -366,19 +373,11 @@ static void event_reply(uint32_t *cmd, uint32_t *cache) {
     cmd[0] = HDR(cmd[0] >> 16, 1, 2); cmd[1] = RES_OK; cmd[2] = 0; cmd[3] = *cache;
 }
 
-/* ---- ir:USER: the Circle Pad Pro, which is never connected ---- */
-static uint32_t ir_ev[3], nfc_ev[2];
-static void ir_handle(KThread *t, uint32_t *cmd, KObject *s) {
-    (void)t; (void)s;
-    uint32_t *ev = ir_ev;
-    uint32_t id = cmd[0] >> 16;
-    switch (id) {
-    case 0x0A: case 0x0B: case 0x0C: event_reply(cmd, &ev[id - 0x0A]); return;   /* Get{Receive,Send,ConnectionStatus}Event */
-    default: unhandled("ir:USER", cmd);
-    }
-}
+/* ir:USER: the Circle Pad Pro, which is always connected (ir.c) */
+void ir_user_handle(KThread *t, uint32_t *cmd, KObject *s);
 
 /* ---- nfc:u: amiibo; no tag is ever in range ---- */
+static uint32_t nfc_ev[2];
 static void nfc_handle(KThread *t, uint32_t *cmd, KObject *s) {
     (void)t; (void)s;
     uint32_t *ev = nfc_ev;
@@ -410,7 +409,7 @@ static const Service services[] = {
     { "cfg:s", cfg_handle },
     { "cfg:i", cfg_handle },
     { "ndm:u", generic_handle },
-    { "ir:USER", ir_handle },
+    { "ir:USER", ir_user_handle },
     { "nfc:u", nfc_handle },
     { "ptm:u", generic_handle },
     { "ac:u", generic_handle },
@@ -418,8 +417,12 @@ static const Service services[] = {
     { "cecd:u", generic_handle },
     { "boss:U", generic_handle },
     { "soc:U", soc_handle },
-    /* the rest of Super Mario 3D Land's ExHeader service list: answered with success and no outputs (generic_handle)
+    /* the rest of the game's ExHeader service list: answered with success and no outputs (generic_handle)
        until the game needs more of one (it asks srv: for each at the start, and a missing one ends in svcBreak) */
+    { "act:u", generic_handle },
+    { "am:app", generic_handle },
+    { "nim:aoc", generic_handle },
+    { "qtm:u", generic_handle },
     { "cam:u", generic_handle },
     { "dlp:FKCL", generic_handle },
     { "dlp:SRVR", generic_handle },
@@ -444,10 +447,13 @@ const Service *svc_find(const char *name) {
 
 /* ---- save states: the services' handles (numbers: the handle table is saved as it is) ---- */
 void services_state_save(SBuf *b) {
-    SB(b, apt); sb_put(b, hid_handles, sizeof hid_handles); sb_put(b, ir_ev, sizeof ir_ev); sb_put(b, nfc_ev, sizeof nfc_ev);
+    SB(b, apt); sb_put(b, hid_handles, sizeof hid_handles); sb_put(b, nfc_ev, sizeof nfc_ev);
 }
 void services_state_load(SRd *r) {
-    SR(r, apt); sr_get(r, hid_handles, sizeof hid_handles); sr_get(r, ir_ev, sizeof ir_ev); sr_get(r, nfc_ev, sizeof nfc_ev);
-    if (hid_handles[0]) input_bind(k_obj(hid_handles[0]), k_obj(hid_handles[1]));   /* input.c writes the pads there */
+    SR(r, apt); sr_get(r, hid_handles, sizeof hid_handles); sr_get(r, nfc_ev, sizeof nfc_ev);
+    if (hid_handles[0]) {   /* (input.c and motion.c write there) */
+        input_bind(k_obj(hid_handles[0]), k_obj(hid_handles[1]));
+        motion_bind(k_obj(hid_handles[0]), k_obj(hid_handles[3]), k_obj(hid_handles[4]));
+    }
     soc_state_loaded();
 }

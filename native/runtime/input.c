@@ -132,6 +132,7 @@ static int dpad_circle(int button) {   /* the circle pad direction a pad's D-pad
     return -1;
 }
 static int rs_x, rs_y;
+static int stick_dead;   /* (below) */
 void input_pad_rstick(int x, int y) {
     const int ax = abs(x), ay = abs(y), m = ax > ay ? ax : ay;
     pthread_mutex_lock(&I);
@@ -140,6 +141,18 @@ void input_pad_rstick(int x, int y) {
     if (rstick_dpad && m >= (rstick_bits ? 11000 : 16000))   /* past half way; let go under a third */
         bit = ax > ay ? (x > 0 ? B_RIGHT : B_LEFT) : (y > 0 ? B_UP : B_DOWN);
     rstick_bits = bit;
+    pthread_mutex_unlock(&I);
+}
+/* The Circle Pad Pro's report (ir.c), the game's second stick: the right stick past its dead zone (round, the rest of its
+   travel over the whole range), and ZL and ZR as the buttons bound to them are held */
+void input_cpp(float *x, float *y, int *zl, int *zr) {
+    pthread_mutex_lock(&I);
+    const float fx = rs_x / 32767.f, fy = rs_y / 32767.f, r = sqrtf(fx * fx + fy * fy), dead = stick_dead / 100.f;
+    float k = r > dead && r > 0 ? (r - dead) / (1.f - dead) / r : 0.f;
+    if (r * k > 1.f) k = 1.f / r;
+    *x = fx * k; *y = fy * k;
+    const uint32_t b = keys | keys_second | pad_keys;
+    *zl = (b & B_ZL) != 0; *zr = (b & B_ZR) != 0;
     pthread_mutex_unlock(&I);
 }
 int input_pad_control_now(int button) {

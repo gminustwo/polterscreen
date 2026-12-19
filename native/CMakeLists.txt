@@ -212,7 +212,7 @@ endif()
 
 set(LM_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
-  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
+  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/motion.c runtime/ir.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c runtime/steam_pads.c runtime/steam_controller.c
   runtime/lm/settings.cpp runtime/lm/patches.cpp runtime/lm/gx_trace.cpp runtime/lm/sound_fixes.cpp runtime/lm/screen.cpp runtime/lm/font_glyphs.cpp runtime/lm/cheats.cpp runtime/lm/camera_fov.cpp runtime/lm/draw_lists.cpp runtime/lm/glyphs.cpp runtime/lm/rumble_glue.cpp runtime/lm/neighbours.cpp runtime/lm/tunic_colors.cpp

@@ -1,13 +1,12 @@
 """Builds the recompiled code from the player's own dump into a library the game loads.
 
 The launcher runs this (Game tab, "Recompiled code"): any build of the port, the public one
-included, can then run A Link Between Worlds' code natively instead of on the JIT, while the package
+included, can then run Luigi's Mansion's code natively instead of on the JIT, while the package
 itself holds no code from the game. The steps, like Woohoo! Flight School's pipeline:
 
-  1. check    the dump: a decrypted A Link Between Worlds (USA, Europe or Japan) whose game code has
-              the SHA-256 the recompiler's tables were made for (patchable.txt, extra_entries.txt,
-              the port's patches; the European and Japanese games' through release_map_europe.inc
-              and release_map_japan.inc); anything else is refused
+  1. check    the dump: a decrypted Luigi's Mansion (Nintendo 3DS, USA) whose game code has the SHA-256
+              the recompiler's tables were made for (patchable.txt, extra_entries.txt, the
+              port's patches); anything else is refused
   2. extract  the decompressed ExeFS .code and the ExHeader (ctr.py)
   3. analyze  find the code and recompile it to C++ (analyze.py, generate.py), with the timing
               table built from the emulator's own ARM11 cycle model (ticks.cpp)
@@ -67,30 +66,10 @@ sys.path.insert(0, str(HERE))
 
 # The releases the recompiler's tables fit (patchable.txt, extra_entries.txt, the port's patches): by program id, the
 # release's name and the SHA-256 of its decompressed ExeFS .code. The tables name the North American game's addresses
-# (The Legend of Zelda: A Link Between Worlds, 2013); the European and Japanese games are other builds of the same code,
-# their addresses translated (release_map_europe.inc, release_map_japan.inc; release_map.py).
+# (Luigi's Mansion, Nintendo 3DS, 2018).
 RELEASES = {
-    '00040000000EC300': ('USA', 'f1fb7b5a601c89b8f7bd35b05c0ec5399e67af59ddd67ae0d36d91575ff7778f'),
-    '00040000000EC400': ('Europe', '3c9c605be4d0788702b11e4da2a17a7fa8552147d0800f2e3da5916fa2e98b5e'),
-    '00040000000EC200': ('Japan', 'ba7e08facfbff52e9f02ab2c2e7cb5948f5d5304d7edaedd3b38b2b603351cdd'),
+    '00040000001D1900': ('USA', '020d72b197ffa9e076045cc10b51d9a5a6ff012d802392295123195ec57bbb5e'),
 }
-MAPS = {'00040000000EC400': 'release_map_europe.inc', '00040000000EC200': 'release_map_japan.inc'}
-
-
-def translator(program_id):
-    """The North American game's address -> this release's (None: none), for the tables; None: the same addresses."""
-    if program_id not in MAPS:
-        return None
-    import bisect
-    import re
-    rows = [(int(a, 16), int(b, 16), int(c)) for a, b, c in re.findall(
-        r'\{0x([0-9A-F]+)u, 0x([0-9A-F]+)u, (-?\d+)\}', (HERE / MAPS[program_id]).read_text())]
-    starts = [r[0] for r in rows]
-
-    def translate(address):
-        i = bisect.bisect_right(starts, address) - 1
-        return address + rows[i][2] if i >= 0 and address < rows[i][1] else None
-    return translate
 
 
 STEPS = 5
@@ -304,14 +283,14 @@ def check_dump(dump):
     except (OSError, struct.error) as error:
         raise BuildError('The dump could not be read (%s).' % error)
     if layout['program_id'] not in RELEASES:
-        raise BuildError('This is not The Legend of Zelda: A Link Between Worlds (USA, Europe or Japan): program %s.' %
+        raise BuildError("This is not Luigi's Mansion for the Nintendo 3DS (USA): program %s." %
                          layout['program_id'])
     name, expected = RELEASES[layout['program_id']]
     digest = hashlib.sha256(code).hexdigest()
     if digest != expected:
         raise BuildError('This dump\'s game code is not the version of the %s release the recompiler supports '
                          '(SHA-256 %s...). A modified or damaged dump?' % (name, digest[:16]))
-    log('The Legend of Zelda: A Link Between Worlds, the %s release (program %s)' % (name, layout['program_id']))
+    log("Luigi's Mansion, the %s release (program %s)" % (name, layout['program_id']))
     return code, exheader, layout
 
 
@@ -330,7 +309,6 @@ def generate_code(work, code, exheader, layout, extras, compiler):
     write_if_changed(inputs / 'layout.json', json.dumps(layout, indent=2).encode())
     an = analyze.Analyzer(code, layout)
     an.extra_files = [str(p) for p in extras]
-    an.translate = translator(layout['program_id'])
     log('Analyzing the code...')
     an.run()
     log('Building the timing table...')
