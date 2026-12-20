@@ -159,16 +159,24 @@ Panel panel_now{}, panel_shown{};
 // bars under it, without its own backgrounds: the top part's fills the view.
 struct Deck { std::string_view layout; float scale, y; };   // y: the middle, in the view's pixels up from its own
 constexpr Deck Decks[] = {
-    {"Tl_FileSelect_T", .70f, 48.f}, {"Tl_Option_T", .56f, 56.f}, {"Cm_Save_T", .62f, 52.f}, {"Cm_Pose_T", .56f, 50.f},
+    {"Tl_Title_T", .54f, 54.f}, {"Tl_FileSelect_T", .70f, 48.f}, {"Tl_Option_T", .56f, 56.f}, {"Cm_Save_T", .62f, 52.f}, {"Cm_Pose_T", .56f, 50.f},
 };
-// A pane of a layout moved (x, y up, in its parent's pixels) and scaled about its own middle; scale 0: not drawn
-struct Part { std::string_view layout, pane; float x, y, scale; };
+// A pane of a layout moved (x, y up, in its parent's pixels) and scaled about its own middle; scale 0: not drawn. Under: the pane
+// above it, for a name the layout has more than once
+struct Part { std::string_view layout, pane; float x, y, scale; std::string_view under = {}; };
 constexpr Part Parts[] = {
-    {"Tl_Title_B", "I_TitleB_00", 0, 0, 0}, {"Tl_Title_B", "P_TitleButton_00", 0, -82, .55f}, {"Tl_Title_B", "P_eManual_00", 0, 0, 0}, {"Tl_Title_B", "T_Home_00", 0, 0, 0},
+    // the title: the copyright line at the view's bottom, "Press A" halfway between the logo and it, its letters as tall as the
+    // whole line, from its capitals down to the tails of its "p" and "y" (its bubble keeps its size)
+    {"Tl_Title_T", "T_Copyright_00", 0, -205, 1},
+    {"Tl_Title_B", "I_TitleB_00", 0, 0, 0}, {"Tl_Title_B", "P_TitleButton_00", 0, -47.5f, .55f}, {"Tl_Title_B", "T_Start_00", 0, 0, 1.2f}, {"Tl_Title_B", "P_eManual_00", 0, 0, 0}, {"Tl_Title_B", "T_Home_00", 0, 0, 0},
     {"Cm_FileSelect_B", "P_MansionBG_00", 0, 0, 0}, {"Cm_FileSelect_B", "I_BG_01", 0, 0, 0}, {"Cm_FileSelect_B", "N_BGSmog_00", 0, 0, 0},
     {"Cm_FileSelect_B", "N_BGSmog_01", 0, 0, 0}, {"Cm_FileSelect_B", "P_MansionAdd_00", 0, 0, 0}, {"Cm_FileSelect_B", "P_MansionAdd_01", 0, 0, 0},
     {"Cm_FileSelect_B", "N_Info_03", 0, -59, .45f}, {"Cm_FileSelect_B", "N_Description_00", -117 * .55f, -59 - 109 * .55f, .45f},
     {"Cm_FileSelect_B", "N_ButtonOp_00", 0, -6, .62f},
+    // ("B Back" and "A Confirm" without the boxes behind them)
+    {"Cm_FileSelect_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Cm_FileSelect_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
+    {"Cm_FileSelect_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Cm_FileSelect_B", "W_Button_00", 0, 0, 0, "P_ButtonDecade_00"},
+    {"Cm_FileSelect_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonDecade_00"}, {"Cm_FileSelect_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonDecade_00"},
     {"Cm_Save_T", "W_BG_04_LT_03", 0, 0, 0}, {"Cm_Save_T", "W_BG_04_LT_00", 0, 0, 0}, {"Cm_Save_T", "W_BG_04_LT_01", 0, 0, 0},
     {"Cm_Save_T", "W_BG_04_LT_02", 0, 0, 0}, {"Cm_Save_T", "I_Smog_00", 0, 0, 0}, {"Cm_Save_T", "I_Smog_01", 0, 0, 0},
     {"Cm_Achievement_B", "P_MansionBG_00", 0, 0, 0}, {"Cm_Achievement_B", "W_BG_04_LT_04", 0, 0, 0}, {"Cm_Achievement_B", "W_BG_04_LT_05", 0, 0, 0},
@@ -261,7 +269,8 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
         if (part.layout != name) continue;
-        const uint32_t p = Find(view, part.pane);
+        int left = 2000;
+        const uint32_t p = Find(part.under.empty() ? view + Root : Find(view, part.under), Hash(part.pane), left);
         if (!p) continue;
         if (part.scale == 0.f) { Hide(p); continue; }
         Set(p + X, Rf(p + X) + part.x); Set(p + Y, Rf(p + Y) + part.y);
