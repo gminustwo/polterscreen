@@ -811,8 +811,7 @@ void IndexPackages() {
             FileMetadata m{};
             std::memcpy(&m, files.data() + f, sizeof m);
             const std::string name = name_of(files, f + sizeof m, m.name_length);
-            // an area's stage (the scene): A Link Between Worlds' World/Byaml/<area>_stage.byaml
-            const bool pkg = t.path == "World/Byaml/" && name.size() > 12 && name.compare(name.size() - 12, 12, "_stage.byaml") == 0;
+            const bool pkg = name.size() > 4 && name.compare(name.size() - 4, 4, ".gar") == 0;   // (the scene: screen.cpp lm_scene_note)
             if (m.file_data_length)   // an empty file shares its offset with the next one: left out
                 packages.push_back({header.file_data_offset + m.file_data_offset, m.file_data_length, t.path + name, pkg});
             f = m.next_sibling_offset;

@@ -187,7 +187,6 @@ int video_fast_forward(void) {
     return on;
 }
 static int select_tap_button = -1;
-static int opt_free_look = 0;       /* right stick orbits the chase camera (freelook.c) */
 /* The Android app's game: a GPU driver the player installed (--gpu-driver=<its folder's name>, from the launcher's GPU
    driver; vk_load.c), else the system's. gpu_driver_off: it could not open the graphics, the system's opens them. */
 static char opt_gpu_driver[128];
@@ -201,7 +200,6 @@ SDL_bool lm_vk_surface(SDL_Window *win, VkInstance inst, VkSurfaceKHR *surf);
 #else
 #define vk_create_surface SDL_Vulkan_CreateSurface
 #endif
-static int opt_drawdist = 1;        /* draw distance multiplier (drawdist.c), read when the game starts */
 static int fs_last = 1;   /* the fullscreen mode F11 toggles to */
 static float opt_window_aspect = 16.f / 9.f;   /* the single layout's window when it opens ("21:9", "2.37") */
 static int opt_bottom_display;   /* the bottom screen on a second display (bottom_display): Android's bottom output below,
@@ -234,8 +232,6 @@ int video_option(const char *name, const char *value) {
     else if (!strcmp(name, "show_fps")) opt_fps = !strcmp(value, "1") || !strcmp(value, "on") || !strcmp(value, "true");   /* the overlay draws it, from the settings */
     else if (!strcmp(name, "vsync")) opt_vsync = !strcmp(value, "1") || !strcmp(value, "on") || !strcmp(value, "true");
     else if (!strcmp(name, "select_layout")) opt_select_layout = !strcmp(value, "settings") || !strcmp(value, "2") ? 2 : !strcmp(value, "1") || !strcmp(value, "on") || !strcmp(value, "true");
-    else if (!strcmp(name, "draw_distance")) { i = atoi(value); if (i < 1 || i > 4) return -1; opt_drawdist = i; drawdist_set(i); }
-    else if (!strcmp(name, "free_look")) { opt_free_look = !strcmp(value, "1") || !strcmp(value, "on") || !strcmp(value, "true"); freelook_enable(opt_free_look); }
     else if (!strcmp(name, "bottom_display")) opt_bottom_display = !strcmp(value, "1") || !strcmp(value, "on") || !strcmp(value, "true");
     else if (!strcmp(name, "bottom_swap")) opt_bottom_swap = !strcmp(value, "1") || !strcmp(value, "on") || !strcmp(value, "true");
     else if (!strcmp(name, "display")) { if (strlen(value) >= sizeof opt_display) return -1; snprintf(opt_display, sizeof opt_display, "%s", value); }
@@ -370,9 +366,9 @@ int video_bottom_shown(void) {
 /* the layout's canvas in 3DS pixels, scaled into the window by the aspect mode */
 static void layout_rects(int ww, int wh, Rect *top, Rect *bot) {
     if (effective_layout() == L_SINGLE) {   /* Samus Returns' 16:9 view; the bottom screen is a panel there only in menus */
-        float t[4], p[4]; lm_single_layout((float)ww, (float)wh, t, p);
+        float t[4]; lm_view_layout((float)ww, (float)wh, t);
         *top = (Rect){ t[0], t[1], t[2], t[3], 1 };
-        *bot = (Rect){ p[0], p[1], p[2], p[3], lm_panel_visible() };
+        *bot = (Rect){ 0, 0, 0, 0, 0 };
         return;
     }
     float cw, ch; Rect t = { 0, 0, TOP_W, SCR_H, 1 }, b = { 40, SCR_H, BOT_W, SCR_H, 1 };
@@ -440,11 +436,10 @@ static VkFormat target_fmt;
 static VkSampler smp_linear;
 static VkDescriptorSetLayout dsl;
 static VkPipelineLayout play;
-static VkPipeline pipe_present, pipe_easu, pipe_rcas, pipe_rgba, pipe_lm;   /* pipe_lm: Samus Returns' compositor (lm.vert/lm.frag, play_lm) */
-static VkPipeline pipe_ui, pipe_lm_ui;   /* the same into the HDR interface layer (coverage in alpha) */
+static VkPipeline pipe_present, pipe_easu, pipe_rcas, pipe_rgba;
+static VkPipeline pipe_ui;   /* the same into the HDR interface layer (coverage in alpha) */
 static VkDescriptorSetLayout dsl_hdr; static VkPipelineLayout play_hdr; static VkPipeline pipe_hdr; static VkFormat pipe_hdr_fmt;
 static Img ui_layer;   /* HDR, stereo: the interface, over the game (premultiplied, gamma-encoded) */
-static VkPipelineLayout play_lm;   /* screens/overlay; FSR upscale into fsr_tmp; FSR sharpen; un-rotate into hi_scr */
 static Img fsr_tmp[3], hi_scr[3], tex_toast;   /* FSR intermediates (top, bottom, the right eye's top); the screens at the 3D
                                                   internal resolution (pica_vk scan-out, screen-oriented; [2] the right eye's
                                                   top screen); the layout label */
@@ -470,7 +465,6 @@ static uint8_t toast_px[TOAST_W * TOAST_H * 4 * UI_KMAX * UI_KMAX];   /* layout 
 #define UP_TOAST (sizeof top_px + sizeof bot_px)
 static VkPushArena push_arena;   /* the stand-in descriptor sets of the frame (vk_push.c), reset at its fence */
 typedef struct { float dst[4], src[4]; int mode[4]; float extra[4]; } Push;
-typedef struct { float dst[4], src[4], style[4]; int flags[4]; float color[4]; } LmPush;   /* lm.vert / lm.frag */
 
 static const uint32_t present_vert[] =
 #include "present.vert.inc"
@@ -575,21 +569,6 @@ static int gpu_init(void) {
     pipe_rcas = make_pipe(fs_rcas, sizeof fs_rcas, target_fmt);
     pipe_rgba = make_pipe(fs_present, sizeof fs_present, VK_FORMAT_R8G8B8A8_UNORM);
     if (!pipe_present || !pipe_easu || !pipe_rcas || !pipe_rgba) return -1;
-    {   /* Samus Returns' compositor: its own push constants (LmPush) */
-        static const uint32_t vs_lm[] =
-#include "lm.vert.inc"
-        ;
-        static const uint32_t fs_lm[] =
-#include "lm.frag.inc"
-        ;
-        VkPushConstantRange mr2 = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(LmPush) };
-        VkPipelineLayoutCreateInfo ml = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &mr2 };
-        VK(vkCreatePipelineLayout(dev, &ml, NULL, &play_lm));
-        vk_push_layout(play_lm, dsl);
-        pipe_lm = make_pipe_with(vs_lm, sizeof vs_lm, fs_lm, sizeof fs_lm, target_fmt, play_lm);
-        pipe_lm_ui = make_pipe_ex(vs_lm, sizeof vs_lm, fs_lm, sizeof fs_lm, target_fmt, play_lm, 1);
-        if (!pipe_lm || !pipe_lm_ui) return -1;
-    }
     pipe_ui = make_pipe_ex(present_vert, sizeof present_vert, fs_present, sizeof fs_present, target_fmt, play, 1);
     {   /* HDR: two images (game, interface), present.vert's push constants; the pipeline is made for the swapchain's format */
         VkDescriptorSetLayoutBinding hb[2] = { { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
@@ -1752,7 +1731,7 @@ static int combo_event(const SDL_Event *e) {   /* 1: a combo went off, the event
         if (select_waiting) select_spent = 1;
         input_pad_sdl(SDL_CONTROLLER_BUTTON_START, 0);
         fprintf(stderr, "native: settings (gamepad Back + Start)\n");
-        { extern void lm_pad_combo_fired(void); lm_pad_combo_fired(); }   /* (Back's press no map: lm/screen.cpp) */
+        { extern void lm_pad_combo_fired(void); lm_pad_combo_fired(); }   /* (Back's press no map: lm/ui.cpp) */
         lm_overlay_toggle();
         return 1;
     }
@@ -1774,7 +1753,8 @@ static int combo_event(const SDL_Event *e) {   /* 1: a combo went off, the event
 /* PWR_TEST_PAD=<s>:<buttons>,...: a virtual gamepad (SDL's) that holds those buttons from that run time on, e.g.
    "10:back,10.3:back+lb,10.8:none" (a b x y back guide start l3 r3 lb rb up down left right, lt rt pulled all the way,
    sleft sright sup sdown the left stick pushed all the way): the pad's own events and state, for testing without one
-   (the combos, 2026-11-14; the stick, 2026-11-17) */
+   (the combos, 2026-11-14; the stick, 2026-11-17). PWR_TEST_PAD=@<file>: the buttons that file names, read again each frame
+   (a test driven as it goes). */
 static double now_s(void);
 static void test_pad_frame(void) {
 #if SDL_VERSION_ATLEAST(2, 24, 0)
@@ -1798,7 +1778,14 @@ static void test_pad_frame(void) {
     static const char *const rsticks[] = { "rright", "rleft", "rup", "rdown" };  /* the right stick (bits 16-19) */
     extern double lm_test_clock(double t0);
     unsigned want = held; const double t = lm_test_clock(t0);
-    for (const char *p = script; p && *p; ) {   /* the last entry whose time has come */
+    static char live[256];
+    if (script && *script == '@') {
+        static const char *path; if (!path) path = script + 1;
+        FILE *f = fopen(path, "rb");
+        if (f) { size_t n = fread(live + 2, 1, sizeof live - 3, f); fclose(f); live[0] = '0'; live[1] = ':'; live[2 + n] = 0; for (char *c = live; *c; c++) if (*c == '\r' || *c == '\n') *c = 0; }
+    }
+    const char *const now_script = script && *script == '@' ? live : script;
+    for (const char *p = now_script; p && *p; ) {   /* the last entry whose time has come */
         char *end; const double at = strtod(p, &end);
         if (end == p || *end != ':' || at > t) break;
         want = 0;
@@ -1827,7 +1814,7 @@ static void test_pad_frame(void) {
         SDL_JoystickSetVirtualAxis(joy_t, SDL_CONTROLLER_AXIS_RIGHTX, (Sint16)((want >> 16 & 1 ? 32767 : 0) - (want >> 17 & 1 ? 32767 : 0)));
         SDL_JoystickSetVirtualAxis(joy_t, SDL_CONTROLLER_AXIS_RIGHTY, (Sint16)((want >> 19 & 1 ? 32767 : 0) - (want >> 18 & 1 ? 32767 : 0)));
     }
-    fprintf(stderr, "native: PWR_TEST_PAD at %.1f s: %#x\n", t, want);
+    if (*script != '@') fprintf(stderr, "native: PWR_TEST_PAD at %.1f s: %#x\n", t, want);
     held = want;
 #endif
 }
@@ -1918,8 +1905,7 @@ static void pad_axes(void) {
         rx = na > r0 ? joy_axis[r0] : 0; ry = na > r0 + 1 ? -joy_axis[r0 + 1] : 0;
     } else return;
     input_pad_stick(x, y);
-    input_pad_rstick(rx, ry);   /* the D-pad when the Aeion abilities are on the right stick (input.c) */
-    freelook_stick(rx, ry);
+    input_pad_rstick(rx, ry);   /* the Circle Pad Pro's */
 }
 
 /* next screen layout (F9, the gamepad's Back/Select): a label shows the new layout for 1.5 s, and the choice is saved */
@@ -1976,18 +1962,6 @@ static void gpu_quad_view(VkPipeline pl, VkImageView view, uint32_t tw, uint32_t
     vkCmdPushConstants(cmdbuf, play, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
     vkCmdDraw(cmdbuf, 4, 1, 0, 0);
 }
-/* Samus Returns' compositor: one quad of lm_compose's list, sampling the bottom screen */
-static void lm_quad(const LmQuad *q, const Img *bottom, float W, float H) {
-    if (q->dst[2] <= 0 || q->dst[3] <= 0) return;
-    LmPush p = { { q->dst[0] / W * 2 - 1, q->dst[1] / H * 2 - 1, (q->dst[0] + q->dst[2]) / W * 2 - 1, (q->dst[1] + q->dst[3]) / H * 2 - 1 },
-                  { q->src[0], q->src[1], q->src[2], q->src[3] }, { q->style[0], q->style[1], q->style[2], q->style[3] },
-                  { q->feather, q->circle, q->turn, 0 }, { q->color[0], q->color[1], q->color[2], q->color[3] } };
-    VkDescriptorImageInfo ii = { smp_linear, bottom->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-    VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii };
-    vk_push(&push_arena, cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, play_lm, 0, 1, &w);
-    vkCmdPushConstants(cmdbuf, play_lm, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
-    vkCmdDraw(cmdbuf, 4, 1, 0, 0);
-}
 static void gpu_quad(VkPipeline pl, const Img *t, Rect r, float W, float H, int mode, int alpha, const float extra[4]) {
     gpu_quad_view(pl, t->view, t->w, t->h, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, r, W, H, mode, alpha, extra, 0);
 }
@@ -2039,74 +2013,6 @@ static const Img *hi_screen(int i, const ScreenSource *s, int screen_w) {
     return t;
 }
 
-/* Samus Returns: copies of the bottom screen for the compositor's quads that show it as it was (LmQuad.source), at
-   the size of the bottom screen in use; such a quad samples the live screen while its copy has none at that size. */
-typedef struct { Img img; int ok; } BottomCopy;
-static void bottom_copy(BottomCopy *c, const Img *sb, uint32_t x0) {   /* columns x0 on, every row */
-    if (c->img.w != sb->w || c->img.h != sb->h) {
-        img_free(&c->img); c->ok = 0;
-        if (img_make(&c->img, sb->w, sb->h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) { memset(&c->img, 0, sizeof c->img); return; }
-    }
-    barrier_img(sb->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    barrier_img(c->img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkImageCopy ic = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { (int32_t)x0, 0, 0 },
-                       .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffset = { (int32_t)x0, 0, 0 }, .extent = { sb->w - x0, sb->h, 1 } };
-    vkCmdCopyImage(cmdbuf, sb->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c->img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &ic);
-    barrier_img(sb->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
-    barrier_img(c->img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    c->ok = 1;
-}
-static const Img *bottom_kept(const BottomCopy *c, const Img *sb) { return c->ok && c->img.w == sb->w && c->img.h == sb->h ? &c->img : sb; }
-/* R held (missiles): the HUD's beam slots from the bottom screen as it was before (lm_beams_held). Each frame R is not
-   held, the slots' column (x 250-320) is copied; while it is held, the beam slots' quads (source 1) sample the copy. */
-static BottomCopy beam_copy;
-static const Img *beam_slots(const Img *sb) {
-    if (lm_beams_held()) return bottom_kept(&beam_copy, sb);
-    bottom_copy(&beam_copy, sb, sb->w * 250 / BOT_W);
-    return sb;
-}
-/* The menus' panel: the bottom screen as it last read as a menu (lm_menu_live). Each frame it does, all of it is
-   copied; while it does not, the panel (source 2) samples the copy as it fades out. */
-static BottomCopy menu_copy;
-static const Img *menu_panel(const Img *sb) {
-    if (!lm_menu_live()) return bottom_kept(&menu_copy, sb);
-    bottom_copy(&menu_copy, sb, 0);
-    return sb;
-}
-/* The game's atlases (lm_gui_atlas: its sprites and fonts, the compositor's quads with source 3): each uploaded when it
-   is new (once, and again when a texture pack's replacement arrives) from a staging buffer of its own, kept until the
-   next one (the frame that used it has finished by then, as for ui_img). Outside the passes. NULL until there is one. */
-static Img hud_atlas[LM_ATLAS_COUNT]; static unsigned hud_atlas_ver[LM_ATLAS_COUNT];
-static VkBuffer hud_stage[LM_ATLAS_COUNT]; static VkDeviceMemory hud_stage_mem[LM_ATLAS_COUNT];
-static const Img *hud_atlas_img(int a) {
-    const uint8_t *px; uint32_t w, h;
-    const unsigned ver = lm_gui_atlas(a, &px, &w, &h);
-    if (!ver) return NULL;
-    if (ver == hud_atlas_ver[a]) return hud_atlas[a].img ? &hud_atlas[a] : NULL;
-    hud_atlas_ver[a] = ver;
-    img_free(&hud_atlas[a]);
-    if (hud_stage[a]) { vkDestroyBuffer(dev, hud_stage[a], NULL); vkFreeMemory(dev, hud_stage_mem[a], NULL); hud_stage[a] = VK_NULL_HANDLE; hud_stage_mem[a] = VK_NULL_HANDLE; }
-    const VkDeviceSize n = (VkDeviceSize)w * h * 4;
-    VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = n, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
-    if (vkCreateBuffer(dev, &bi, NULL, &hud_stage[a]) != VK_SUCCESS) { hud_stage[a] = VK_NULL_HANDLE; return NULL; }
-    VkMemoryRequirements mr; vkGetBufferMemoryRequirements(dev, hud_stage[a], &mr);
-    VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size,
-        .memoryTypeIndex = mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) };
-    void *map = NULL;
-    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev, &ai, NULL, &hud_stage_mem[a]) != VK_SUCCESS) {
-        vkDestroyBuffer(dev, hud_stage[a], NULL); hud_stage[a] = VK_NULL_HANDLE; hud_stage_mem[a] = VK_NULL_HANDLE; return NULL;
-    }
-    if (vkBindBufferMemory(dev, hud_stage[a], hud_stage_mem[a], 0) != VK_SUCCESS || vkMapMemory(dev, hud_stage_mem[a], 0, n, 0, &map) != VK_SUCCESS) return NULL;
-    memcpy(map, px, (size_t)n);
-    vkUnmapMemory(dev, hud_stage_mem[a]);
-    if (img_make(&hud_atlas[a], w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) { memset(&hud_atlas[a], 0, sizeof hud_atlas[a]); return NULL; }
-    barrier_img(hud_atlas[a].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkBufferImageCopy cp = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { w, h, 1 } };
-    vkCmdCopyBufferToImage(cmdbuf, hud_stage[a], hud_atlas[a].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
-    barrier_img(hud_atlas[a].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    return &hud_atlas[a];
-}
-
 static void upload(const Img *t, VkDeviceSize off);
 /* a UI panel image of exactly w x h (remade when the UI scale changes; the previous frame has finished with it) */
 static void ui_img(Img *t, int w, int h) {
@@ -2123,44 +2029,38 @@ static void upload(const Img *t, VkDeviceSize off) {   /* whole image from up_bu
 
 static double now_s(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
 
-/* The mouse in play (keyboard players): the left button shoots (3DS Y), the right one held is Free Aim (L) with the
-   circle pad toward the pointer from Samus (lm_samus_view: where the game's camera shows her, then the zoom and the
-   16:9 squeeze of lm_world_scale, then the top screen's place in the window). Over the top screen in play the pointer
-   is a crosshair; it hides while a gamepad is in use and comes back when the mouse moves. */
-static struct { float x, y, ax, ay; int fire, aim; double moved; float cam; int cam_dir; double cam_until; } mouse = { 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
+/* The mouse. In play (lm_in_play) it aims: its movement is the right stick's push (input.c), its left button draws the Poltergust
+   in and its right one blows it out; anywhere else it touches the game's panels where they are shown (lm/ui.cpp). The pointer hides
+   while it aims, 2 s after it stops with a pad in use, and 10 s after it stops anywhere; it comes back when the mouse moves. */
+static struct { float x, y, dx, dy, ax, ay; int left, right; double moved; } mouse;
 static void mouse_frame(Rect rt) {
-    const int play = lm_world_in_play() && !lm_overlay_visible();
-    if (!play) mouse.fire = mouse.aim = 0;
-    /* Polterscreen: in a course, the right button held and the mouse moved sideways turns the camera as the right stick
-       does (input.c: the D-pad's Left or Right; lm/screen.cpp holds the touch screen's camera arrow for it) while it
-       moves and a moment after */
-    const double t = now_s();
-    if (!mouse.aim || !lm_course_shown()) { mouse.cam = 0.f; mouse.cam_dir = 0; }
-    else if (mouse.cam > 3.f || mouse.cam < -3.f) { mouse.cam_dir = mouse.cam > 0.f ? 1 : -1; mouse.cam_until = t + .15; mouse.cam = 0.f; }
-    if (t >= mouse.cam_until) mouse.cam_dir = 0;
-    mouse.cam *= .5f;   /* (small moves fade) */
-    input_mouse(0, mouse.cam_dir, 0.f, 0.f);
-    static SDL_Cursor *cross, *arrow; static int shown = -1, crossed = -1;
-    if (!cross) { cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR); arrow = SDL_GetDefaultCursor(); }
-    const int over = mouse.x >= rt.x && mouse.x < rt.x + rt.w && mouse.y >= rt.y && mouse.y < rt.y + rt.h;
-    /* the pointer: hidden 2 s after the mouse stops in play with a pad in use, and 10 s after it stops anywhere (the user's
-       ports); it comes back when the mouse moves */
+    (void)rt;
+    const int play = lm_in_play() && !lm_overlay_visible() && lm_single();
+    if (!play) { mouse.left = mouse.right = 0; mouse.dx = mouse.dy = mouse.ax = mouse.ay = 0; }
+    /* counts a tick as a push: about 12 of them is all the way; eased, so a hand's jitter is not the light's */
+    const float full = 12.f * 60.f / (float)(target_fps > 0 ? target_fps : 60);
+    const float px = mouse.dx / full, py = -mouse.dy / full;
+    mouse.ax += (px - mouse.ax) * .5f; mouse.ay += (py - mouse.ay) * .5f;
+    mouse.dx = mouse.dy = 0;
+    float x = mouse.ax, y = mouse.ay; const float m = sqrtf(x * x + y * y);
+    if (m > 1.f) { x /= m; y /= m; } else if (m < .04f) x = y = 0;
+    input_mouse(mouse.left, mouse.right, x, y);
     if (mouse.moved == 0) mouse.moved = now_s();   /* (shown at the start, until 10 s pass) */
     const double idle = now_s() - mouse.moved;
-    const int want_cross = 0 && play && over, want_shown = !((play && lm_input_pad_active() && idle > 2.0) || idle > 10.0);
-    if (cross && want_cross != crossed) { SDL_SetCursor(want_cross ? cross : arrow); crossed = want_cross; }
-    if (want_shown != shown) {
-        SDL_ShowCursor(want_shown ? SDL_ENABLE : SDL_DISABLE); shown = want_shown;
+    const int want = !((play && lm_input_pad_active() && idle > 2.0) || (play && !lm_input_pad_active()) || idle > 10.0);
+    static int shown = -1;
+    if (want != shown) {
+        SDL_ShowCursor(want ? SDL_ENABLE : SDL_DISABLE); shown = want;
         if (getenv("PWR_INPUT_TRACE")) fprintf(stderr, "native: the pointer %s (%.1f s after the mouse last moved)\n", SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE ? "shows" : "hides", idle);
     }
-#ifndef __ANDROID__
-    /* The pointer is never held in the window: in Samus Returns' port the mouse aimed and shot in play, and a shot
-       beside the window took the focus away (#33); here the mouse only touches the touch screen, and the pointer kept in
-       a window was a nuisance (2026-12-10, the user: "the mouse stays locked in the window ... very annoying"). Let go
-       once, should anything have held it. */
-    static int released;
-    if (!released) { SDL_SetWindowGrab(win, SDL_FALSE); released = 1; }
-#endif
+}
+
+/* the single screen (lm/screen.cpp): the top screen at the view's aspect in the window, the touch screen never shown */
+static void single_view(float w, float h, Rect *rt, Rect *rb) {
+    const int single = effective_layout() == L_SINGLE;
+    float top[4];
+    lm_view_frame(single, now_s(), w, h, top);
+    if (single) { *rt = (Rect){ top[0], top[1], top[2], top[3], 1 }; rb->on = 0; }
 }
 
 #ifdef LM_OPENGL
@@ -2168,14 +2068,9 @@ static void mouse_frame(Rect rt) {
 static int gl_frame(int dw, int dh, const ScreenSource *top, const ScreenSource *bottom) {
     if (dw < 1 || dh < 1 || (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED)) return 1;
     Rect rt, rb; layout_rects(dw, dh, &rt, &rb);
-    int single = effective_layout() == L_SINGLE; LmFrame mf = { { 0 }, { 0 }, NULL, 0 };
-    lm_set_single(single);
-    lm_compose(bot_px, now_s(), input_buttons(), (float)dw, (float)dh, &mf);   /* classifies in every layout (the triggers' taps need it) */
-    if (single) { rt = (Rect){ mf.top[0], mf.top[1], mf.top[2], mf.top[3], 1 }; rb.on = 0; }
-    else mf.count = 0;
-    lm_overlay_panel(single ? mf.panel : NULL);   /* the control hints go beside the menus' panel */
+    single_view((float)dw, (float)dh, &rt, &rb);
     int ks = dh / 480; ks = ks < 1 ? 1 : ks > UI_KMAX ? UI_KMAX : ks;   /* the layout label's scale: by window height */
-    VglFrame f = { dw, dh, top_px, bot_px, { rt.x, rt.y, rt.w, rt.h, rt.on }, { rb.x, rb.y, rb.w, rb.h, rb.on }, opt_filter, opt_sharp, &mf,
+    VglFrame f = { dw, dh, top_px, bot_px, { rt.x, rt.y, rt.w, rt.h, rt.on }, { rb.x, rb.y, rb.w, rb.h, rb.on }, opt_filter, opt_sharp,
                    NULL, TOAST_W * ks, TOAST_H * ks, 0 };
     static int toast_w;   /* the label's pixels are made again when it changes or the scale does */
     if (toast_text && (toast_dirty || toast_w != f.toast_w)) {
@@ -2560,23 +2455,6 @@ int video_frame(void) {
         }
         case SDL_JOYDEVICEREMOVED: if (joy && e.jdevice.which == joy_id) { fprintf(stderr, "pwr: controller removed: %s\n", SDL_JoystickName(joy) ? SDL_JoystickName(joy) : "?"); SDL_JoystickClose(joy); joy = NULL; input_pad_stick(0, 0); input_pad_release(); } break;
         case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: if (g_input_none) break;
-            {   /* Samus Returns' touch navigation (T on the keyboard; L3 in menus until 2026-11-17, the user: "Remove the L3
-                   stick pointer control. It's no longer needed": the D-pad reaches the touch screen's buttons); while on,
-                   the D-pad moves, the menus' choosing button is the finger and their back button leaves (lm_pad_choose,
-                   lm_pad_back: the bottom and right ones, a Nintendo pad's A and B; with the Nintendo menu layout, those
-                   bound to the game's A and B) */
-                int c = e.cbutton.button, down = e.type == SDL_CONTROLLERBUTTONDOWN, choose = lm_pad_choose(), back = lm_pad_back();
-                if (lm_touch_active()) {
-                    if (down && c == SDL_CONTROLLER_BUTTON_DPAD_UP) lm_touch_step(0, -1);
-                    else if (down && c == SDL_CONTROLLER_BUTTON_DPAD_DOWN) lm_touch_step(0, 1);
-                    else if (down && c == SDL_CONTROLLER_BUTTON_DPAD_LEFT) lm_touch_step(-1, 0);
-                    else if (down && c == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) lm_touch_step(1, 0);
-                    else if (c == choose) lm_touch_finger(down);
-                    else if (down && c == back) lm_touch_close();
-                    input_pad_sdl(c, down);   /* the pad's state stays true; the game sees none of it while blocked */
-                    break;
-                }
-            }
             if (opt_select_layout == 1 && input_pad_control_now(e.cbutton.button) == C_SELECT) {
                 if (select_acts(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN)) next_layout(); break; }
             if (opt_select_layout == 0 && input_pad_control_now(e.cbutton.button) == C_SELECT && select_in_combo(e.cbutton.button)) {
@@ -2587,10 +2465,6 @@ int video_frame(void) {
                     select_tap_button = e.cbutton.button; select_tap_until = now_s() + 0.12;
                 }
                 break;
-            }
-            {   /* ZL and ZR bound to a button: the triggers' taps */
-                int c = input_pad_control_now(e.cbutton.button);
-                (void)c;   /* (Samus Returns' ZL and ZR were taps on its HUD; here input.c makes them L and R) */
             }
             if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && input_pad_control_now(e.cbutton.button) < 0) {
                 ff_pad = e.type == SDL_CONTROLLERBUTTONDOWN; break; }   /* fast-forward (video_fast_forward) */
@@ -2629,26 +2503,7 @@ int video_frame(void) {
         case SDL_KEYDOWN: case SDL_KEYUP:
             if (e.type == SDL_KEYDOWN && !e.key.repeat) lm_input_device(0, 0);   /* the keyboard names the buttons now */
             if (hotkey(&e.key)) break;
-            {   /* Samus Returns' touch navigation: T toggles it (Tab is Start); while on, the circle pad's keys or the arrows
-                   move, A's key or Enter is the finger, B's key or Escape leaves (the pad's layout: A on the right, B below) */
-                SDL_Keycode c = e.key.keysym.sym; int down = e.type == SDL_KEYDOWN, ctl = input_key_control(c);
-                if (c == SDLK_t && ctl < 0) { if (down && !e.key.repeat) lm_touch_toggle(); break; }
-                if (lm_touch_active()) {
-                    if (down && (c == SDLK_UP || ctl == C_CUP)) lm_touch_step(0, -1);
-                    else if (down && (c == SDLK_DOWN || ctl == C_CDOWN)) lm_touch_step(0, 1);
-                    else if (down && (c == SDLK_LEFT || ctl == C_CLEFT)) lm_touch_step(-1, 0);
-                    else if (down && (c == SDLK_RIGHT || ctl == C_CRIGHT)) lm_touch_step(1, 0);
-                    else if ((c == SDLK_RETURN || c == SDLK_KP_ENTER || ctl == C_A) && !e.key.repeat) lm_touch_finger(down);
-                    else if (down && (c == SDLK_ESCAPE || ctl == C_B)) lm_touch_close();
-                    if (!down) input_key(c, 0);   /* keys held when it opened still come up */
-                    break;
-                }
-            }
             if (e.key.repeat) break;
-            {   /* ZL and ZR (Left Shift and C): the triggers' Morph Ball and next beam */
-                int c = input_key_control(e.key.keysym.sym);
-                (void)c;
-            }
             if (e.key.keysym.sym == SDLK_g && input_key_control(SDLK_g) < 0) { ff_key = e.type == SDL_KEYDOWN; break; }   /* fast-forward */
             input_key(e.key.keysym.sym, e.type == SDL_KEYDOWN); break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: {
@@ -2657,30 +2512,22 @@ int video_frame(void) {
             int mx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x, my = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
             int inside = rb.on && rb.w >= 1 && rb.h >= 1 && mx >= rb.x && mx < rb.x + rb.w && my >= rb.y && my < rb.y + rb.h;
             mouse.x = (float)mx; mouse.y = (float)my;
-            if (e.type == SDL_MOUSEMOTION && mouse.aim) mouse.cam += (float)e.motion.xrel;   /* the camera (mouse_frame) */
-            if (e.type != SDL_MOUSEMOTION) {   /* in play: the left button shoots (not on the bottom screen), the right one aims */
-                int dn = e.type == SDL_MOUSEBUTTONDOWN, play = lm_world_in_play();
-                if (e.button.button == SDL_BUTTON_RIGHT) { mouse.aim = dn && play; break; }
-                if (e.button.button == SDL_BUTTON_LEFT && (mouse.fire || (dn && play && !inside))) { mouse.fire = dn; break; }
+            if (e.type == SDL_MOUSEMOTION) { mouse.dx += (float)e.motion.xrel; mouse.dy += (float)e.motion.yrel; }   /* (mouse_frame) */
+            if (e.type != SDL_MOUSEMOTION) {   /* in play: the Poltergust */
+                const int dn = e.type == SDL_MOUSEBUTTONDOWN, play = lm_in_play() && lm_single();
+                if (e.button.button == SDL_BUTTON_RIGHT) { mouse.right = dn && play; break; }
+                if (e.button.button == SDL_BUTTON_LEFT && (mouse.left || (dn && play))) { mouse.left = dn; break; }
             }
-            if (e.type == SDL_MOUSEMOTION && (!down || mouse.fire)) break;
+            if (e.type == SDL_MOUSEMOTION && (!down || mouse.left)) break;
+            if (lm_single()) {
+                int fx, fy;
+                if (lm_panel_touch((float)mx, (float)my, (float)eye_ww, (float)eye_wh, &fx, &fy)) input_touch(down, fx, fy);
+                else input_touch(0, -1, -1);
+                break;
+            }
             if (!rb.on || rb.w < 1 || rb.h < 1) { input_touch(0, -1, -1); break; }
             if (e.type == SDL_MOUSEBUTTONDOWN && inside) bottom_click = 1;
-            int fx, fy;   /* the pause screen fitted to the window: its pieces where they are drawn (lm/compositor.cpp) */
-            if (effective_layout() == L_SINGLE && lm_panel_touch((float)mx, (float)my, (float)eye_ww, (float)eye_wh, &fx, &fy)) input_touch(down, fx, fy);
-            else input_touch(down, (int)((mx - rb.x) * BOT_W / rb.w), (int)((my - rb.y) * SCR_H / rb.h));
-            break; }
-        case SDL_MOUSEWHEEL: {   /* the wheel changes beams (down: the next, up: the one before), a notch at a time: each
-                                    is a tap on the HUD's beam slots (lm_trigger), which needs ~200 ms to land */
-            static float acc; static double last;
-            lm_input_device(0, 0);
-            float dy = e.wheel.preciseY;
-            if (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) dy = -dy;
-            acc += dy;
-            if (fabsf(acc) < 1.f) break;
-            const double t = now_s();
-            if (t - last >= 0.2) last = t;   /* (Samus Returns' beams: nothing here) */
-            acc = 0;
+            input_touch(down, (int)((mx - rb.x) * BOT_W / rb.w), (int)((my - rb.y) * SCR_H / rb.h));
             break; }
         }
     }
@@ -2688,13 +2535,6 @@ int video_frame(void) {
     stage_set(STAGE_MAIN, "reading the screens (the bottom screen's read-back)");
     if (opt_layout == L_AUTO) auto_update(now_s(), bottom_click);
     mouse_frame(rt);
-    {   /* touch navigation: the left stick steps or glides; the game's input comes back once nothing is held */
-        float sx = 0, sy = 0;
-        if (gc) { sx = pad_axis(gc, SDL_CONTROLLER_AXIS_LEFTX) / 32767.f; sy = -pad_axis(gc, SDL_CONTROLLER_AXIS_LEFTY) / 32767.f; }
-        if (fabsf(sx) < .25f) sx = 0; if (fabsf(sy) < .25f) sy = 0;
-        lm_touch_frame(sx, sy, input_buttons() != 0 || input_stick_active());
-    }
-
     ScreenSource top, bottom;
     gsp_screens(&top, &bottom);
     /* the top screen from guest memory only when the GPU presenter has no copy of it at the internal resolution to show
@@ -2868,14 +2708,7 @@ int video_frame(void) {
     bottom_out = gpu_ok && bottom_acquire(&bidx);
 #endif
     layout_rects((int)eye_w(), (int)eye_h(), &rt, &rb);   /* drawable pixels (differs from window size on HiDPI); stereo: one eye's window */
-    /* Samus Returns' single screen: the compositor places the view (the gallery moves it aside) and lists the HUD
-       pieces, menus and prompts drawn over it; the bottom screen is never drawn as a screen */
-    int single = effective_layout() == L_SINGLE; LmFrame mf = { { 0 }, { 0 }, NULL, 0 };
-    lm_set_single(single);
-    lm_compose(bot_px, now_s(), input_buttons(), (float)eye_w(), (float)eye_h(), &mf);   /* classifies in every layout (the triggers' taps need it) */
-    if (single) { rt = (Rect){ mf.top[0], mf.top[1], mf.top[2], mf.top[3], 1 }; rb.on = 0; }
-    else mf.count = 0;
-    lm_overlay_panel(single ? mf.panel : NULL);   /* the control hints go beside the menus' panel */
+    single_view((float)eye_w(), (float)eye_h(), &rt, &rb);
 
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     vkResetCommandBuffer(cmdbuf, 0); vkBeginCommandBuffer(cmdbuf, &bi);
@@ -2913,10 +2746,6 @@ int video_frame(void) {
         if (stereo_mode && top.right) { ScreenSource r = top; r.addr = top.right; sr = hi_screen(2, &r, TOP_W); }
         if (!st) st = &tex_top; if (!sb) sb = &tex_bot;
         if (!sr) sr = st;
-        const Img *sbeams = single && need_bottom ? beam_slots(sb) : sb;   /* R held: the beam slots before it (outside the passes) */
-        const Img *smenu = single ? menu_panel(sb) : sb;    /* the menu as last seen */
-        const Img *satlas[LM_ATLAS_COUNT];   /* the game's atlases (its sprites and fonts) */
-        for (int a = 0; a < LM_ATLAS_COUNT; a++) satlas[a] = single ? hud_atlas_img(a) : NULL;
         if (toast_text && (toast_dirty || tex_toast.w != (uint32_t)(TOAST_W * ks))) {
             int w = TOAST_W * ks, h = TOAST_H * ks; ui_img(&tex_toast, w, h);
             fill(toast_px, w, 0, 0, w, h, 0x101820, 210);
@@ -2960,17 +2789,6 @@ int video_frame(void) {
             }
         }
         if (layered) begin_pass_a(&ui_layer, VK_ATTACHMENT_LOAD_OP_CLEAR, 0);
-        if (mf.count) {
-            vk_mark(cmdbuf, VKM_HUD, frame_mark);
-            vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, layered ? pipe_lm_ui : pipe_lm);
-            for (int i = 0; i < mf.count; i++) {
-                const int source = mf.quads[i].source;
-                const int a = mf.quads[i].atlas;
-                const Img *atlas = source == 3 && a >= 0 && a < LM_ATLAS_COUNT ? satlas[a] : NULL;
-                if (source == 3 && !atlas) continue;
-                lm_quad(&mf.quads[i], source == 1 ? sbeams : source == 2 ? smenu : source == 3 ? atlas : sb, W, H);
-            }
-        }
         if (!lm_overlay_visible() && now_s() < toast_until && tex_toast.img)   /* layout label, top center (pixel for pixel), below the FPS counter (#9) */
             gpu_quad(layered ? pipe_ui : pipe_present, &tex_toast, (Rect){ floorf((W - (float)tex_toast.w) / 2), fmaxf(12.f, ceilf(lm_overlay_fps_bottom()) + 6.f), (float)tex_toast.w, (float)tex_toast.h, 1 }, W, H, 0, 1, NULL);
         vk_mark(cmdbuf, VKM_MENU, frame_mark);

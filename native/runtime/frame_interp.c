@@ -56,8 +56,6 @@ typedef struct {
     double done;
     double anchor;   /* its place on a steady timeline of the game's frames (fi_note_transfer): pictures' moments count from it */
     int ok;
-    int menu;   /* the touch screen's menu was drawn into its left eye (pica.c): its pictures get it too */
-    int hud;    /* the touch screen's course HUD was drawn into it (pica.c hud_replay): its pictures get it too */
     unsigned seq;   /* the game's frames shown when it was recorded (gsp.c g_gsp_top_frames) */
     uint32_t made[64][2]; int nmade;   /* VRAM the frame writes (its targets, its fills', copies' and transfers' outputs) */
     uint32_t vused;   /* its buffer copies' area (FI_VTX_PA): bytes taken */
@@ -171,7 +169,7 @@ static const uint8_t *jump_copy(const FiFrame *f, int k) {
     return f->arena + j->off;
 }
 void fi_note_jump(uint32_t va, uint32_t n) {
-    if (!on || g_fi_replaying || phase != 1 || !n || n > (8u << 20) || pica_overlay_replaying()) return;
+    if (!on || g_fi_replaying || phase != 1 || !n || n > (8u << 20) ) return;
     FiFrame *f = &frames[rec_i];
     if (f->njump == f->capj) {
         int cap = f->capj ? f->capj * 2 : 64;
@@ -569,8 +567,6 @@ void fi_note_transfer(uint32_t out_dim, int eye) {
         f->ok = f->ncmd > 0;
         after_right = 0;
         if (f->ndraw) { memcpy(last_rec, f->draws[f->ndraw - 1].cf, sizeof last_rec); last_rec_ok = 1; }
-        { extern int lm_overlay_menu_shown(void); f->menu = lm_overlay_menu_shown(); }
-        { extern int pica_overlay_hud_shown(void); f->hud = pica_overlay_hud_shown(); }
         { extern unsigned g_gsp_top_frames; f->seq = g_gsp_top_frames; }
         f->done = now_s();
         f->anchor = f->done;
@@ -750,11 +746,6 @@ void fi_draw_pre(int indexed) {
     overridden = 0;
     if (vb_lo == -2) { const char *e = getenv("PWR_FI_VBCHECK"); vb_lo = -1; if (e) { vb_lo = atoi(e); const char *d = strchr(e, '-'); vb_hi = d ? atoi(d + 1) : vb_lo; } }
     if (!on) return;
-    /* The touch screen's draws drawn again into the top screen (pica.c: its menus, a world map's touch screen, the
-       course's HUD) are a frame of the game's already: never recorded, counted or blended. Matched by their place in the
-       frame, the pictures between blended them with the frame before's: the world map's little Mario, whose pose is its
-       texture's offset, came out in pieces of two poses at 120 FPS (2026-12-06, the user's clip: "he is going CRAZY"). */
-    if (pica_overlay_replaying()) return;
     if (!g_fi_replaying) {
         if (phase != 1) return;
         if (after_right) {   /* the touch screen's first draw (its viewport, 240 x 320): it is not the next frame yet */
@@ -802,7 +793,7 @@ void fi_draw_pre(int indexed) {
             more--;
             fprintf(stderr, "fi align:   then draw %d run again is %x %x %x %x %x; recorded there %x %x %x %x %x%s\n", i, k[0], k[1], k[2], k[3], k[4],
                     i < n->ndraw ? n->draws[i].key[0] : 0, i < n->ndraw ? n->draws[i].key[1] : 0, i < n->ndraw ? n->draws[i].key[2] : 0,
-                    i < n->ndraw ? n->draws[i].key[3] : 0, i < n->ndraw ? n->draws[i].key[4] : 0, pica_overlay_replaying() ? " (overlay)" : "");
+                    i < n->ndraw ? n->draws[i].key[3] : 0, i < n->ndraw ? n->draws[i].key[4] : 0, "");
         }
         if (al && i < n->ndraw && memcmp(k, n->draws[i].key, 4 * sizeof k[0]) && pic_seen != g_fi_pictures && told < 60) {
             pic_seen = g_fi_pictures; told++;
@@ -932,12 +923,6 @@ void fi_draw_pre(int indexed) {
             if (any) fputc('\n', stderr);
         }
         if (!b2d && !(pica_regs[0x107] & 1)) { fi_why(n, p, i, "no depth test, as in N"); st_draws++; st_jumps++; rp_draws++; rp_jumped++; return; }
-    }
-    {   /* The circle closing on Mario as he loses a life and the black round it (pica_sw.c pica_iris_draw): as in N, both.
-           Blended, the circle and the black's square hole about it parted in the pictures between, a rounded square of
-           the course left lit as they closed (2026-12-07, 120 FPS); the game's 30 a second, as on the 3DS. */
-        extern int pica_iris_draw(void);
-        if (pica_iris_draw()) { st_draws++; st_jumps++; rp_draws++; rp_jumped++; return; }
     }
     const V4 *a = p->draws[n->match[i]].cf, *b = pica_vs_cf;   /* (b: N's own, as the run again set them) */
     const V4 *dp = p->draws[n->match[i]].has_d ? p->draws[n->match[i]].dcf : NULL;   /* N-1's change from N-2 */
@@ -1139,10 +1124,6 @@ double fi_moment(void) {
     if (behind()) return -1;   /* (none: the game's own frame) */
     return t < 0 ? 0 : t > 1 ? 1 : t;
 }
-/* pica.c, while running frame N again: whether the game's own frame N had the touch screen's menu drawn into it (a fade
-   after the file select has none: the menu put into its pictures anyway blinked over it, 2026-12-05) */
-int fi_frame_menu(void) { return cur_i >= 0 && frames[cur_i].menu; }
-int fi_frame_hud(void) { return cur_i >= 0 && frames[cur_i].hud; }
 /* the last frame recorded is behind the game's: it showed frames this did not record (a fade after the file select draws
    no touch screen, whose transfer starts a recording), and pictures from that frame went over them (the file select
    again, blinking through the fade; 2026-12-05). Its own frames are shown then. Recorded, a frame is the one shown or the

@@ -122,8 +122,7 @@ static int lan(void) {
 #ifdef __ANDROID__
     return 1;
 #else
-    extern int lm_settings_randovania_lan(void);
-    return lm_settings_randovania_lan() || getenv("LM_RANDOVANIA_LAN") != NULL;
+    return 0;
 #endif
 }
 

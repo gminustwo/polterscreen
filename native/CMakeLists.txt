@@ -186,7 +186,7 @@ lm_shader(pica.frag.11.inc pica.frag vulkan1.1 ${LM_FRAG_DEFS})
 lm_shader(pica_nd.frag.inc pica.frag vulkan1.3 -DNO_FRAG_DEPTH ${LM_FRAG_DEFS})
 lm_shader(pica_nd.frag.11.inc pica.frag vulkan1.1 -DNO_FRAG_DEPTH ${LM_FRAG_DEFS})
 lm_shader(pica_simple.frag.inc pica_simple.frag vulkan1.1)   # PWR_VK_DBG=simplefs (a GPU cost test), for both modes
-foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag lm.vert lm.frag hdr.frag)
+foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag hdr.frag)
   lm_shader(${sh}.inc ${sh} vulkan1.1)
 endforeach()
 
@@ -200,7 +200,7 @@ endif()
 option(LM_OPENGL "OpenGL presentation as well as Vulkan's" ${LM_OPENGL_DEFAULT})
 set(LM_GL_SOURCES "")
 if (LM_OPENGL)
-    foreach(sh present.vert present.frag lm.vert lm.frag fsr_easu.frag fsr_rcas.frag pica.vert pica.frag pica_vs.vert)
+    foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag pica.vert pica.frag pica_vs.vert)
         add_custom_command(OUTPUT ${SHO}/${sh}.glsl.inc
           COMMAND ${CMAKE_COMMAND} -E make_directory ${SHO}
           COMMAND ${CMAKE_COMMAND} -DIN=${SH}/${sh} -DOUT=${SHO}/${sh}.glsl.inc -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/glsl2inc.cmake
@@ -213,11 +213,9 @@ endif()
 set(LM_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/motion.c runtime/ir.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
-  runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
+  runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c runtime/steam_pads.c runtime/steam_controller.c
-  runtime/lm/settings.cpp runtime/lm/patches.cpp runtime/lm/gx_trace.cpp runtime/lm/sound_fixes.cpp runtime/lm/screen.cpp runtime/lm/font_glyphs.cpp runtime/lm/cheats.cpp runtime/lm/camera_fov.cpp runtime/lm/draw_lists.cpp runtime/lm/glyphs.cpp runtime/lm/rumble_glue.cpp runtime/lm/neighbours.cpp runtime/lm/tunic_colors.cpp
-  runtime/lm/coop.cpp runtime/lm/coop_share.cpp runtime/lm/coop_foes.cpp runtime/lm/coop_objects.cpp runtime/coop_net.cpp runtime/netrelay.cpp
-  third_party/lm-native/rumble.c third_party/lm-native/rumble_hooks.c third_party/lm-native/bch.c third_party/lm-native/texture_size.c
+  runtime/lm/settings.cpp runtime/lm/game.cpp runtime/lm/screen.cpp runtime/lm/ui.cpp runtime/lm/cheats.cpp runtime/lm/camera.cpp runtime/lm/glyphs.cpp runtime/lm/rumble.cpp
   runtime/lm/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/lm/ini.cpp runtime/lm/user_move.cpp runtime/lm/mods.cpp runtime/lm/patch.cpp runtime/lm/layered_fs.cpp runtime/lm/overlay_host.cpp
   runtime/lm/music.cpp runtime/lm/music_decoders.c
@@ -226,7 +224,7 @@ set(LM_NATIVE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/lm/overlay.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
   ${SHO}/present.vert.inc ${SHO}/present.frag.inc
-  ${SHO}/fsr_easu.frag.inc ${SHO}/fsr_rcas.frag.inc ${SHO}/pica_nd.frag.inc ${SHO}/lm.vert.inc ${SHO}/lm.frag.inc
+  ${SHO}/fsr_easu.frag.inc ${SHO}/fsr_rcas.frag.inc ${SHO}/pica_nd.frag.inc
   ${SHO}/hdr.frag.inc ${SHO}/pica.vert.11.inc ${SHO}/pica_vs.vert.11.inc ${SHO}/pica.frag.11.inc ${SHO}/pica_nd.frag.11.inc ${SHO}/pica_simple.frag.inc
   ${LM_GL_SOURCES})
 if (ANDROID)

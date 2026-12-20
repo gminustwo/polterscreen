@@ -682,6 +682,14 @@ static int pop_gx(uint32_t w[8], int qs[2]) {
     return 0;
 }
 
+/* A DisplayTransfer's output as it lands (height << 16 | width): the size the game gives is the one before the halving its
+   flags ask for (bits 24 and 25: across, or both ways). Luigi's Mansion draws its top screen 480 x 400, twice the lines
+   across, and halves it on the way out: smoother edges. */
+static uint32_t lands_as(uint32_t out_dim, uint32_t flags) {
+    const uint32_t k = flags >> 24 & 3, w = out_dim & 0xffff, h = out_dim >> 16;
+    return (k == 2 ? h >> 1 : h) << 16 | (k ? w >> 1 : w);
+}
+
 /* one GX command, without G (the caller set gx_busy): the worker's, or the game thread's own (gx_inline) */
 unsigned g_gsp_gx_cmds;
 static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
@@ -735,8 +743,7 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
             if (fl && n < 40) { n++; fprintf(stderr, "gsp: fill %08x-%08x value %08x, %08x-%08x value %08x, control %08x\n", w[1], w[3], w[2], w[4], w[6], w[5], w[7]); } }
         if (w[1]) pica_vk_discard_range(w[1], w[3]);   /* render targets' bytes on their way there: overwritten anyway */
         if (w[4]) pica_vk_discard_range(w[4], w[6]);
-        extern uint32_t lm_top_clear(uint32_t value);   /* the top screen's clear color (a world map's, lm/screen.cpp) */
-        const uint32_t fill1 = w[1] && ((w[7] >> 8) & 3) >= 2 ? lm_top_clear(w[2]) : w[2];
+        const uint32_t fill1 = w[2];
         memory_fill(w[1], fill1, w[3], w[7] & 0xffff); memory_fill(w[4], w[5], w[6], w[7] >> 16);
         if (w[1]) rt_mem_written(w[1], w[3]);   /* (before pica_vk_filled notes the targets' new bytes) */
         if (w[4]) rt_mem_written(w[4], w[6]);
@@ -757,17 +764,17 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
         }
         break;
     case 0x03: {
-        { void pica_order_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim); pica_order_transfer(w[1], w[2], w[3], w[4]); }
+        const uint32_t lands = lands_as(w[4], w[5]);   /* (the top screen's is drawn 480 wide and halved on its way) */
         { void pica_seq_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim); pica_seq_transfer(w[1], w[2], w[3], w[4]); }   /* (PWR_LM_SEQLOG) */
-        if (!g_fi_replaying && (w[4] >> 16) == 400) {   /* PWR_GX_SLOW_MS=<ms>[@<s>] (a test): each of the top screen's pictures takes that
+        if (!g_fi_replaying && (lands >> 16) == 400) {   /* PWR_GX_SLOW_MS=<ms>[@<s>] (a test): each of the top screen's pictures takes that
                                                             much longer (from that run time on), as on a phone: the game falls behind and leaves
                                                             its touch screen out of some frames */
             static double ms = -1, from; static uint64_t t0;
             if (ms < 0) { const char *e = getenv("PWR_GX_SLOW_MS"), *a = e ? strchr(e, '@') : NULL; ms = e ? atof(e) : 0; from = a ? atof(a + 1) : 0; t0 = gxs_now(); }
             if (ms > 0 && (double)(gxs_now() - t0) / 1e9 >= from) { const struct timespec ts = { (time_t)(ms / 1e3), (long)(fmod(ms, 1e3) * 1e6) }; nanosleep(&ts, NULL); }
         }
-        if (!g_fi_replaying) { void pica_top_eye(uint32_t out, uint32_t out_dim); pica_top_eye(w[2], w[4]); }   /* which eye's it is (pica.c) */
-        { void pica_overlay_transfer(uint32_t in, uint32_t in_dim, uint32_t out_dim); pica_overlay_transfer(w[1], w[3], w[4]); }   /* the touch screen's menu on the top screen (pica.c) */
+        if (!g_fi_replaying) { void pica_top_eye(uint32_t out, uint32_t out_dim); pica_top_eye(w[2], lands); }   /* which eye's it is (pica.c) */
+        { void pica_frame_transfer(uint32_t out_dim); pica_frame_transfer(lands); }
         uint32_t in_end = w[1] + (w[3] & 0xffff) * (w[3] >> 16) * 4, out_end = w[2] + (w[4] & 0xffff) * (w[4] >> 16) * 4;
         pica_vk_gx_reads(w[1], in_end);
         if (pica_vk_transfer_gpu(w[1], w[2], w[3], w[4], w[5])) { irq = GSP_IRQ_PPF; break; }   /* the bloom chain, on the GPU */
@@ -775,12 +782,11 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
            shows that image), and the GPU need not have finished the target */
         int gpu_scan = pica_vk_display_transfer(w[1], w[2], w[3], w[4], w[5]);
         /* (the bottom screen's pixels for Samus Returns' compositor are read back from its scan-out copy: video.c) */
-        /* The touch screen's copy into its framebuffer (the first 320 lines of its 240x400 target, RGB565) is made by the
-           CPU once the target's draws have come back from the GPU: a wait for the GPU each game frame, then ~77k pixels
-           (~3 ms of a Steam Deck's GX thread, 2026-12-07). Nothing shows it in the single screen (the touch screen's menus
-           come from its draws, pica.c): left out unless something does (video_bottom_shown: 3DS mode, a second display) */
+        /* The touch screen's copy into its framebuffer waits for the GPU and then goes through the CPU, and nothing shows it
+           in the single screen (the game draws its panels on the top one: lm/ui.cpp): left out unless something does
+           (video_bottom_shown: 3DS mode, a second display) */
         extern int video_bottom_shown(void);
-        if (!gpu_scan && (w[4] & 0xffff) == 240 && (w[4] >> 16) == 320 && !video_bottom_shown()) gpu_scan = 1;
+        if (!gpu_scan && (lands & 0xffff) == 240 && (lands >> 16) == 320 && !video_bottom_shown()) gpu_scan = 1;
         if (!gpu_scan) {
             extern uint64_t prof_ns(void);
             static int tl = -1; if (tl < 0) tl = getenv("PWR_GX_XFERLOG") != NULL;   /* PWR_GX_XFERLOG=1 (a test): each distinct transfer made by the CPU, once */
@@ -843,8 +849,8 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
     irqs[0] = irq; irqs[1] = irq2;
     if (!g_fi_replaying && (w[0] & 0xff) == 0x03) {
         extern int g_pica_top_eye;
-        fi_note_transfer(w[4], g_pica_top_eye);
-        { void pica_eye_transfer(uint32_t out_dim); pica_eye_transfer(w[4]); }   /* the right eye left out (pica.c) */
+        fi_note_transfer(lands_as(w[4], w[5]), g_pica_top_eye);
+        { void pica_eye_transfer(uint32_t out_dim); pica_eye_transfer(lands_as(w[4], w[5])); }   /* the right eye left out (pica.c) */
     }
 }
 

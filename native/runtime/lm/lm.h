@@ -1,6 +1,5 @@
-/* Samus Returns' own features on polterscreen, as the emulator-based build has them (src/lm): the player's settings,
- * the amiibo extras and cheats. C interface for the runtime; the parts live in runtime/lm/ (C++, sharing src/lm's
- * headers). */
+/* Luigi's Mansion's own part of Polterscreen: the player's settings, the single screen, the camera, the cheats, the mods.
+ * C interface for the runtime; the parts live in runtime/lm/ (C++, sharing src/lm's headers). */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -15,11 +14,9 @@ extern "C" {
 int lm_settings_load(const char *path);
 /* Game frame rate the settings ask for (30, 60, 90, 120 or 144). */
 int lm_settings_frame_rate(void);
-/* The game's language (a 3DS system language: 1 English, 2 French, 5 Spanish, 3 German, 4 Italian, 8 Dutch) and the
-   console region it needs (1 USA, 2 Europe: the game shows German, Italian and Dutch only there) */
+/* The game's language (a 3DS system language: 1 English, 2 French, 5 Spanish) and the console region (1 USA) */
 int lm_settings_language(void);
 int lm_settings_region(void);
-int lm_settings_wide_culling(void);          /* the game draws all of a wider view (the menu's "Draw only the 3DS's view" off) */
 /* 3DS mode (the Game tab's, off by default): once the settings are read, 1 when the game plays so (both screens, the
    3DS's 5:3 view, the HUD on the touch screen; the caller sets the screens) */
 int lm_original_3ds_start(void);
@@ -47,10 +44,9 @@ const char *lm_settings_file(void);    /* settings.ini */
 /* ---- Discord Rich Presence (discord.cpp; the Game tab's setting). Not in the Android app. ---- */
 void lm_discord_start(int launcher);         /* the connection to the Discord app: the launcher's ("In the launcher") or the game's */
 void lm_discord_hold(int held);              /* the launcher while the game runs: its presence cleared, its connection closed */
-int  lm_credits_showing(void);               /* patches.cpp: the credits are on (their update ran in the last half second) */
 void lm_discord_tick(void);                  /* main.c, every 2 s on the main thread: what the game is at (lm_presence) */
 void lm_discord_stop(void);                  /* the end: the presence cleared */
-/* screen.cpp: what the player is doing, in words ("Exploring Hyrule"), and a second line or "" ("Near Kakariko Village") */
+/* screen.cpp: what the player is doing, in words ("Exploring the mansion"), and a second line or "" ("In the Parlor") */
 void lm_presence(char *details, int details_size, char *state, int state_size);
 /* Bug reports from the game's menu (launcher.cpp, the REPORT tab): its user folder at the start, each frame's news
    for the menu (overlay_host.cpp), and a report under way stopped when the game closes */
@@ -76,159 +72,49 @@ size_t   lm_romfs_read(uint64_t offset, size_t length, uint8_t *out);
 /* A read of the game file for the game failed (fs.c, lm_romfs_read): the log names the file and why (dump_error) */
 void     lm_romfs_read_failed(uint64_t offset, uint64_t length);
 
-/* Rewrites the game's instructions for the extras that are on (src/lm/cheats.h Patches: galleries, Fusion Mode, the
-   Fusion suit, Hard Mode), after .code is in memory. The recompiled code hands each rewritten word to interp.c. */
-void lm_apply_patches(void);
-/* Once the native code is loaded: the functions holding the words it does not check (patches added since players
-   built theirs) run on the interpreter. */
-void lm_patches_module_loaded(void);
-void lm_draw_lists_install(void);   /* the level's pieces past the 3DS's budget of 300, for the wider view (draw_lists.cpp) */
+/* ---- the game's code (game.cpp): its hooks, once the native code is loaded ---- */
+void lm_game_install(void);
 
-/* ---- the scene (screen.cpp), from the stage the game loads (layered_fs.cpp) ---- */
-enum { LM_SCENE_BOOT, LM_SCENE_TITLE, LM_SCENE_MAP, LM_SCENE_DEMO, LM_SCENE_COURSE };
-void lm_scene_note(const char *path);          /* a RomFS file the game read whole (/StageData/<name>Stage<part><n>.szs) */
-int  lm_scene(void);                           /* LM_SCENE_* */
-int  lm_course_shown(void);                    /* the touch screen draws a course's HUD (reliable after a save state) */
-int  lm_scene_name(char *out, int size);       /* the stage's name ("CourseSelectW1"); its length */
-/* pica.c: the touch screen's menu (its draws drawn again into the top screen) shows: the pad takes the menus' layout */
-int  lm_overlay_menu_shown(void);
-void lm_overlay_menu_set(int on);              /* pica.c: it was drawn into this frame's top screen */
-/* pica.c, at each top-screen frame: whether the touch screen's menu goes on the top screen now */
-int  lm_overlay_wanted(void);
-int  lm_course_hud_on_top(void);               /* the touch screen's course HUD drawn on the top screen too (pica.c hud_replay) */
-/* pica.c, at each touch screen frame: the keys of the textures it drew with (their content: pica.c tex_key) */
-void lm_overlay_textures(const uint32_t *keys, int count, int covered);   /* (covered: solid black over all of it, drawn last) */
-/* ...and where, in the top screen's color buffer (240 across x 400 along): its top-left place[0], place[1], its scale
-   across and along place[2], place[3]; *dim the game's picture's dimming behind it (0..1). 0: not shown. */
-int  lm_overlay_place(float place[4], float *dim);
+/* ---- the scene, from the files the game loads (layered_fs.cpp): screen.cpp ---- */
+void lm_scene_note(const char *path);
 
-/* ---- the single screen (screen.cpp; msr2ds's compositor's interface) ---- */
-/* One quad over the view, in window (drawable) pixels: a region of the bottom screen (style[3] = mode 0 plain,
-   1 luma-keyed, 3 drawn over black), a solid fill (mode 2), or a sprite of one of the game's atlases (source 3; mode 4
-   an additive one tinted, 5 tinted by color, 6 additive tinted by color). lm.frag reads these as they are. */
-typedef struct {
-    float dst[4];     /* x, y, w, h */
-    float src[4];     /* bottom screen u0, v0, u1, v1 (0..1, screen-oriented) */
-    float style[4];   /* opacity, key low (mode 3: gain), key high, mode */
-    int feather;      /* soft edge in percent of the quad; bits 8-11 keep the left, top, right, bottom edges hard */
-    int circle;       /* circular mask radius in percent (0: none) */
-    int source;       /* 1: the beam slots as held (video.c's copy of the bottom screen before R, lm_beams_held);
-                         2: the menu as last seen (video.c's copy of the bottom screen while it read as one, lm_menu_live);
-                         3: one of the game's atlases, atlas (lm_gui_atlas; src in it, 0..1) */
-    int atlas;        /* source 3: LM_ATLAS_* */
-    float color[4];   /* fill color */
-    int turn;         /* src turned in dst by quarter turns (LmGuiItem.turn; lm.vert) */
-} LmQuad;
-
-typedef struct {
-    float top[4];     /* where the top screen goes (x, y, w, h): the view, moved aside in the gallery */
-    float panel[4];   /* the bottom screen's panel (menus; touches map into it while lm_panel_visible()) */
-    const LmQuad *quads;   /* to draw after the top screen, in order; valid until the next call */
-    int count;
-} LmFrame;
-
-void lm_set_single(int on);       /* the single-screen layout is on: widescreen squeeze, backdrop skip, compositor */
-int  lm_single(void);
-/* Each presented frame: classifies the bottom screen (320x240 RGBA rows, or NULL), advances the fades from the
-   host time (s) and the 3DS buttons (Start opens the pause menu), lays out a ww x wh window. */
-void lm_compose(const uint8_t *bottom, double now, unsigned buttons, float ww, float wh, LmFrame *out);
-void lm_single_layout(float ww, float wh, float top[4], float panel[4]);
-/* R held (missiles): the HUD's beam slots come from video.c's copy of the bottom screen made before (quads with
-   source 1); video.c copies the slots' column each frame this is 0 */
-int  lm_beams_held(void);
-/* The bottom screen reads as a menu this frame: video.c copies it, and the panel's quads with source 2 sample that copy
-   while it does not (the panel fading out as the game draws something else there) */
-int  lm_menu_live(void);
-int  lm_panel_visible(void);
-/* pica_vk: the clip-space scale of the top screen's world draws (x down the screen, y across: widescreen and zoom) */
-void lm_world_scale(float *sx, float *sy);
-/* pica_sw.c: the same for the game's interface on the top screen, without the zoom (its own shape in a wider view) */
-void lm_ui_scale(float *sx, float *sy);
-/* pica_sw.c: the edges the HUD keeps to in a wider view (clip units from the middle: 1 the view's; less with "HUD within 16:9") */
-void lm_ui_edges(float *ex, float *ey);
-void lm_world_shift(float *ox, float *oy);   /* the world's clip offset with its zoom (screen.cpp: a world map's) */
-int lm_world_in_play(void);   /* the compositor's "in play" (the zoom applies) */
-void lm_camera_frame(double now);   /* each VBlank: the game's camera gets the field of view the zoomed view needs (camera_fov.cpp) */
-float lm_fov_gain(float px);   /* the renderer: how much wider than the game's that field of view is, for a draw with the camera's projection (x scale px) */
-int lm_samus_view(float *h, float *v);   /* Samus on the top screen in the game's own view (5:3, zoom 1): h right, v up, -1..1; 0 if none */
-int lm_map_marker(float *x, float *y);   /* minimap.cpp: her marker on the HUD's map as the game draws it (bottom screen pixels); 0 if none */
-int lm_map_focus(void);   /* minimap.cpp: the game's map shows a place of its own (1: the DNA scanner's way, 2: another); 0 if not */
-int lm_input_pad_active(void);   /* the last input came from a gamepad (glyphs.cpp) */
-void lm_input_device(int pad, int sdl_type);   /* video.c: the input just used (0 = keyboard/mouse), for the button names and icons (glyphs.cpp) */
+/* ---- the single screen (screen.cpp) ---- */
+/* each presented frame: the view's aspect eased toward the window's, and where the top screen goes in a w x h window
+   (x, y, w, h); single: the single screen is shown (not 3DS mode's two) */
+void lm_view_frame(int single, double now, float w, float h, float top[4]);
+void lm_view_layout(float w, float h, float top[4]);   /* the same place, nothing moved on */
+int  lm_single(void);              /* the single screen is shown */
+int  lm_original(void);            /* 3DS mode */
+float lm_view_aspect(void);        /* the view's aspect now: 5:3 up to 32:9 */
+int  lm_view_wide(void);           /* ...wider than the 3DS's */
+int  lm_in_play(void);             /* Luigi can be moved: no menu of the game's, no cutscene, the settings closed */
+/* ---- the game's interface on one screen (ui.cpp) ---- */
+/* input.c, each VBlank, before the buttons reach the game: the Game Boy Horror's touch buttons on the controller. *buttons
+   may lose and gain some, the circle pad *cx, *cy too; 1 while a touch is held for the game at *x, *y (touch-screen pixels) */
+int  lm_ui_input(uint32_t *buttons, int *cx, int *cy, int *x, int *y);
+int  lm_ui_open(void);             /* the Game Boy Horror is open over the view: the buttons and sticks are its own */
+int  lm_panel_touch(float wx, float wy, float ww, float wh, int *tx, int *ty);   /* the mouse on a panel: the touch-screen point under it */
+void lm_pad_combo_fired(void);     /* video.c: a save-state combo went off (its buttons do nothing else) */
+/* ---- the buttons' names and icons (glyphs.cpp, font_glyphs.cpp) ---- */
+int  lm_input_pad_active(void);    /* the last input came from a gamepad */
+void lm_input_device(int pad, int sdl_type);   /* video.c: the input just used (0 = keyboard/mouse) */
 void lm_input_bindings_changed(void);
-/* The game's menus take the bindings as play does (glyphs.cpp; until the playtest build 0.1.0z a pad's bottom face button chose and its
-   right one went back in them, the menus' layout): lm_buttons_state (screen.cpp, each frame) says whether a menu
-   shows, lm_menu_buttons whether a pad's buttons follow a layout of their own now (0), lm_pad_choose the SDL button
-   that chooses in touch mode (the one bound to the game's A), lm_settings_choose in the port's settings menu (the
-   bottom one, a Nintendo pad's right one, whatever the bindings). */
-void lm_buttons_state(int input, int icons);
-int lm_menu_buttons(void);
-int lm_pad_choose(void);
-int lm_pad_back(void);   /* the SDL button that goes back there */
-int lm_settings_choose(void);
-int lm_settings_back(void);
-int lm_glyph_sheet(const uint8_t *level0, uint32_t w, uint32_t h, int fmt);   /* pica_vk.c: one of the face-button icon sheets (1, 2) or 0 */
+int  lm_settings_choose(void);     /* the SDL button that chooses in the port's settings menu (a Nintendo pad's right one), and goes back */
+int  lm_settings_back(void);
+int  lm_glyph_sheet(const uint8_t *level0, uint32_t w, uint32_t h, int fmt);   /* pica_vk.c: a texture of the game's with a button's picture (1 on), or 0 */
 void lm_glyph_patch(int sheet, uint8_t *rgba, uint32_t w, uint32_t h);
 /* ...and before it, for a texture pack's: the characters its font lacks, from the game's sheet (level0, gw x gh), into out */
 void lm_glyph_fill(int sheet, const uint8_t *level0, uint32_t gw, uint32_t gh, const uint8_t *pack, uint8_t *out, uint32_t w, uint32_t h);
 unsigned lm_glyph_version(void);
-unsigned lm_glyph_version_of(int sheet);   // a sheet's own (the font sheet's: its spares only)
-/* The pause's Controls page names play's buttons in a menu (compositor.cpp ControlsIcons): the game's face icon (0-3:
-   A, B, X, Y) that shows now the pad button play binds control (C_*) to, -1 when none does (pad_button: that button,
-   -1 unbound), -2 when the icons need no change (the keyboard's and an unknown device's follow the bindings) */
-int lm_glyph_play_face(int control, int *pad_button);
-/* a pad button's (or trigger's: PAD_TRIGGER_*) short name on the device in use: "LT", "RS", "View" ... */
-const char *lm_pad_label(int button);
-/* pica_vk: each draw into the bottom screen's target (1 if it is a full-screen backdrop quad of the title menus);
-   returns 1 to leave it out. lm_bottom_frame at each display transfer. */
-int  lm_skip_bottom_draw(int quad_backdrop);
-void lm_bottom_frame(void);
-/* The pad's triggers (input_bridge.cpp): 0 = LT, Morph Ball (taps the minimap); 1 = RT, the next beam (taps its slot);
-   2 = the beam before (the mouse wheel up); with R held, 1 and 2 switch between Missile and Super Missile (taps those
-   slots). Only while the HUD shows. input.c then holds the tap lm_injected_touch gives (1 while it lasts; a missile
-   tap ends when R, in the buttons the game gets, comes up). */
-void lm_trigger(int which);
-/* Polterscreen: the course's touch-screen controls on buttons (screen.cpp): the game's Select taps the stocked item's
-   ring, the D-pad's Left and Right tap the camera's turn arrows, while the touch screen shows the course's HUD and no
-   menu. *buttons loses the Select it took (the game pauses on Select too); 1 while a tap lasts, at *x, *y. */
-int  lm_injected_touch(uint32_t *buttons, int *x, int *y);
-int  lm_pointer_stick(void);   /* the right stick moves the touch screen's pointer (1), both sticks do (2), neither (0) */
-/* The menus' touch buttons on the D-pad (compositor.cpp: the file select's Copy and Delete, the pause menu's toolbar
-   and map pins): input.c's buttons and circle pad, which it may keep from the game, the D-pad as the menus mean it
-   (its bits or the circle pad's digital directions), *take |= 1 to keep that D-pad from the game (|= 2: the analog
-   stick too), and its tap at x, y (1 while it holds) */
-int  lm_footer_input(uint32_t *buttons, uint32_t dpad, int *take, int *cx, int *cy, int *x, int *y);
-void lm_trigger_hold(int which, int down);   /* video.c: ZL (0) or ZR (1) pressed or let go (the map pins' drag) */
-/* Touch navigation (src/lm/touch_nav.cpp): a highlight over the touch screen's buttons, moved with the pad or keys */
-int  lm_touch_active(void);
-void lm_touch_toggle(void);             /* T (keyboard) */
-void lm_touch_step(int dx, int dy);
-void lm_touch_finger(int down);         /* press (hold to drag) and lift */
-void lm_touch_close(void);
-void lm_touch_frame(float stick_x, float stick_y, int any_held);   /* each frame: stick (-1..1, y up), anything held */
-int  lm_input_blocked(void);            /* the game gets no pad input (touch navigation, until its closing button is up) */
-int  lm_station_map(void);              /* a Teleport Station's area map shows, where the D-pad chooses the station */
+unsigned lm_glyph_version_of(int sheet);
+const char *lm_pad_label(int button);   /* a pad button's (or PAD_TRIGGER_*'s) short name on the device in use: "LT", "RS", "View" ... */
 
-/* ---- cheats (cheats.cpp; the emulator-based build's ApplyLmRefills) ---- */
-void lm_cheats_frame(double now);   /* each VBlank: the extras' patches follow the settings, refills, setter calls queued */
-float lm_game_item(uint32_t key, const char *name);   /* cheats.cpp: Samus's item by key global (the North American game's
-                                                      address) and name; -1: cannot tell */
-int lm_metroid_radar(float rgba[4][4]);   /* cheats.cpp: the Metroid radar sprites' colors (base, color, highlight, flare); 0: not found yet */
-int lm_samus_beam(int *morph);   /* cheats.cpp: her beam (0 usual, 1 Ice, 2 Grapple; -2 another gun in use, -1 cannot tell) and Morph Ball (1/0/-1) */
+/* ---- cheats (cheats.cpp) ---- */
+void lm_cheats_frame(double now);   /* each VBlank */
 struct CPU;
 int lm_game_hook(struct CPU *c);
 
 /* ---- texture packs (textures.cpp; Azahar's custom textures, as the emulator-based build loads them) ---- */
-int  lm_fps60_option(void);                    /* AlonBorodAHub's 60 FPS patch made a game mod (launcher.cpp): offered */
-int  lm_fps60_installed(void);                 /* its mod folder is there */
-int  lm_fps60_state(char *note, int size);     /* 0 none, 1 under way, 2 installed, 3 failed */
-void lm_fps60_install(void);
-/* Link's tunics in the player's colors (tunic_colors.cpp): which tunic's cloth a texture has (at its new bytes; 0 none), the
-   color it is to have as a number that changes with it (0 the game's own), and its pixels colored, src to dst */
-int  lm_tunic_texture(const uint8_t *level0, uint32_t w, uint32_t h, int fmt);
-unsigned lm_tunic_version(int tunic);
-void lm_tunic_drawn(int tunic, uint32_t h);   /* a draw with it (its texture's height): which tunic Link wears */
-void lm_tunic_tint(int tunic, uint32_t va, uint32_t w, uint32_t h, int fmt, const uint8_t *src, uint8_t *dst, uint32_t pw, uint32_t ph);
 int  lm_textures_add_pack(const char *dir);   /* the enabled packs, highest priority first, before the game starts */
 void lm_textures_start(void);
 int  lm_textures_active(void);
@@ -257,95 +143,9 @@ void lm_texture_done(uint64_t key);          /* uploaded: the pixels may go */
    when it cannot be read (gui_assets.cpp: the game's atlases) */
 int  lm_texture_copy(uint64_t key, uint8_t **rgba, uint32_t *w, uint32_t *h);
 
-/* ---- the game's interface pictures (gui_assets.cpp): its sprite sheets and fonts, drawn as the compositor's quads
-   with source 3. All main thread; they start loading on the first call. ---- */
-enum { LM_ATLAS_HUD_OPAQUE, LM_ATLAS_HUD, LM_ATLAS_FONT, LM_ATLAS_WHITE, LM_ATLAS_MAINMENU, LM_ATLAS_COUNT };
-/* An atlas (RGBA8, rows top-down) and its version: 0 until it is read, a new one when a pack's replacement arrives.
-   The pixels stay valid until the version changes. */
-unsigned lm_gui_atlas(int atlas, const uint8_t **rgba, uint32_t *w, uint32_t *h);
-/* The game's own alpha of an atlas (w x h of the game's, rows top-down), a texture pack's or not; 0 until it is read */
-int lm_gui_atlas_game_alpha(int atlas, const uint8_t **alpha, uint32_t *w, uint32_t *h);
-enum {
-    LM_SPRITE_POWER, LM_SPRITE_ICE, LM_SPRITE_GRAPPLE, LM_SPRITE_WAVE, LM_SPRITE_SPAZER, LM_SPRITE_PLASMA,   /* beams */
-    LM_SPRITE_DNA_COUNT, LM_SPRITE_METROID_BASE, LM_SPRITE_METROID_COLOR, LM_SPRITE_METROID_HIGHLIGHT,
-    LM_SPRITE_FLARE, LM_SPRITE_ERASE, LM_SPRITE_UP_WINDOW, LM_SPRITE_COUNT
-};
-/* A sprite's atlas and rectangle in it (u0, v0, u1, v1): 1, or 0 while that atlas is not there */
-int lm_gui_sprite(int sprite, int *atlas, float uv[4]);
-enum { LM_FONT_HEFTY, LM_FONT_BIG, LM_FONT_MEDIUM, LM_FONT_SMALL, LM_FONT_COUNT };   /* digital_hefty, _big, ... */
-/* A glyph of a font, in LM_ATLAS_FONT: its rectangle (uv), size, left bearing, height of its top above the baseline
-   and advance, in the font's pixels */
-typedef struct { float uv[4]; float w, h, left, top, advance; } LmGlyph;
-int lm_gui_font(int font, float *size, float *ascent);   /* 1 when the font can be drawn; ascent: baseline below the top */
-int lm_gui_glyph(int font, unsigned code, LmGlyph *glyph);
-/* By the game's own names' hashes (the packages' CRC-32 of a path): a font file's (LM_FONT_*), a texture's
-   (LM_ATLAS_*); -1 for one not loaded here */
-int lm_gui_font_by_file(uint32_t hash);
-int lm_gui_atlas_by_path(uint32_t hash);
-/* A sprite a label's text embeds, @[NAME]: its atlas, rectangle and size in its atlas' pixels; 0 if unknown */
-int lm_gui_embedded(const char *name, size_t length, int *atlas, float uv[4], float *w, float *h);
-
-/* ---- the title menus' touch screen as the game holds it (gui_tree.cpp) ---- */
-/* One sprite or glyph of it, in touch-screen pixels, in the order the game draws them */
-typedef struct {
-    float x, y, w, h;
-    float uv[4];        /* in atlas (flips applied) */
-    float color[4];     /* the game's (may pass 1) */
-    float clip[4];      /* drawn only inside x0, y0, x1, y1 (the pause map's view) */
-    int atlas;          /* LM_ATLAS_* */
-    int additive;       /* blended additively (the game's Additive), else by alpha */
-    int glyph;          /* part of a label's text */
-    uint32_t name;      /* the object's name hash (CRC-32 of its name: ButtonSelectCopyBase ...) */
-    uint32_t sprite;    /* a sprite's sheet item's name hash (Button_Selected ...) */
-    int anchor;         /* where it goes on a touch screen drawn wider than 4:3 (LM_ANCHOR_*) */
-    uint32_t group;     /* the named container it lies in where one matters (ControlsComposition: the pause's Controls page) */
-    int turn;           /* a sprite the game turns: quarter turns (1 a quarter clockwise on the screen, 3 counterclockwise);
-                           x, y, w, h are then the turned picture's rectangle (LmQuad.turn) */
-} LmGuiItem;
-/* LmGuiItem.anchor: kept to the middle (as the 3DS draws it), to the left or right edge (a piece, or its group, against
-   that edge of the screen, or lying in one that is), stretched between its ends (a piece wider than 60% of the screen
-   in no narrower group, with an end against an edge: backgrounds, bars, a bar's halves; each end keeps its shape where it goes,
-   lm_anchor_end), or the map's (the middle, its view opened to the width) */
-enum { LM_ANCHOR_MIDDLE, LM_ANCHOR_LEFT, LM_ANCHOR_RIGHT, LM_ANCHOR_STRETCH, LM_ANCHOR_MAP };
-/* where an end of a piece at x (touch-screen pixels) goes: against the left or right edge, or with the middle */
-static inline int lm_anchor_end(float x) { return x <= 2.f ? LM_ANCHOR_LEFT : x >= 318.f ? LM_ANCHOR_RIGHT : LM_ANCHOR_MIDDLE; }
-/* This frame's (main thread): the count, 0 when the game holds no interface tree here (the title menus' root, or in
-   play the in-game root with the HUD and the pause menu). Valid until the next call. */
-int lm_gui_tree(const LmGuiItem **items);
-/* The Aeion abilities' page the game shows on the touch screen when Samus gains an Aeion ability (AbilitiesCore): 1
-   while it shows. Main thread. */
-int lm_gui_abilities(void);
-/* The top screen's message box (USMComposition: an item's name, "Use the Teleport Station?", a Recharge Station's
-   message): 1 while it shows. Main thread. */
-int lm_gui_dialog(void);
-/* The HUD's opacity as the game holds it (0 to 1), -1 when it has none: in play's buttons from its first fade in after a
-   load, before the bottom screen reads as the HUD (compositor.cpp). Main thread. */
-float lm_gui_hud_alpha(void);
-/* Objects of the in-game interface by their name hashes, shown or not, on either screen: each as lm_gui_tree's pieces
-   (a sprite with its picture; anything else its rectangle and color, atlas -1), w 0 for one not found. The count found.
-   Main thread. */
-int lm_gui_named(const uint32_t *names, int count, LmGuiItem *items);
-/* A paged label of the in-game interface by its name hash: 2 when its page is typed out and another follows on A, 1
-   typed out and the last, 0 while it types, -1 for none. Main thread. */
-int lm_gui_label_waits(uint32_t name);
-/* The pause map's world map (SR388's areas; the Teleport Station's too): its opacity in lm_gui_tree's last call, 0 when
-   it is not shown */
-float lm_gui_world_map(void);
-/* The pause map's view (MinimapHang) in lm_gui_tree's last call: x0, y0, x1, y1 in touch-screen pixels and 1, else 0 */
-int lm_gui_map_view(float view[4]);
-/* The pause map's view widened by so many touch-screen pixels at each side of the screen it reaches, from the next
-   lm_gui_tree call on (the pause screen fitted to a wider window: the map fills it). Main thread. */
-void lm_gui_map_margin(float margin);
-/* In play: the HUD's minimap (the touch screen's map view and what it holds, not clipped to it), its view's rectangle
-   in view (x, y, w, h, touch-screen pixels); 0 where there is none. Its dark fill round the rooms in colors times shade
-   (its background's). Main thread; valid until the next call. */
-int lm_gui_minimap(const LmGuiItem **items, float view[4], float shade);
-/* The mouse at wx, wy (a window of ww x wh) on the pause screen fitted to the window: the touch-screen point under it in
-   tx, ty and 1; 0 where the panel is drawn as the game draws it (mapped to its rectangle then). Main thread. */
-int lm_panel_touch(float wx, float wy, float ww, float wh, int *tx, int *ty);
 /* layered_fs.cpp: a RomFS file by its path (with the game mods' files), malloc'd for the caller; NULL if not there */
 uint8_t *lm_romfs_file(const char *path, size_t *size);
-void lm_textures_stats(unsigned *textures, unsigned *loaded, unsigned *failed);    /* dispatch.cpp, at the frame limiter's trap: runs the queued calls; 0 when it was ours */
+void lm_textures_stats(unsigned *textures, unsigned *loaded, unsigned *failed);
 
 /* kernel.c: the calling thread below the game's, for work no frame waits for (texture decodes, scans, cache saves) */
 void k_background_thread(void);

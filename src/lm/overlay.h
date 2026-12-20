@@ -18,98 +18,55 @@
 #include <thread>
 #include <utility>
 #include <vector>
-#ifndef LM_NATIVE
-#include <QString>
-#endif
+#include "lm/presentation.h"
 #include "lm/overlay_hook.h"
-#include "lm/randomizer.h"
-#include "lm/tunic_colors.h"
 
 struct ImGuiContext;
 
 namespace LM {
 
-/// Options of the single-screen presentation, saved in user/lm/settings.ini.
+/// The player's settings, saved in user/lm/settings.ini ([General]).
 struct PlayerSettings {
+    // The view (lm/presentation.h)
     bool widescreen = true;
-    bool ultrawide = true;   ///< With widescreen: the view fills a window wider than 16:9, up to 32:9 (never on without it)
-    bool fill_16_10 = true;  ///< With widescreen: the view fills a window taller than 16:9, down to 16:10 (never on without it)
-    bool aspect_4_3 = false; ///< polterscreen: 4:3 mode (Presentation::aspect_4_3), in place of widescreen while on
-    float camera_zoom = .7f; ///< The view in play: below 1 wider, above 1 closer (0.7: pulled back, the default since 2026-12-09)
-    bool wide_culling = true; ///< polterscreen: the game draws all of a wider view (Presentation::wide_culling)
-    float hud_scale = .6f;
-    float hud_opacity = 1.f;
-    bool show_minimap = true;
-    float minimap_size = 1.15f;
-    float minimap_opacity = .85f;
-    float minimap_brightness = 1.f;
-    bool show_counters = true;
-    bool show_abilities = true;
-    bool hud_within_16_9 = false; ///< Ultrawide: the HUD at the corners of the view's middle 16:9
-    bool show_hud = true; ///< The HUD in play (hearts, energy, rupees, the action prompt, counters); off: left out
-    float hearts_size = .7f; ///< The hearts and the energy gauge at this size (.5 to 1), toward their corner
-    /// The HUD's pieces in play, each in a place of the view (the HUD tab's grid): HudPiece order, a HudPlace each (the
-    /// lower right is the action prompt's alone). By default the hearts at the upper left, the rupees at the lower
-    /// left, the equipped items at the upper right, the counters at the top's middle.
-    std::array<int, 4> hud_place{0, 3, 2, 1};
-    float panel_scale = 1.f;
-    bool fit_pause = true;  ///< The pause screen laid out over the whole window, its pieces keeping their shape
-    float menu_backdrop = .5f; ///< How dark the game behind the touch-screen menus is (lm_overlay_place)
-    bool control_hints = true;  ///< Help text beside the pause menu, file select and touch mode
-    float menu_scale = 1.34f;
+    bool ultrawide = true;   ///< Never on without widescreen
+    bool fill_16_10 = true;  ///< Never on without widescreen
+    bool aspect_4_3 = false; ///< In place of widescreen while on
+    float camera_zoom = 1.f; ///< CameraZoomMin..CameraZoomMax
+    // The interface
+    bool show_hud = true;
+    float hud_size = 1.f;    ///< .5 to 1.25
+    bool hud_within_16_9 = false;
+    int map_place = Presentation::MapTopRight; ///< The map in play: a corner, or MapOff
+    float map_size = 1.f;    ///< .5 to 1.5
+    float map_opacity = .85f;
+    float panel_scale = 1.f; ///< .6 to 1: the Game Boy Horror opened over the view
+    float menu_backdrop = .5f;
+    float menu_scale = 1.34f; ///< This menu's
     bool show_fps = false;
-    int frame_rate = 60; ///< One of FrameRate::Choices (lm/frame_rate.h)
-    // polterscreen's picture (EmulatorSettings::bloom_option, hdr_option)
-    float bloom = .75f;    ///< The game's glow, 1 = as the game draws it
-    bool hdr = false;      ///< HDR output
-    float hdr_peak = 0.f;  ///< HDR: the brightest highlights in nits, 0 = the display's peak
-    float hdr_paper = 0.f; ///< HDR: the game's white in nits, 0 = Windows' SDR content brightness
-    bool fxaa = false;          ///< FXAA on the game's picture at its internal resolution (#51)
-    bool smooth_packs = false;  ///< Texture packs' textures filtered smoothly where the game filters its own sharply (#51)
-    float brightness = 1.f;     ///< The picture's brightness, contrast and saturation, 1 = as drawn (#25; 0.5..1.5)
+    int frame_rate = 60;     ///< One of FrameRate::Choices
+    // The picture
+    bool hdr = false;
+    float hdr_peak = 0.f;    ///< The brightest highlights in nits, 0 = the display's peak
+    float hdr_paper = 0.f;   ///< The game's white in nits, 0 = Windows' SDR content brightness
+    bool fxaa = false;
+    bool smooth_packs = false;  ///< Texture packs' textures filtered smoothly where the game filters its own sharply
+    float brightness = 1.f;     ///< .5 to 1.5 each
     float contrast = 1.f;
     float saturation = 1.f;
-    int stereo = 0;             ///< Stereoscopic 3D (#17): 0 off, 1 side by side at half width, 2 at full width
-    float stereo_depth = 1.f;   ///< 3D depth: the 3DS's 3D slider (StereoDepthMin..StereoDepthMax; 1 its top)
-    bool stereo_swap = false;   ///< The eyes swapped: the right eye's picture on the left
-    // Extras otherwise given by amiibo (lm/cheats.h)
-    bool unlock_galleries = true;
-    bool unlock_fusion_mode = true;
-    bool unlock_hard_mode = true;  ///< Hard Mode from the start: a new file and every New Game offer it
-    bool fusion_suit = false;
-    // Cheats: inventory items kept at their maximum (lm/cheats.h Refills)
-    bool infinite_energy = false;
-    bool infinite_missiles = false; ///< Super Missiles and Power Bombs too
-    bool infinite_aeion = false;
-    bool stop_timer = false;   ///< Polterscreen: a course's timer stands still (Cheats::StopTimer)
-    bool infinite_lives = false;   ///< Polterscreen: no life is lost (Cheats::InfiniteLives)
-    bool invincible = false;   ///< Polterscreen: Link takes no damage (Cheats::Invincible)
-    bool max_rupees = false;   ///< Polterscreen: the rupees kept at 9999 (Cheats::MaxRupees)
-    std::array<Tunic::Choice, 3> tunics{};   ///< Polterscreen: the green, blue and red tunics' colors (lm/tunic_colors.h)
-    std::array<Tunic::Choice, 3> caps{{{Tunic::Same}, {Tunic::Same}, {Tunic::Same}}};   ///< ...and the cap's of each
-    int damage_taken = 100;   ///< polterscreen: percent of a hit's damage Samus takes (Cheats::DamageTakenChoices)
-    int damage_dealt = 100;   ///< polterscreen: percent of a hit's damage enemies take (Cheats::DamageDealtChoices)
-    int language = 1; ///< The game's text: a 3DS system language, one of Languages (polterscreen)
-    bool discord_presence = true; ///< polterscreen: Discord Rich Presence (runtime/lm/discord.cpp)
-    /// polterscreen (a PC): a Randovania seed's game connection (runtime/soc.c) takes other devices' connections, not
-    /// only this computer's. Off by default; the Android app always takes them.
-    bool randovania_lan = false;
-    /// polterscreen: 3DS mode, from the game's next start (Presentation::original). Never on by default, and no preset
-    /// turns it on.
-    bool original_3ds = false;
-    /// polterscreen (not the Android app): the launcher's Skip the launcher. Started on its own, the program plays at
-    /// once (as polterscreen-direct); the launcher still opens when the game can't start, a newer release waits, the game
-    /// crashed or its menu's Quit to the launcher asked (native/runtime/lm/launcher.cpp). Off by default.
+    int stereo = 0;             ///< Stereoscopic 3D: 0 off, 1 side by side at half width, 2 at full width
+    float stereo_depth = 1.f;   ///< The 3DS's 3D slider (StereoDepthMin..StereoDepthMax; 1 its top)
+    bool stereo_swap = false;
+    // Cheats (lm/cheats.h)
+    bool infinite_health = false;
+    bool infinite_element = false;
+    bool quick_capture = false;
+    int language = 1; ///< One of Languages
+    bool discord_presence = true; ///< runtime/lm/discord.cpp
+    bool original_3ds = false;    ///< 3DS mode, from the game's next start
+    /// (Not the Android app.) Started on its own, the program plays at once, as polterscreen-direct does; the launcher still
+    /// opens when the game can't start, a newer release waits, the game crashed or its menu's Quit to the launcher asked.
     bool skip_launcher = false;
-    // Online co-op (native/runtime/coop_net.h): the CO-OP tab's
-    int online_mode = 0;         ///< How players connect: 0 the private relay, 1 direct when possible, 2 LAN or address
-    std::string online_name;     ///< This player's name, as the others see it ("": Player)
-    bool online_public = false;  ///< Rooms hosted here are in the public list
-    bool online_names = true;    ///< The others' names over their Links
-    bool online_save = false;    ///< The game plays the co-op save, whose progress a room shares (from its next start)
-    bool online_enemies = true;  ///< With it: the enemies of an area are shared too
-    std::string online_code;     ///< The room code last typed
-    std::string online_address;  ///< The host's address last typed
     // The video settings the player last set by hand, which no preset makes (the Display tab's Custom): kept when a
     // preset replaces them, so Custom brings them back
     bool custom_video = false; ///< The values below are the player's (none yet: Custom is not offered)
@@ -117,44 +74,30 @@ struct PlayerSettings {
     int custom_aniso = 1;
     bool custom_fsr = true;
     int custom_frame_rate = 60;
-    bool custom_wide_culling = true;
     bool custom_power_saving = false;
 
-#ifdef LM_NATIVE
-    // polterscreen reads and writes settings.ini without Qt (native/runtime/lm/settings.cpp)
-    void Load(const std::string& path);
+    void Load(const std::string& path);   // (native/runtime/lm/settings.cpp)
     void Save(const std::string& path) const;
-#else
-    void Load(const QString& path);
-    void Save(const QString& path) const;
-#endif
     /// Pushes the values to the renderer (lm/presentation.h).
     void Publish() const;
-    /// The values the game plays with: these, or in 3DS mode (Presentation::original) with the 3DS's 5:3 view in place
-    /// of widescreen and the zoom (the player's own are kept for when it is off).
+    /// The values the game plays with: these, or in 3DS mode with the 3DS's own view.
     PlayerSettings AsPlayed() const;
 };
 
-/// The languages the North American game (revision 1) has text for, by 3DS system language (cfg block 0x000A0002):
-/// English, French and Spanish (its LocalizedData: UsEnglish, UsFrench, UsSpanish).
-/// The game's languages (3DS system language values): the European game has all five, the North American one those
-/// marked `usa` (English, French and Spanish)
+/// The game's languages, by 3DS system language (cfg block 0x000A0002): the North American game has English, French and Spanish.
 struct Language {
     const char* name;
     int value;
-    bool usa;
 };
-inline constexpr std::array<Language, 5> Languages{{
-    {"English", 1, true},
-    {"Fran\xC3\xA7" "ais", 2, true},
-    {"Deutsch", 3, false},
-    {"Italiano", 4, false},
-    {"Espa\xC3\xB1" "ol", 5, true},
+inline constexpr std::array<Language, 3> Languages{{
+    {"English", 1},
+    {"Fran\xC3\xA7" "ais", 2},
+    {"Espa\xC3\xB1" "ol", 5},
 }};
 
 /// Camera zoom range: the widest and the closest view in play (1 is the game's).
-inline constexpr float CameraZoomMin = .5f;
-inline constexpr float CameraZoomMax = 1.5f;
+inline constexpr float CameraZoomMin = .8f;
+inline constexpr float CameraZoomMax = 1.3f;
 
 /// Stereoscopic 3D choices (PlayerSettings::stereo) and the depth's range: the 3DS's slider from its first step, and past
 /// its top up to three times as deep (#15: a 3DS's full 3D looks shallow on a large 3D display or in VR)
@@ -163,13 +106,8 @@ inline constexpr std::array<const char*, 3> StereoNames = {"Off", "Side by side 
 inline constexpr float StereoDepthMin = .1f;
 inline constexpr float StereoDepthMax = 3.f;
 
-/// Frame rate choices, as FrameRate::Choices: the game's own 60, and 90, 120 and 144 by frame interpolation.
-inline constexpr std::array<const char*, 4> FrameRateNames = {"60 FPS (original)", "90 FPS (experimental)", "120 FPS (experimental)",
-                                                              "144 FPS (experimental)"};
-
-/// The damage multipliers' choices, as Cheats::DamageTakenChoices and DamageDealtChoices.
-inline constexpr std::array<const char*, 6> DamageTakenNames = {"25%", "50%", "75%", "100% (the game's)", "150%", "200%"};
-inline constexpr std::array<const char*, 6> DamageDealtNames = {"50%", "100% (the game's)", "150%", "200%", "300%", "400%"};
+/// Frame rate choices, as FrameRate::Choices: the game's own 30, and more by frame interpolation.
+inline constexpr std::array<const char*, 5> FrameRateNames = {"30 FPS (original)", "60 FPS", "90 FPS", "120 FPS", "144 FPS"};
 
 /// Internal resolution choices, by factor (0 = match the window).
 inline constexpr std::array<const char*, 11> ResolutionNames = {
@@ -189,24 +127,22 @@ constexpr int AnisoChoice(int value) {
     return choice;
 }
 
-/// The Display tab's video presets: the internal resolution, anisotropic filtering, upscaling, frame rate and how much
-/// of a wider view the game draws, set together; Minimum also turns power-saving waits on. Other values are Custom,
-/// which the menu keeps (PlayerSettings::custom_video) while a preset is in use. Bloom only scales the game's glow, and
-/// V-Sync and HDR follow the display: presets leave them as they are.
+/// The Display tab's video presets: the internal resolution, anisotropic filtering, upscaling and frame rate, set together;
+/// Minimum also turns power-saving waits on. Other values are Custom, which the menu keeps (PlayerSettings::custom_video)
+/// while a preset is in use. V-Sync and HDR follow the display: presets leave them as they are.
 struct VideoPreset {
     const char* name;
     int resolution;     ///< Internal resolution factor (at most EmulatorSettings::max_resolution)
     int aniso;          ///< One of AnisoChoices
     bool fsr;           ///< Upscaling with FSR 1, else linear
-    int frame_rate;     ///< At least this, so a faster rate chosen for a faster display stays (Minimum: the game's own 30)
-    bool only_3ds_view; ///< (Samus Returns' camera: unused here, false)
+    int frame_rate;     ///< At least this, so a faster rate chosen for a faster display stays
     bool power_saving;  ///< Turns power-saving waits on; false leaves them as they are (they follow the processor)
 };
 inline constexpr std::array<VideoPreset, 4> VideoPresets{{
-    {"Minimum", 2, 1, false, 60, false, true},
-    {"Medium", 4, 1, true, 60, false, false}, // the launcher's defaults
-    {"High", 6, 8, true, 60, false, false},
-    {"Ultra", 9, 16, true, 60, false, false},
+    {"Minimum", 2, 1, false, 30, true},
+    {"Medium", 4, 1, true, 60, false}, // the launcher's defaults
+    {"High", 6, 8, true, 60, false},
+    {"Ultra", 9, 16, true, 60, false},
 }};
 
 /// Power-saving waits by default: on a processor with 4 threads or fewer, where the spinning waits take the game's.
@@ -267,8 +203,6 @@ struct ControlsSnapshot {
     std::vector<Row> rows;
     int capturing = -1; ///< Row waiting for a new input, or -1
     bool controller_connected = false;
-    bool right_stick_option = false; ///< polterscreen: the Aeion abilities can be put on the right stick
-    bool right_stick_dpad = false;   ///< The right stick is the D-pad, the pad's D-pad the Circle Pad
     /// Polterscreen: the Controls tab's face buttons. Each of the pad's four (SDL's order by position: bottom,
     /// right, left, top) and the control bound to it (C_A...: 0 A, 1 B, 2 X, 3 Y; another control, or -1 none).
     bool face_option = false;
@@ -305,11 +239,6 @@ struct ModsSnapshot {
     bool dump_option = true;     ///< Dump can be changed (not on a polterscreen without libpng)
     unsigned dumped = 0;         ///< polterscreen: the textures dumped this session
     std::string dump_folder;     ///< polterscreen: where they go
-    /// polterscreen: AlonBorodAHub's 60 FPS patch, made into a game mod: 0 not offered, 1 installed from here
-    int fps60_option = 0;
-    bool fps60_installed = false;    ///< The mod this made is in the game mods folder
-    int fps60_state = 0;             ///< 0 none, 1 under way, 2 installed, 3 failed
-    std::string fps60_note;          ///< Its step, or what went wrong
 };
 
 /// polterscreen's launcher: the menu before the game runs (native/runtime/lm/launcher.cpp). Its
@@ -360,7 +289,6 @@ struct LauncherSnapshot {
     std::string saves_from;   ///< Confirm: the folder holding the saves found
     std::string saves_detail; ///< Confirm: how many files, when last saved, other save folders there
     std::string saves_note;   ///< Searching: where; Done: where the previous saves went; Failed: why
-    std::string coop_note;    ///< What Copy my normal save did
     std::string saves_folder; ///< Where the game keeps its saves
     /// polterscreen: save sync with the player's own save server (native/runtime/lm/save_sync.cpp), the launcher's and
     /// the game's "Save sync" row; Off (no row) unless the user folder has save_server.json. recomp_saves_c.h's order.
@@ -422,7 +350,6 @@ struct OverlayAction {
         CancelBind,
         GamepadLayout,    ///< Map every control to the connected gamepad, by position
         KeyboardLayout,   ///< Restore the default keyboard bindings
-        RightStickDpad,   ///< polterscreen: the Aeion abilities on the right stick (`value` 0 or 1)
         FaceButton,       ///< Polterscreen: a face button's control (`value` button << 8 | control; FaceDefault, Face3ds)
         TriggerPress,     ///< polterscreen: the triggers' press point (`value` %)
         StickDeadzone,    ///< Polterscreen: the left stick's dead zone (`value` %)
@@ -453,7 +380,6 @@ struct OverlayAction {
         LauncherImportConfirm, ///< Import the saves found
         LauncherImportCancel,  ///< Leave the saves found
         LauncherSavesFolder,   ///< Open the saves folder
-        LauncherCoopCopy,      ///< The normal save copied into the co-op save (the old one kept in its backups)
         LauncherGpuDriver,        ///< polterscreen (Android): the game's GPU driver, `text` its folder name ("": the system's)
         LauncherGpuDriverInstall, ///< polterscreen (Android): install a GPU driver package (the system's file picker)
         LauncherImportCode,       ///< polterscreen (Android): the native code from a PC, its folder chosen with the system's file picker
@@ -472,12 +398,6 @@ struct OverlayAction {
         LauncherPlaceConfirm,     ///< polterscreen (Android): the move confirmed
         LauncherPlaceCancel,      ///< polterscreen (Android): the move not wanted
         QuitToLauncher,           ///< polterscreen: end the game and open the launcher (a game started without it)
-        Fps60Install,             ///< polterscreen: make AlonBorodAHub's 60 FPS patch a game mod (`value` 1)
-        RandomizerOptions,        ///< polterscreen: the randomizer's options: `text` their values, ',' between them (lm/randomizer.h)
-        RandomizerMake,           ///< polterscreen: make a seed (`text` its number, empty: any)
-        RandomizerCancel,         ///< polterscreen: stop making it
-        RandomizerUse,            ///< polterscreen: play the seed in the folder `text` (empty: the normal game)
-        RandomizerPage,           ///< polterscreen: the randomizer's page
         LauncherSyncKeep,         ///< polterscreen: save sync's conflict: this device's save goes to the server
         LauncherSyncUseServer,    ///< polterscreen: save sync's conflict: the server's save in place of this device's
         LauncherSyncRetry,        ///< polterscreen: save sync: ask the server again (it was away, or something failed)
@@ -522,9 +442,6 @@ public:
     void SetPlayerSettings(const PlayerSettings& settings);
     void SetControls(const ControlsSnapshot& controls);
     void SetMods(const ModsSnapshot& mods);
-    /// polterscreen: the randomizer's part of the MODS tab, as it changes
-    void SetRandomizer(const Randomizer::Snapshot& snapshot);
-    void SetFps60(int state, const std::string& note, bool installed);
     /// polterscreen: the launcher's state; while it is active the menu stays open.
     void SetLauncher(const LauncherSnapshot& launcher);
     bool LauncherActive() const {
@@ -573,8 +490,6 @@ private:
     /// polterscreen: the Save sync row (the launcher's Game tab and the game's), only while save sync is on.
     void DrawSaveSync(const LauncherSnapshot& launcher, float label_width);
     void DrawControls(float scale, float label_width, const std::function<void()>& default_focus);
-    bool DrawTunics(PlayerSettings& p, float label_width, const std::function<void()>& default_focus);   ///< true: changed
-    void DrawRandomizer(float label_width);
     void DrawGameMods(const std::function<void()>& default_focus);
     void DrawTexturePacks(float label_width, const std::function<void()>& default_focus);
     /// The rows of a mod list: enable each one, move it up or down. Returns how many there are.
@@ -590,9 +505,6 @@ private:
     ModsSnapshot ModsCopy();
     /// Beside the pause menu and file select: the controls the game only offers by touch, and
     /// how to reach them with touch mode; in touch mode, its own controls.
-    void DrawControlHints(float width, float height);
-    void DrawCoop(float scale, float width, float height);   ///< Online co-op over the game: the others' names, who came and went, the room's code
-    bool DrawCoopTab(PlayerSettings& p, const LauncherSnapshot& launcher, float label_width, float scale, const std::function<void()>& default_focus);
     void DrawMenu(float scale, bool appearing);
     void DrawNamePrompt(float scale, bool appearing);
     void DrawHint(float scale, float width, float height);
@@ -617,9 +529,6 @@ private:
     EmulatorSettings emulator;
     ControlsSnapshot controls;
     ModsSnapshot mods;
-    Randomizer::Snapshot randomizer;
-    std::array<char, 11> randomizer_seed{};   ///< The seed typed in
-    bool randomizer_options = false;          ///< Its options shown
     LauncherSnapshot launcher;
 
     // Renderer thread only
@@ -633,9 +542,6 @@ private:
     bool was_visible = false;
     float fps = 0.f;
     std::atomic<float> fps_bottom{0.f};
-    std::deque<std::pair<double, std::string>> coop_notices;   ///< Online co-op's news and when each goes (the drawing thread's)
-    int hint_set = -1;      ///< Control hints shown (or fading out), an index in the hint sets
-    float hint_alpha = 0.f;
     std::uint64_t fps_frames = 0; ///< Game frames when the count started
     double fps_started = 0.0;
     std::array<char, 1024> game_input{}; ///< The launcher's game file field

@@ -25,115 +25,57 @@ void PlayerSettings::Load(const std::string& path) {
     const auto number = [&](const char* key, float& value) {
         value = static_cast<float>(file.Number("General", key, value));
     };
+    const auto within = [&](const char* key, float& value, float lo, float hi) { number(key, value); value = std::clamp(value, lo, hi); };
     flag("widescreen", widescreen);
     flag("ultrawide", ultrawide);
-    ultrawide = ultrawide && widescreen;   // it widens the 16:9 view: never on without it (the Display tab keeps to that)
+    ultrawide = ultrawide && widescreen;
     flag("fill_16_10", fill_16_10);
-    fill_16_10 = fill_16_10 && widescreen;   // the same: it keeps 16:9's width
+    fill_16_10 = fill_16_10 && widescreen;
     flag("aspect_4_3", aspect_4_3);
-    number("camera_zoom", camera_zoom);
-    camera_zoom = std::clamp(camera_zoom, CameraZoomMin, CameraZoomMax);
-    flag("wide_culling", wide_culling);
-    number("hud_scale", hud_scale);
-    number("hud_opacity", hud_opacity);
-    flag("show_minimap", show_minimap);
-    number("minimap_size", minimap_size);
-    number("minimap_opacity", minimap_opacity);
-    number("minimap_brightness", minimap_brightness);
-    flag("show_counters", show_counters);
-    flag("show_abilities", show_abilities);
-    flag("hud_within_16_9", hud_within_16_9);
+    within("camera_zoom", camera_zoom, CameraZoomMin, CameraZoomMax);
     flag("show_hud", show_hud);
-    number("hearts_size", hearts_size);
-    hearts_size = std::clamp(hearts_size, .5f, 1.f);
-    {   // the HUD's places (the HUD tab's grid). Until the playtest build 0.1.0z the hearts went to the upper or lower left (hearts_top),
-        // the rupees to the other corner on the left, the items to the upper right or nowhere (show_items) and the
-        // counters to the top's middle, the upper left or the upper right (counters_place): a file of then keeps those
-        using namespace Presentation;   // (HudTopLeft...)
-        const bool top = file.Bool("General", "hearts_top", true), items = file.Bool("General", "show_items", true);
-        const int counters = std::clamp(static_cast<int>(file.Number("General", "counters_place", 0)), 0, 2);
-        const std::array<int, 4> before{top ? HudTopLeft : HudBottomLeft, top ? HudBottomLeft : HudTopLeft,
-                                        items ? HudTopRight : HudHidden,
-                                        counters == 1 ? HudTopLeft : counters == 2 ? HudTopRight : HudTopMiddle};
-        static const char* const keys[4] = {"hud_hearts", "hud_rupees", "hud_items", "hud_counters"};
-        for (int i = 0; i < 4; i++) {
-            const int v = static_cast<int>(file.Number("General", keys[i], before[static_cast<std::size_t>(i)]));
-            hud_place[static_cast<std::size_t>(i)] = v >= HudHidden && v < HudBottomRight ? v : before[static_cast<std::size_t>(i)];
-        }
-    }
-    for (std::size_t i = 0; i < tunics.size(); i++) {
-        tunics[i] = Tunic::Parse(file.String("General", Tunic::Keys[i], "Default"));
-        if (tunics[i].pick == Tunic::Same) tunics[i].pick = Tunic::Default;
-        caps[i] = Tunic::Parse(file.String("General", Tunic::CapKeys[i], "Same"), Tunic::Same);
-    }
-    number("panel_scale", panel_scale);
-    flag("fit_pause", fit_pause);
-    number("menu_backdrop", menu_backdrop);
-    flag("control_hints", control_hints);
-    number("menu_scale", menu_scale);
+    within("hud_size", hud_size, .5f, 1.25f);
+    flag("hud_within_16_9", hud_within_16_9);
+    map_place = std::clamp(static_cast<int>(file.Number("General", "map_place", map_place)), static_cast<int>(Presentation::MapOff),
+                           static_cast<int>(Presentation::MapPlaces) - 1);
+    within("map_size", map_size, .5f, 1.5f);
+    within("map_opacity", map_opacity, .3f, 1.f);
+    within("panel_scale", panel_scale, .6f, 1.f);
+    within("menu_backdrop", menu_backdrop, 0.f, .9f);
+    within("menu_scale", menu_scale, .7f, 1.5f);
     flag("show_fps", show_fps);
-    frame_rate = static_cast<int>(file.Number("General", "frame_rate", frame_rate));
-    if (std::find(FrameRate::Choices.begin(), FrameRate::Choices.end(), frame_rate) == FrameRate::Choices.end()) {
-        frame_rate = 60;
-    }
-    number("bloom", bloom);
-    bloom = std::clamp(bloom, 0.f, 1.f);
+    const auto rate = [&](const char* key, int& value, int otherwise) {
+        value = static_cast<int>(file.Number("General", key, value));
+        if (std::find(FrameRate::Choices.begin(), FrameRate::Choices.end(), value) == FrameRate::Choices.end()) value = otherwise;
+    };
+    rate("frame_rate", frame_rate, 60);
     flag("hdr", hdr);
     number("hdr_peak", hdr_peak);
     number("hdr_paper", hdr_paper);
     flag("fxaa", fxaa);
     flag("smooth_packs", smooth_packs);
-    number("brightness", brightness);
-    number("contrast", contrast);
-    number("saturation", saturation);
-    brightness = std::clamp(brightness, .5f, 1.5f);
-    contrast = std::clamp(contrast, .5f, 1.5f);
-    saturation = std::clamp(saturation, .5f, 1.5f);
+    within("brightness", brightness, .5f, 1.5f);
+    within("contrast", contrast, .5f, 1.5f);
+    within("saturation", saturation, .5f, 1.5f);
     stereo = std::clamp(static_cast<int>(file.Number("General", "stereo", stereo)), 0, static_cast<int>(StereoNames.size()) - 1);
-    number("stereo_depth", stereo_depth);
-    stereo_depth = std::clamp(stereo_depth, StereoDepthMin, StereoDepthMax);
+    within("stereo_depth", stereo_depth, StereoDepthMin, StereoDepthMax);
     flag("stereo_swap", stereo_swap);
-    flag("unlock_galleries", unlock_galleries);
-    flag("unlock_fusion_mode", unlock_fusion_mode);
-    flag("unlock_hard_mode", unlock_hard_mode);
-    flag("fusion_suit", fusion_suit);
-    flag("infinite_energy", infinite_energy);
-    flag("stop_timer", stop_timer);
-    flag("infinite_lives", infinite_lives);
-    flag("invincible", invincible);
-    flag("max_rupees", max_rupees);
-    flag("infinite_missiles", infinite_missiles);
-    flag("infinite_aeion", infinite_aeion);
-    damage_taken = Cheats::DamageChoice(Cheats::DamageTakenChoices,
-                                        static_cast<int>(file.Number("General", "damage_taken", damage_taken)));
-    damage_dealt = Cheats::DamageChoice(Cheats::DamageDealtChoices,
-                                        static_cast<int>(file.Number("General", "damage_dealt", damage_dealt)));
+    flag("infinite_health", infinite_health);
+    flag("infinite_element", infinite_element);
+    flag("quick_capture", quick_capture);
     language = static_cast<int>(file.Number("General", "language", language));
     if (std::none_of(Languages.begin(), Languages.end(), [&](const Language& l) { return l.value == language; })) {
         language = 1;   // English
     }
     flag("discord_presence", discord_presence);
-    flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
     flag("skip_launcher", skip_launcher);
-    online_mode = std::clamp(static_cast<int>(file.Number("General", "online_mode", online_mode)), 0, 2);
-    online_name = file.String("General", "online_name", "");
-    flag("online_public", online_public);
-    flag("online_names", online_names);
-    flag("online_save", online_save);
-    flag("online_enemies", online_enemies);
-    online_code = file.String("General", "online_code", "");
-    online_address = file.String("General", "online_address", "");
     flag("custom_video", custom_video);
-    custom_resolution =std::clamp(static_cast<int>(file.Number("General", "custom_resolution", custom_resolution)), 0, 10);
+    custom_resolution = std::clamp(static_cast<int>(file.Number("General", "custom_resolution", custom_resolution)), 0, 10);
     custom_aniso = AnisoChoice(static_cast<int>(file.Number("General", "custom_aniso", custom_aniso)));
     flag("custom_fsr", custom_fsr);
-    flag("custom_wide_culling", custom_wide_culling);
     flag("custom_power_saving", custom_power_saving);
-    custom_frame_rate = static_cast<int>(file.Number("General", "custom_frame_rate", custom_frame_rate));
-    if (std::find(FrameRate::Choices.begin(), FrameRate::Choices.end(), custom_frame_rate) == FrameRate::Choices.end()) {
-        custom_frame_rate = 60;
-    }
+    rate("custom_frame_rate", custom_frame_rate, 60);
 }
 
 void PlayerSettings::Save(const std::string& path) const {
@@ -145,34 +87,17 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("fill_16_10", fill_16_10);
     flag("aspect_4_3", aspect_4_3);
     number("camera_zoom", camera_zoom);
-    flag("wide_culling", wide_culling);
-    number("hud_scale", hud_scale);
-    number("hud_opacity", hud_opacity);
-    flag("show_minimap", show_minimap);
-    number("minimap_size", minimap_size);
-    number("minimap_opacity", minimap_opacity);
-    number("minimap_brightness", minimap_brightness);
-    flag("show_counters", show_counters);
-    flag("show_abilities", show_abilities);
-    flag("hud_within_16_9", hud_within_16_9);
     flag("show_hud", show_hud);
-    number("hearts_size", hearts_size);
-    {
-        static const char* const keys[4] = {"hud_hearts", "hud_rupees", "hud_items", "hud_counters"};
-        for (int i = 0; i < 4; i++) file.SetNumber("General", keys[i], hud_place[static_cast<std::size_t>(i)]);
-    }
+    number("hud_size", hud_size);
+    flag("hud_within_16_9", hud_within_16_9);
+    number("map_place", map_place);
+    number("map_size", map_size);
+    number("map_opacity", map_opacity);
     number("panel_scale", panel_scale);
-    flag("fit_pause", fit_pause);
     number("menu_backdrop", menu_backdrop);
-    flag("control_hints", control_hints);
     number("menu_scale", menu_scale);
     flag("show_fps", show_fps);
-    for (std::size_t i = 0; i < tunics.size(); i++) {
-        file.SetString("General", Tunic::Keys[i], Tunic::Format(tunics[i]));
-        file.SetString("General", Tunic::CapKeys[i], Tunic::Format(caps[i]));
-    }
     number("frame_rate", frame_rate);
-    number("bloom", bloom);
     flag("hdr", hdr);
     number("hdr_peak", hdr_peak);
     number("hdr_paper", hdr_paper);
@@ -184,38 +109,18 @@ void PlayerSettings::Save(const std::string& path) const {
     number("stereo", stereo);
     number("stereo_depth", stereo_depth);
     flag("stereo_swap", stereo_swap);
-    flag("unlock_galleries", unlock_galleries);
-    flag("unlock_fusion_mode", unlock_fusion_mode);
-    flag("unlock_hard_mode", unlock_hard_mode);
-    flag("fusion_suit", fusion_suit);
-    flag("infinite_energy", infinite_energy);
-    flag("stop_timer", stop_timer);
-    flag("infinite_lives", infinite_lives);
-    flag("invincible", invincible);
-    flag("max_rupees", max_rupees);
-    flag("infinite_missiles", infinite_missiles);
-    flag("infinite_aeion", infinite_aeion);
-    number("damage_taken", damage_taken);
-    number("damage_dealt", damage_dealt);
+    flag("infinite_health", infinite_health);
+    flag("infinite_element", infinite_element);
+    flag("quick_capture", quick_capture);
     number("language", language);
     flag("discord_presence", discord_presence);
-    flag("randovania_lan", randovania_lan);
     flag("original_3ds", original_3ds);
     flag("skip_launcher", skip_launcher);
-    number("online_mode", online_mode);
-    file.SetString("General", "online_name", online_name);
-    flag("online_public", online_public);
-    flag("online_names", online_names);
-    flag("online_save", online_save);
-    flag("online_enemies", online_enemies);
-    file.SetString("General", "online_code", online_code);
-    file.SetString("General", "online_address", online_address);
     flag("custom_video", custom_video);
     number("custom_resolution", custom_resolution);
     number("custom_aniso", custom_aniso);
     flag("custom_fsr", custom_fsr);
     number("custom_frame_rate", custom_frame_rate);
-    flag("custom_wide_culling", custom_wide_culling);
     flag("custom_power_saving", custom_power_saving);
     if (!file.Save()) std::fprintf(stderr, "lm: could not write %s\n", LmHideHome(path).c_str());
 }
@@ -233,7 +138,7 @@ extern "C" int lm_settings_load(const char* path) {
     LM::PlayerSettings p;
     if (f) p.Load(settings_path);
     LM::GetOverlay().SetPlayerSettings(p);   // publishes them (presentation, extras, frame rate)
-    std::fprintf(stderr, "lm: settings %s%s (extras %#x)\n", path ? LmHideHome(path).c_str() : "(none)", f ? "" : " not found, defaults",
+    std::fprintf(stderr, "lm: settings %s%s (cheats %#x)\n", path ? LmHideHome(path).c_str() : "(none)", f ? "" : " not found, defaults",
                  LM::Cheats::enabled.load());
     if (f) log_settings_file(path);   // all of them, for the log (log.c)
     return f ? 0 : -1;
@@ -241,14 +146,6 @@ extern "C" int lm_settings_load(const char* path) {
 
 extern "C" int lm_settings_frame_rate(void) {
     return LM::GetOverlay().GetPlayerSettings().AsPlayed().frame_rate;
-}
-
-extern "C" int lm_settings_randovania_lan(void) {   // (soc.c: read when the game's server binds)
-    return LM::GetOverlay().GetPlayerSettings().randovania_lan;
-}
-
-extern "C" int lm_settings_wide_culling(void) {
-    return LM::GetOverlay().GetPlayerSettings().AsPlayed().wide_culling;
 }
 
 // main.c: 4:3 mode as the game starts (not in 3DS mode): its window opens 4:3
@@ -271,20 +168,11 @@ extern "C" int lm_original_3ds_start(void) {
 }
 
 extern "C" int lm_settings_language(void) {
-    if (g_release == LM_JAPAN) return 0;   // the Japanese game: Japanese, its one language (the setting is the others')
     const int language = LM::GetOverlay().GetPlayerSettings().language;
-    if (g_release == LM_EUROPE) return language;   // (the European game has every one of Languages)
-    for (const auto& l : LM::Languages) {
-        if (l.value == language && l.usa) return language;
-    }
-    return 1;   // the North American game without the language chosen for the European one: English
+    return std::any_of(LM::Languages.begin(), LM::Languages.end(), [&](const LM::Language& l) { return l.value == language; }) ? language : 1;
 }
 
-extern "C" int lm_settings_region(void) {
-    if (g_release == LM_EUROPE) return 2;   // each game its own region (cfg's codes)
-    if (g_release == LM_JAPAN) return 0;
-    return 1;
-}
+extern "C" int lm_settings_region(void) { return 1; }   // (cfg's codes: the USA)
 
 extern "C" int lm_settings_save(void) {
     if (settings_path.empty()) return -1;

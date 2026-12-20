@@ -1,6 +1,6 @@
 // polterscreen's launcher: what the program shows when it is started on its own (no options). It is the settings menu
 // (src/lm/overlay.cpp, the same as in play) with Play, the game file and the native code on its Game tab:
-//   - the game file: the player's decrypted A Link Between Worlds dump (USA, Europe or Japan), typed in or chosen with the system's file dialog,
+//   - the game file: the player's decrypted Luigi's Mansion dump (USA, Europe or Japan), typed in or chosen with the system's file dialog,
 //     kept in user/lm/game-path.txt;
 //   - the native code: the game's code recompiled from that dump (tools/lm/recomp/build_module.py, shipped in recomp/),
 //     built once into user/lm/recomp/. The build tools (Python on Windows, or on Linux when the system has none; Zig;
@@ -81,12 +81,10 @@
 #include "dump.h"
 #include "ini.h"
 #include "mods.h"
-#include "randomizer_host.h"
 #include "lm.h"
 #include "lm/overlay.h"
 #include "recomp_saves/recomp_saves_c.h"
 #ifdef LM_HAVE_ZLIB
-#include <zlib.h>   // (the randomizer's zip)
 #endif
 
 #ifndef LM_NATIVE_VERSION
@@ -683,7 +681,7 @@ struct State {
     // save import (the saves section below)
     Snapshot::Saves saves = Snapshot::Saves::Idle;
     fs::path saves_from;          // the saves found, waiting for the player's confirmation
-    std::string saves_detail, saves_note, coop_note;
+    std::string saves_detail, saves_note;
     std::thread saves_worker;     // the search
 #ifdef __ANDROID__
     // the game's GPU driver (the GPU driver section below)
@@ -792,7 +790,7 @@ std::string CheckGame(const std::string& path) {
     for (int i = 7; i >= 0; i--) program = program << 8 | h[0x118 + i];
     const int release = dump_release_of(program);
     if (release < 0)
-        return "This is another 3DS game, or another release of it: Polterscreen takes The Legend of Zelda: A Link Between Worlds "
+        return "This is another 3DS game, or another release of it: Polterscreen takes Luigi's Mansion "
                "(USA, Europe or Japan).";
     if (!plain) return "This game file is encrypted: decrypt it first (the readme says how).";
     g_release = release;   // (the native code must be built from this release: CheckCode)
@@ -1430,8 +1428,7 @@ std::string Build(const std::string& game, bool android) {
     }
     for (const auto& entry : fs::directory_iterator(S.user / "lm", e)) {   // code an earlier run had to interpret
         const std::string name = Utf8(entry.path().filename());
-        const char* own = g_release == LM_EUROPE ? "recomp-jit-entries-europe" : g_release == LM_JAPAN ? "recomp-jit-entries-japan"
-                                                                                                    : "recomp-jit-entries-core";
+        const char* own = "recomp-jit-entries-core";
         if (name.rfind(own, 0) == 0 && name.size() > 4 &&
             name.compare(name.size() - 4, 4, ".txt") == 0) {   // (the release's own: main.c)
             args.push_back("--extra");
@@ -1532,7 +1529,7 @@ HWND DialogOwner() {   // the launcher's window, so the dialog stays in front of
 #endif
 
 // the file dialog's title: the releases polterscreen runs
-#define DUMP_TITLE "The Legend of Zelda: A Link Between Worlds (USA, Europe or Japan), decrypted"
+#define DUMP_TITLE "Luigi's Mansion (Nintendo 3DS, USA), decrypted"
 constexpr const char* DumpTitle = DUMP_TITLE;
 
 std::string Browse(const std::string& current) {
@@ -1665,9 +1662,8 @@ void OpenFolder(const fs::path& dir) {
 }
 
 // ---- saves: brought from a 3DS backup or another emulator ----
-// A Link Between Worlds keeps its files in one save archive: SaveCommon.bin (the game's own settings) and Save_0.bin,
-// Save_1.bin, Save_2.bin (its three files), kept as they are everywhere: Azahar, Citra and Lime3DS in
-// sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/000ec300/data/00000001/ (beside a 00000001.metadata, the archive's
+// Luigi's Mansion keeps its three files in one save archive, GC_S00.bin, GC_S01.bin and GC_S02.bin, kept as they are everywhere: Azahar, Citra and Lime3DS in
+// sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/001d1900/data/00000001/ (beside a 00000001.metadata, the archive's
 // format, which is not needed here), Checkpoint and JKSM in their backups' folders, and the game here in
 // <user>/native-save/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the player chooses for one
 // holding those files, 12 folders deep at most (a worker thread), and offers the first: this game's title folder
@@ -1677,10 +1673,10 @@ void OpenFolder(const fs::path& dir) {
 // runs).
 struct FoundSave {
     fs::path folder;                 // holds the profileN folders
-    int files = 0;                   // the game's save files there (SaveCommon.bin, Save_0.bin...: up to 4)
+    int files = 0;                   // the game's save files there (GC_S00.bin...: up to 3)
     fs::file_time_type modified = fs::file_time_type::min();   // the newest file (libstdc++'s file_clock starts in
                                                                // 2174: today is negative, below a zero time_point)
-    bool this_game = false;          // under the game's title folder (an emulator's 000ec300, Checkpoint's 0x00EC3; Europe 000ec400, 0x00EC4; Japan 000ec200, 0x00EC2)
+    bool this_game = false;          // under the game's title folder (an emulator's 001d1900, Checkpoint's 0x001D19)
     bool backup = false;             // in a launcher's save-backups folder: saves an import replaced
 };
 
@@ -1731,7 +1727,7 @@ FoundSave SaveAt(const fs::path& folder) {
     for (fs::directory_iterator it(folder, skip, e), end; !e && it != end; it.increment(e)) {
         std::error_code r;
         const std::string name = Lower(Utf8(it->path().filename()));
-        if ((name != "savecommon.bin" && name != "save_0.bin" && name != "save_1.bin" && name != "save_2.bin") ||
+        if ((name != "gc_s00.bin" && name != "gc_s01.bin" && name != "gc_s02.bin") ||
             !it->is_regular_file(r)) continue;
         save.files++;
         save.modified = std::max(save.modified, it->last_write_time(r));
@@ -1739,7 +1735,7 @@ FoundSave SaveAt(const fs::path& folder) {
     return save;
 }
 
-// A Link Between Worlds saves under `start`, at any depth up to 12 folders (20000 folders at most, so choosing a whole drive
+// Luigi's Mansion saves under `start`, at any depth up to 12 folders (20000 folders at most, so choosing a whole drive
 // cannot take long): this game's title first, then saves in use before backups, then the newest. Never the saves here.
 std::vector<FoundSave> FindSaves(const fs::path& start) {
     constexpr int MaxFolders = 20000, MaxDepth = 12;
@@ -1749,7 +1745,7 @@ std::vector<FoundSave> FindSaves(const fs::path& start) {
         if (Inside(save.folder, own)) return;
         const std::string where = Lower(Utf8(save.folder));
         save.this_game = false;
-        for (const char* id : {"000ec300", "0x00ec3", "000ec400", "0x00ec4", "000ec200", "0x00ec2"})   // each release's
+        for (const char* id : {"001d1900", "0x001d19"})
             save.this_game = save.this_game || where.find(id) != std::string::npos;
         save.backup = where.find("save-backups") != std::string::npos;
         found.push_back(std::move(save));
@@ -1802,7 +1798,7 @@ fs::path UserFolderOf(const fs::path& folder) {
 
 // Import saves...'s search: under `start`; when none are there, in the user folder `start` is in, which `around` then
 // names. An emulator's save folder can be empty while its installation keeps the saves elsewhere: Polterscreen 1.x running
-// without the emulator kept them in user/native-save/savedata, not in user/sdmc/.../001bb200/data/00000001.
+// without the emulator kept them in user/native-save/savedata, not in user/sdmc/.../001d1900/data/00000001.
 std::vector<FoundSave> SavesFor(const fs::path& start, fs::path& around) {
     around.clear();
     std::vector<FoundSave> found = FindSaves(start);
@@ -1810,31 +1806,6 @@ std::vector<FoundSave> SavesFor(const fs::path& start, fs::path& around) {
         if (const fs::path user = UserFolderOf(start); !user.empty() && !(found = FindSaves(user)).empty()) around = user;
     }
     return found;
-}
-
-// The CO-OP tab's Copy my normal save: a copy of the saves here as the co-op save (coop_share.cpp), which goes to its backups/
-// first. With a randomizer seed on, that seed's.
-std::string ActiveSeed();
-void CopyToCoop() {
-    const std::string seed = ActiveSeed();
-    const fs::path own = S.root / (seed.empty() ? fs::path("user") / "native-save" : FromUtf8("user/lm/randomizer/saves/" + seed)),
-                   coop = seed.empty() ? S.root / "user" / "lm" / "coop" : own / "coop", target = coop / "savedata";
-    std::string note;
-    std::error_code e;
-    if (SaveAt(own / "savedata").files == 0) note = "There is no normal save to copy yet.";
-    else {
-        fs::path staging = coop / "savedata.new";
-        fs::create_directories(coop / "backups", e);
-        fs::remove_all(staging, e);
-        fs::copy(own / "savedata", staging, fs::copy_options::recursive, e);
-        if (!e && fs::exists(target)) fs::rename(target, coop / "backups" / LocalTime(std::time(nullptr), "%Y-%m-%d_%H-%M-%S"), e);
-        if (!e) fs::rename(staging, target, e);
-        note = e ? "The save could not be copied: " + e.message() : "Copied: the co-op save has your three files now.";
-    }
-    Say("launcher: co-op save: %s\n", note.c_str());
-    std::scoped_lock lock{S.lock};
-    S.coop_note = note;
-    S.dirty = true;
 }
 
 // A copy of the saves in `from` in place of the ones here. The current ones go to <user>/lm/save-backups/<date-time>/
@@ -1912,7 +1883,7 @@ void ChooseSaves() {
         if (S.playing || S.saves == Snapshot::Saves::Searching) return;
     }
     const std::string chosen =
-        SavesFromUserFolder ? Utf8(S.user) : BrowseFolder("Select the folder with your A Link Between Worlds saves");
+        SavesFromUserFolder ? Utf8(S.user) : BrowseFolder("Select the folder with your Luigi's Mansion saves");
     if (chosen.empty()) return;
     Say("launcher: saves: looking in %s\n", chosen.c_str());
     {
@@ -1939,10 +1910,10 @@ void ChooseSaves() {
             Say("launcher: saves: none found\n");
             S.saves = Snapshot::Saves::Failed;
             S.saves_note = SavesFromUserFolder
-                ? "No A Link Between Worlds saves were found in the user folder. Copy the save folder of a Checkpoint or JKSM "
+                ? "No Luigi's Mansion saves were found in the user folder. Copy the save folder of a Checkpoint or JKSM "
                   "backup, or of a 3DS emulator (Azahar, Citra, Lime3DS) that has played the game, anywhere into "
                   "Android/data/io.github.gminustwo.polterscreen/files/user, then Find saves again."
-                : "No A Link Between Worlds saves were found in " + chosen + ". Choose a Checkpoint or JKSM backup "
+                : "No Luigi's Mansion saves were found in " + chosen + ". Choose a Checkpoint or JKSM backup "
                   "of the game, or the folder of a 3DS emulator (Citra, Lime3DS, Azahar) that has played it.";
             return;
         }
@@ -2568,374 +2539,6 @@ void OpenPage(const std::string& url) {
 #endif
 }
 
-// ---- zip files (the randomizer's release) ----
-#ifdef LM_HAVE_ZLIB
-// A zip's files under a folder of it (`under`, empty: all of them), into `to`: "" when all are there and whole, else what
-// went wrong. step: the files done, how many there are, and the part of their bytes (0 to 1)
-std::string Unzip(const fs::path& zip, const fs::path& to, const std::string& under, const std::function<bool()>& canceled,
-                  const std::function<void(std::size_t, std::size_t, float)>& step) {
-    const std::string damaged = "The download is damaged. Try again.";
-    std::ifstream f(zip, std::ios::binary);
-    if (!f) return "The download could not be opened.";
-    f.seekg(0, std::ios::end);
-    const std::uint64_t size = static_cast<std::uint64_t>(f.tellg());
-    const auto u16 = [](const unsigned char* p) { return std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8; };
-    const auto u32 = [](const unsigned char* p) {
-        return std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8 | std::uint32_t{p[2]} << 16 | std::uint32_t{p[3]} << 24;
-    };
-    // the end of the central directory: in the last 22 bytes, or before a comment of up to 64 KiB
-    const std::uint64_t tail = std::min<std::uint64_t>(size, 22 + 65535);
-    if (tail < 22) return "The download is not a zip file.";
-    std::vector<unsigned char> end(static_cast<std::size_t>(tail));
-    f.seekg(static_cast<std::streamoff>(size - tail));
-    f.read(reinterpret_cast<char*>(end.data()), static_cast<std::streamsize>(tail));
-    if (!f) return "The download could not be read.";
-    std::size_t eocd = end.size();
-    for (std::size_t i = end.size() - 22 + 1; i-- > 0;) {
-        if (u32(&end[i]) == 0x06054b50) { eocd = i; break; }
-    }
-    if (eocd == end.size()) return "The download is not a zip file.";
-    const std::uint32_t count = u16(&end[eocd + 10]), dir_size = u32(&end[eocd + 12]), dir_at = u32(&end[eocd + 16]);
-    if (count == 0xFFFF || dir_at == 0xFFFFFFFF || std::uint64_t{dir_at} + dir_size > size) return damaged;
-    std::vector<unsigned char> dir(dir_size);
-    f.seekg(dir_at);
-    f.read(reinterpret_cast<char*>(dir.data()), dir_size);
-    if (!f) return "The download could not be read.";
-    struct Entry {
-        std::string rel;
-        std::uint32_t method, crc, packed, size, at;
-    };
-    std::vector<Entry> files;
-    std::uint64_t total = 0;
-    for (std::size_t p = 0, i = 0; i < count; ++i) {
-        if (p + 46 > dir.size() || u32(&dir[p]) != 0x02014b50) return damaged;
-        const std::uint32_t method = u16(&dir[p + 10]), crc = u32(&dir[p + 16]), packed = u32(&dir[p + 20]),
-                            unpacked = u32(&dir[p + 24]), name_size = u16(&dir[p + 28]), at = u32(&dir[p + 42]);
-        if (p + 46 + name_size > dir.size()) return damaged;
-        const std::string name(reinterpret_cast<const char*>(&dir[p + 46]), name_size);
-        p += 46 + name_size + u16(&dir[p + 30]) + u16(&dir[p + 32]);
-        const std::size_t title = name.find(under);
-        if (title == std::string::npos || name.empty() || name.back() == '/') continue;
-        const std::string rel = name.substr(title + under.size());
-        bool safe = !rel.empty() && rel.find_first_of("\\:") == std::string::npos;   // never out of the pack's folder
-        for (std::size_t s = 0; safe && s <= rel.size();) {
-            std::size_t e = rel.find('/', s);
-            if (e == std::string::npos) e = rel.size();
-            const std::string part = rel.substr(s, e - s);
-            safe = !part.empty() && part != "." && part != "..";
-            s = e + 1;
-        }
-        if (!safe) {
-            Say("launcher: left out of a download: %s\n", name.c_str());
-            continue;
-        }
-        if (method != 0 && method != 8) return "The download's zip uses a compression this can't unpack.";
-        files.push_back({rel, method, crc, packed, unpacked, at});
-        total += unpacked;
-    }
-    if (files.empty()) return "The download holds nothing for this game.";
-    std::uint64_t done = 0;
-    std::vector<unsigned char> in(1 << 18), out(1 << 18);
-    for (std::size_t n = 0; n < files.size(); ++n) {
-        const Entry& entry = files[n];
-        if (canceled()) return "Canceled.";
-        unsigned char local[30];
-        f.seekg(entry.at);
-        f.read(reinterpret_cast<char*>(local), sizeof local);
-        if (!f || u32(local) != 0x04034b50) return damaged;
-        const std::uint64_t data = std::uint64_t{entry.at} + 30 + u16(local + 26) + u16(local + 28);
-        if (data + entry.packed > size) return damaged;
-        f.seekg(static_cast<std::streamoff>(data));
-        const fs::path path = to / FromUtf8(entry.rel);
-        std::error_code e;
-        fs::create_directories(path.parent_path(), e);
-        std::ofstream o(path, std::ios::binary | std::ios::trunc);
-        if (!o) return "A file could not be written: " + entry.rel;
-        z_stream z{};
-        if (entry.method == 8 && inflateInit2(&z, -MAX_WBITS) != Z_OK) return "The download could not be unpacked.";
-        uLong crc = crc32(0L, Z_NULL, 0);
-        std::uint64_t left = entry.packed, written = 0;
-        int result = Z_OK;
-        bool bad = false;
-        while (!bad && (left > 0 || (entry.method == 8 && result != Z_STREAM_END))) {
-            const std::size_t got = static_cast<std::size_t>(std::min<std::uint64_t>(left, in.size()));
-            if (got) {
-                f.read(reinterpret_cast<char*>(in.data()), static_cast<std::streamsize>(got));
-                if (!f) { bad = true; break; }
-                left -= got;
-            }
-            if (entry.method == 0) {   // stored
-                o.write(reinterpret_cast<const char*>(in.data()), static_cast<std::streamsize>(got));
-                crc = crc32(crc, in.data(), static_cast<uInt>(got));
-                written += got;
-                continue;
-            }
-            z.next_in = in.data();
-            z.avail_in = static_cast<uInt>(got);
-            do {
-                z.next_out = out.data();
-                z.avail_out = static_cast<uInt>(out.size());
-                result = inflate(&z, Z_NO_FLUSH);
-                if (result != Z_OK && result != Z_STREAM_END && result != Z_BUF_ERROR) { bad = true; break; }
-                const std::size_t made = out.size() - z.avail_out;
-                o.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(made));
-                crc = crc32(crc, out.data(), static_cast<uInt>(made));
-                written += made;
-            } while (z.avail_out == 0 && result != Z_STREAM_END);
-            if (!got && result != Z_STREAM_END) bad = true;   // its data ended before its stream
-        }
-        if (entry.method == 8) inflateEnd(&z);
-        o.close();
-        if (bad || written != entry.size || crc != entry.crc) return damaged;
-        if (!o) return "A file could not be written: " + entry.rel;
-        done += entry.size;
-        step(n + 1, files.size(), total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.f);
-    }
-    return {};
-}
-#endif
-
-// ---- the randomizer (the MODS tab; discussion #14): rickfay's A Link Between Worlds Randomizer ----
-// github.com/rickfay/z17-randomizer, GPL-2.0, its v0.4.0: a program of its own, not part of this one. The launcher
-// downloads its release the first time (pinned by SHA-256), writes the player's options as one of its presets, and runs it
-// on the player's dump (the USA release: the only one it takes). What it makes is a game mod (a code patch, an exheader
-// and changed files): it goes to mods/game/Randomizer <seed>/ with a marker (NativeMods::SeedMarker) that names the seed,
-// and the spoiler log it wrote beside it. Only one seed is on at a time; on, the game is started with that seed's own
-// saves and quick save (user/lm/randomizer/saves/<its folder>/) and without save sync, so the normal game's are never
-// touched (StartGame). Its program waits for Enter at the end: it is ended once it has said it is done.
-constexpr const char* RandomizerVersion = "v0.4.0";
-constexpr const char* RandomizerPageUrl = "https://github.com/rickfay/z17-randomizer";
-#if defined(_WIN32) && defined(_M_X64) || defined(_WIN32) && defined(__x86_64__)
-constexpr const char* RandomizerZip = "lmr-x86_64-pc-windows-gnu.zip";
-constexpr const char* RandomizerSha = "3542a65e145cdaddf863b4a18799e9181691c320aaf4cf0c4bf2cedfdc1c3b6b";
-#elif defined(__APPLE__) && defined(__aarch64__)
-constexpr const char* RandomizerZip = "lmr-aarch64-apple-darwin.zip";
-constexpr const char* RandomizerSha = "2f2b6514994e052f2ae2396c69ae0ff4cc32234415b81db75e11be590697a462";
-#elif defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
-constexpr const char* RandomizerZip = "lmr-x86_64-unknown-linux-musl.zip";
-constexpr const char* RandomizerSha = "30b38d5ebedfde5f808933df3c6e4d270a9adb2df7b22f5a51fd9be306997f99";
-#elif defined(__linux__) && !defined(__ANDROID__) && defined(__aarch64__)
-constexpr const char* RandomizerZip = "lmr-aarch64-unknown-linux-musl.zip";
-constexpr const char* RandomizerSha = "8f63821d9ae72d684f2bf218f7e89e5f1d8e0fdc439ec9dec4ca58a863e50356";
-#else
-constexpr const char* RandomizerZip = "";   // (Android: no program can be run from a download there)
-constexpr const char* RandomizerSha = "";
-#endif
-#ifdef _WIN32
-constexpr const char* RandomizerExe = "lm-randomizer.exe";
-#else
-constexpr const char* RandomizerExe = "lm-randomizer";
-#endif
-
-struct RandomizerJob {
-    std::mutex lock;
-    std::thread worker;
-    Child tool;          // curl or the randomizer, while it runs
-    bool cancel = false;
-    int state = 0;       // Randomizer::Snapshot::state
-    std::string note;
-    float progress = -1.f;
-    std::atomic<unsigned> changes{1};
-};
-RandomizerJob& RJ() {
-    static RandomizerJob* job = new RandomizerJob;   // (never freed, as PJ)
-    return *job;
-}
-fs::path RandomizerFolder() { return FromUtf8(NativeMods::UserFolder()) / "lm" / "randomizer"; }
-void RandomizerStatus(int state, const std::string& note, float progress = -1.f) {
-    {
-        std::scoped_lock lock{RJ().lock};
-        RJ().state = state;
-        RJ().note = note;
-        RJ().progress = progress;
-    }
-    RJ().changes++;
-}
-bool RandomizerCanceled() {
-    std::scoped_lock lock{RJ().lock};
-    return RJ().cancel;
-}
-// a seed is one of the game mods: the folder of the one that is on, or empty
-std::string ActiveSeed() {
-    for (const auto& mod : NativeMods::GameMods())
-        if (NativeMods::Plays(mod) && !NativeMods::SeedTitle(mod).empty()) return mod.name;
-    return {};
-}
-void UseSeed(const std::string& folder) {
-    for (const auto& mod : NativeMods::GameMods())
-        if (!NativeMods::SeedTitle(mod).empty() && mod.enabled != (mod.name == folder)) NativeMods::SetModEnabled(mod.name, mod.name == folder);
-    Say("launcher: randomizer: %s\n", folder.empty() ? "the normal game" : folder.c_str());
-    RJ().changes++;
-}
-std::vector<int> RandomizerValues() {
-    namespace Rz = LM::Randomizer;
-    const LmIni::File file(Utf8(S.settings));
-    std::vector<int> v;
-    for (const Rz::Option& o : Rz::Options) {
-        const int n = static_cast<int>(file.Number("randomizer", o.key, o.standard));
-        v.push_back(o.kind == Rz::Kind::Number ? std::clamp(n, o.low, o.high) : o.kind == Rz::Kind::Toggle ? (n != 0) : std::clamp(n, 0, Rz::CountOf(o.names) - 1));
-    }
-    return v;
-}
-// a child's output a line at a time, the child known to a cancel; its exit code
-int RandomizerTool(const std::vector<std::string>& argv, const fs::path& cwd, const std::function<bool(const std::string&)>& line) {
-    Child c;
-    if (!Spawn(argv, cwd, true, {}, true, c)) return -1;
-    {
-        std::scoped_lock lock{RJ().lock};
-        if (RJ().cancel) Kill(c);
-        RJ().tool = c;
-    }
-    ReadLines(c, [&](const std::string& text) { if (line && line(text)) Kill(c); });
-    const int code = Poll(c, true);
-    {
-        std::scoped_lock lock{RJ().lock};
-        RJ().tool = Child{};
-    }
-    Close(c);
-    return code;
-}
-
-// The seed made and put in the mods folder: "" and its folder in `made`, else what went wrong
-std::string MakeSeed(const std::string& game, const std::string& number, const std::vector<int>& values, std::string& made) {
-#ifndef LM_HAVE_ZLIB
-    return "This build can't unpack zip files.";
-#else
-    namespace Rz = LM::Randomizer;
-    std::error_code e;
-    if (game.empty()) return "Choose your game file first (the GAME tab).";
-    if (const std::string why = CheckGame(game); !why.empty()) return why;
-    if (g_release != LM_USA) return "The randomizer takes only the USA game.";
-    const std::string ext = Lower(Utf8(FromUtf8(game).extension()));
-    if (ext == ".zcci" || ext == ".zcxi") return "The randomizer can't read a compressed game file: it needs the .3ds, .cci or .cxi.";
-    const fs::path dir = RandomizerFolder(), tool = dir / RandomizerVersion, exe = tool / RandomizerExe;
-    if (!fs::exists(exe, e)) {
-        const std::string curl = SystemTool("curl");
-        if (curl.empty()) return "Downloading the randomizer needs curl, which this system does not have.";
-        const std::string url = std::string(RandomizerPageUrl) + "/releases/download/" + RandomizerVersion + "-release/" + RandomizerZip;
-        const fs::path zip = dir / "download.zip", unpacked = dir / "unpacked";
-        fs::create_directories(dir, e);
-        fs::remove(zip, e);
-        fs::remove_all(unpacked, e);
-        RandomizerStatus(1, "Downloading the randomizer", .02f);
-        Say("launcher: randomizer: downloading %s\n", url.c_str());
-        const int code = RandomizerTool({curl, "-sSfL", "--retry", "2", "--connect-timeout", "30", "-o", Utf8(zip), url}, {}, {});
-        if (RandomizerCanceled()) return "Canceled.";
-        if (code != 0) return "The randomizer could not be downloaded. Check the internet connection.";
-        if (Lower(Sha256(zip)) != RandomizerSha) { fs::remove(zip, e); return "The randomizer's download is damaged. Try again."; }
-        const std::string why = Unzip(zip, unpacked, "", RandomizerCanceled, [](std::size_t, std::size_t, float) {});
-        fs::remove(zip, e);
-        if (!why.empty()) { fs::remove_all(unpacked, e); return why; }
-#ifndef _WIN32
-        fs::permissions(unpacked / RandomizerExe, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, e);
-#endif
-        fs::remove_all(tool, e);
-        fs::rename(unpacked, tool, e);
-        if (e || !fs::exists(exe, e)) return "The randomizer could not be unpacked.";
-    }
-    // the preset: the player's options by the randomizer's names
-    std::string preset = std::string("{\n  \"seed\": ") + (number.empty() ? "0" : number) + ",\n  \"version\": \"" + RandomizerVersion + "\",\n  \"settings\": {\n";
-    for (int i = 0; i < Rz::OptionCount; ++i) {
-        const Rz::Option& o = Rz::Options[i];
-        const int v = values[static_cast<std::size_t>(i)];
-        preset += std::string("    \"") + o.key + "\": " +
-                  (o.kind == Rz::Kind::Toggle ? (v ? "true" : "false") : o.kind == Rz::Kind::Number ? std::to_string(v) : "\"" + Rz::Nth(o.values, v) + "\"") + ",\n";
-    }
-    preset += "    \"user_exclusions\": []\n  }\n}\n";
-    const fs::path out = dir / "out";
-    fs::remove_all(out, e);
-    fs::create_directories(out, e);
-    fs::create_directories(tool / "presets", e);
-    const std::string rom = Utf8(fs::absolute(FromUtf8(game), e).lexically_normal());
-    if (!WriteText(tool / "presets" / "Polterscreen.json", preset) ||
-        !WriteText(tool / "config.json", "{\n  \"rom\": \"" + JsonEscape(rom) + "\",\n  \"output\": \"" + JsonEscape(Utf8(fs::absolute(out, e))) + "\"\n}\n"))
-        return "The randomizer's options could not be written.";
-    struct Step { const char* says; const char* note; float at; };
-    static constexpr Step steps[] = {
-        {"Calculating Seed Info", "Shuffling the items", .05f}, {"Generating Playthrough", "Checking that it can be finished", .12f},
-        {"Generating Hints", "Writing the hints", .16f}, {"Loading ROM", "Reading your game", .2f}, {"Patching Randomized", "Placing the items", .25f},
-        {"Patching Course", "Placing the items", .35f}, {"Building Replacement", "Making its files (about 20 seconds)", .45f}, {"Writing Patch", "Writing its files", .95f}};
-    bool done = false;
-    std::string trouble;
-    RandomizerStatus(1, "Starting the randomizer", .03f);
-    RandomizerTool({Utf8(exe), "--preset", "Polterscreen"}, tool, [&](const std::string& text) {
-        for (const Step& s : steps) if (text.find(s.says) != std::string::npos) RandomizerStatus(1, s.note, s.at);
-        if (text.find("[ERROR]") != std::string::npos && trouble.empty()) trouble = Trim(text.substr(text.find("[ERROR]") + 7));
-        done |= text.find("Successfully Generated") != std::string::npos;
-        return done;   // (it waits for Enter now: ended)
-    });
-    if (RandomizerCanceled()) return "Canceled.";
-    const fs::path mod = out / "00040000000EC300";
-    if (!done || !fs::exists(mod / "code.ips", e)) {
-        Say("launcher: randomizer: it failed: %s\n", trouble.empty() ? "no word why" : trouble.c_str());
-        if (!number.empty() && !trouble.empty()) return "Seed " + number + " can't be made with these options. Try another number, or leave it empty for any.";
-        return trouble.empty() ? "The randomizer stopped without making a seed." : "The randomizer could not make the seed: " + trouble;
-    }
-    std::string spoiler;
-    for (const auto& f : fs::directory_iterator(out, e)) if (f.path().extension() == ".json") spoiler = ReadText(f.path());
-    const std::string seed = JsonValue(spoiler, "seed"), hash = JsonValue(spoiler, "hash");
-    const fs::path mods = FromUtf8(NativeMods::GameModFolder());
-    fs::create_directories(mods, e);
-    made = "Randomizer " + (seed.empty() ? std::string("seed") : seed);
-    for (int n = 2; fs::exists(mods / FromUtf8(made), e); ++n) made = "Randomizer " + seed + " (" + std::to_string(n) + ")";
-    WriteText(mod / "spoiler.json", spoiler);
-    if (!WriteText(mod / NativeMods::SeedMarker, "{\n \"seed\": \"" + JsonEscape(seed) + "\",\n \"hash\": \"" + JsonEscape(hash) + "\",\n \"randomizer\": \"" +
-                                                    RandomizerPageUrl + " " + RandomizerVersion + "\"\n}\n"))
-        return "The seed could not be written.";
-    fs::rename(mod, mods / FromUtf8(made), e);
-    if (e) return "The seed could not be put in the game mods folder: " + e.message();
-    fs::remove_all(out, e);
-    return {};
-#endif
-}
-
-void StartRandomizer(const std::string& typed) {
-    RandomizerJob& job = RJ();
-    std::string game;
-    { std::scoped_lock lock{S.lock}; game = S.game; }
-    {
-        std::scoped_lock lock{job.lock};
-        if (job.state == 1) return;
-        job.state = 1;
-        job.note = "Starting";
-        job.progress = 0.f;
-        job.cancel = false;
-    }
-    job.changes++;
-    std::string number;
-    for (const char c : typed) if (c >= '0' && c <= '9') number += c;
-    number.erase(0, std::min(number.find_first_not_of('0'), number.size()));
-    if (number.size() > 10 || std::strtoull(number.c_str(), nullptr, 10) > 0xFFFFFFFFull) number = "4294967295";
-    if (job.worker.joinable()) job.worker.join();
-    job.worker = std::thread([game, number, values = RandomizerValues()] {
-        const auto started = std::chrono::steady_clock::now();
-        std::string made;
-        const std::string error = MakeSeed(game, number, values, made);
-        const long seconds = static_cast<long>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count());
-        if (error == "Canceled.") {
-            RandomizerStatus(0, "");
-        } else if (!error.empty()) {
-            Say("launcher: randomizer: no seed (%ld s): %s\n", seconds, error.c_str());
-            RandomizerStatus(3, error);
-        } else {
-            UseSeed(made);
-            Say("launcher: randomizer: %s made in %ld s\n", made.c_str(), seconds);
-            RandomizerStatus(2, "Ready: press Play on the GAME tab and begin a new file. Where everything is: spoiler.json in its folder (Open the mods folder, below).");
-        }
-    });
-}
-void CancelRandomizer() {
-    std::scoped_lock lock{RJ().lock};
-    if (RJ().state != 1) return;
-    RJ().cancel = true;
-    Kill(RJ().tool);
-}
-void StopRandomizer() {
-    CancelRandomizer();
-    if (RJ().worker.joinable()) RJ().worker.join();
-}
-
-// ---- (3DNewLand's 60 FPS patch installer is not here: A Link Between Worlds runs at 60 itself) ----
 // ---- bug reports: the REPORT tab, sent to the repository's GitHub Issues with a play session's log ----
 // The player chooses the log of the session where the problem happened (user/logs: one for each start of the game, the
 // newest 10 kept, runtime/log.c), writes what happened and where, and ticks the two checks the repository's bug report
@@ -3339,7 +2942,7 @@ std::string IssueBody(const ReportFields& f, const std::vector<std::string>& lin
     body += "\n### Your setup\n\n" + or_none(f.setup) +
             "\n\n### Screenshots or video\n\n" + or_none(f.media) +
             "\n\n### Before you send it\n\n"
-            "- [x] I'm playing my own decrypted dump of The Legend of Zelda: A Link Between Worlds (USA, Europe or Japan)\n"
+            "- [x] I'm playing my own decrypted dump of Luigi's Mansion (Nintendo 3DS, USA)\n"
             "- [x] The log I attached is from the play session where the problem happened, not from a later start of "
             "the game (I checked its date and time)\n\n"
             "<sub>Sent from Polterscreen' REPORT tab, in " + std::string(S.in_game ? "the game's menu" : "the launcher") +
@@ -3681,35 +3284,8 @@ bool StartGame() {
 #else
     setenv("LM_STARTED_BY", started_by, 1);
 #endif
-    // a randomizer seed on: the game with that seed's own saves and quick save, and no save sync (the server has the normal
-    // game's). Set for the game's process only: the launcher's own saves (the import, the sync) stay the normal game's
-    const std::string seed = std::getenv("PWR_SAVE_DIR") ? std::string() : ActiveSeed();
-    const auto set = [](const char* name, const std::string& value) {
-#ifdef _WIN32
-        _putenv_s(name, value.c_str());
-#else
-        if (value.empty()) unsetenv(name); else setenv(name, value.c_str(), 1);
-#endif
-    };
-    const bool sync_was_off = std::getenv("RECOMP_SAVES_OFF") != nullptr;
-    if (!seed.empty()) {
-        const std::string own = "user/lm/randomizer/saves/" + seed;   // (as the normal game's user/native-save: from S.root)
-        std::error_code e;
-        fs::create_directories(S.root / FromUtf8(own + "/states"), e);
-        set("PWR_SAVE_DIR", own);
-        set("LM_STATE_DIR", own + "/states");
-        set("LM_SEED", seed);   // (its co-op save is in that folder: coop_share.cpp)
-        if (!sync_was_off) set("RECOMP_SAVES_OFF", "1");
-        Say("launcher: randomizer: %s, with its own saves\n", seed.c_str());
-    }
     Child c;
     const bool started = Spawn(args, S.root, false, {}, false, c);
-    if (!seed.empty()) {
-        set("PWR_SAVE_DIR", "");
-        set("LM_STATE_DIR", "");
-        set("LM_SEED", "");
-        if (!sync_was_off) set("RECOMP_SAVES_OFF", "");
-    }
     if (!started) {
         Say("launcher: the game could not start (%s)\n", Utf8(ExePath()).c_str());
         return false;
@@ -3777,7 +3353,6 @@ void Publish() {
         s.saves_from = Utf8(fs::path(S.saves_from).make_preferred());
         s.saves_detail = S.saves_detail;
         s.saves_note = S.saves_note;
-        s.coop_note = S.coop_note;
         s.saves_folder = Utf8(SaveFolder().make_preferred());
         s.report_logs = S.report_logs;
         s.report = S.report;
@@ -3853,7 +3428,6 @@ extern "C" void lm_report_tick(void) {
 // The game closing (main.c): a report under way stopped, its request (curl) ended. Windows returns from main, and a
 // worker left running would end the program there (a joinable std::thread); the others leave with _exit.
 extern "C" void lm_report_stop(void) {
-    StopRandomizer();
     {
         std::scoped_lock lock{S.lock};
         if (!S.in_game) return;
@@ -3864,58 +3438,6 @@ extern "C" void lm_report_stop(void) {
     if (S.report_worker.joinable()) S.report_worker.join();
 #endif
 }
-
-// ---- the randomizer, for the menu (randomizer_host.h) ----
-unsigned lm_randomizer_changes(void) { return RJ().changes.load(); }
-bool lm_randomizer_snapshot(LM::Randomizer::Snapshot& out) {
-    static std::string last;
-    bool in_game;
-    { std::scoped_lock lock{S.lock}; in_game = S.in_game; }
-    out.option = !*RandomizerZip ? 0 : in_game ? 2 : g_release != LM_USA ? 3 : 1;
-    if (!in_game) out.values = RandomizerValues();
-    for (const auto& mod : NativeMods::GameMods()) {
-        const std::string title = NativeMods::SeedTitle(mod);
-        if (title.empty()) continue;
-        out.seeds.push_back({mod.name, title});
-        if (NativeMods::Plays(mod) && out.active.empty()) out.active = mod.name;
-    }
-    {
-        std::scoped_lock lock{RJ().lock};
-        out.state = RJ().state;
-        out.note = RJ().note;
-        out.progress = RJ().progress;
-    }
-    std::string now = out.active;
-    for (const auto& s : out.seeds) now += "|" + s.folder;
-    const bool changed = now != last;
-    last = now;
-    return changed;
-}
-void lm_randomizer_options(const std::string& values) {
-    namespace Rz = LM::Randomizer;
-    LmIni::File file(Utf8(S.settings));
-    std::size_t at = 0;
-    for (const Rz::Option& o : Rz::Options) {
-        if (at == std::string::npos || at >= values.size()) break;
-        file.SetNumber("randomizer", o.key, std::atoi(values.c_str() + at));
-        at = values.find(',', at);
-        if (at != std::string::npos) at++;
-    }
-    if (!file.Save()) Say("launcher: randomizer: its options could not be saved\n");
-}
-void lm_randomizer_make(const std::string& seed) { StartRandomizer(seed); }
-void lm_randomizer_cancel(void) { CancelRandomizer(); }
-void lm_randomizer_use(const std::string& folder) { UseSeed(folder); }
-void lm_randomizer_page(void) { OpenPage(RandomizerPageUrl); }
-
-/// 3DNewLand's 60 FPS patch as a game mod: never offered here (the menu's row stays hidden)
-extern "C" int lm_fps60_option(void) { return 0; }
-extern "C" int lm_fps60_installed(void) { return 0; }
-extern "C" int lm_fps60_state(char* note, int size) {
-    if (note && size > 0) *note = 0;
-    return 0;
-}
-extern "C" void lm_fps60_install(void) {}
 
 // The overlay's launcher actions (overlay_host.cpp)
 extern "C" void lm_launcher_action(int kind, const char* text) {
@@ -3970,7 +3492,6 @@ extern "C" void lm_launcher_action(int kind, const char* text) {
     case Kind::LauncherImportConfirm: ConfirmSaves(); break;
     case Kind::LauncherImportCancel: CancelSaves(); break;
     case Kind::LauncherSavesFolder: OpenFolder(SaveFolder()); break;
-    case Kind::LauncherCoopCopy: CopyToCoop(); break;
     case Kind::LauncherUpdate: StartUpdate(); break;
 #ifdef __ANDROID__
     case Kind::LauncherGpuDriver: {
@@ -4315,7 +3836,6 @@ int Launcher() {
     if (S.update_checker.joinable()) S.update_checker.join();
 #endif
     if (S.update_worker.joinable()) S.update_worker.join();
-    StopRandomizer();     // a seed being made
     {   // a report under way: stopped (its sign-in waits for the player; an upload ends with its request)
         std::scoped_lock lock{S.lock};
         S.report_cancel = true;
@@ -4489,7 +4009,7 @@ extern "C" int lm_launcher_prepare(const char* game, const char* done) {
     };
     const std::string path = Trim(game && *game ? std::string(game) : ReadText(S.user / "lm" / "game-path.txt"));
     if (path.empty()) {
-        say("wrong-input game Choose your decrypted dump of The Legend of Zelda: A Link Between Worlds (USA, Europe or Japan).");
+        say("wrong-input game Choose your decrypted dump of Luigi's Mansion (Nintendo 3DS, USA).");
         return 1;
     }
     Status("Checking your game file");
