@@ -1,10 +1,10 @@
-// Discord Rich Presence: what the player is doing, on their Discord profile ("Exploring Hyrule, near Kakariko Village"),
+// Discord Rich Presence: what the player is doing, on their Discord profile ("Exploring the mansion"),
 // through the Discord app's local connection (its IPC: \\.\pipe\discord-ipc-N on Windows, the discord-ipc-N
 // socket in the runtime or temporary folder elsewhere, Flatpak's and Snap's included). No library: the protocol is a
 // frame of an opcode, a length and JSON (0 handshake, 1 a command, 2 close, 3 ping, 4 pong). Nothing goes anywhere but
 // the Discord app on this computer, and only while the player's "Discord Rich Presence" setting is on.
 //   - the launcher: "In the launcher"; it lets go while the game runs (lm_discord_hold), whose own connection shows it;
-//   - the game: the title, the file select, or where Link is (screen.cpp lm_presence: the area the game holds itself),
+//   - the game: the title, the menus, or the mansion (screen.cpp lm_presence),
 //     with the time since the game started.
 // The name and the picture shown are the application's own, as set on Discord's developer portal.
 // A connection lost or not there (Discord closed, not installed) is looked for again every 20 s. The log says when it

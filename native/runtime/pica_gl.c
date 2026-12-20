@@ -271,7 +271,7 @@ typedef struct { uint32_t addr, w, h; int fmt, depth; GLuint tex, down; uint64_t
 #define MAX_SURF 64
 static Surf surfs[MAX_SURF]; static int nsurf;
 static Surf *cur_c, *cur_d;
-static int world_wide_seen;   /* the last world draw's camera saw more than the 3DS's (pica_vk.c's) */
+extern int lm_view_wide(void);
 
 static const uint8_t mx[8] = { 0, 1, 4, 5, 16, 17, 20, 21 }, my[8] = { 0, 2, 8, 10, 32, 34, 40, 42 };
 static inline uint32_t fb_off(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t bpp) {
@@ -292,7 +292,7 @@ static void surf_free(Surf *s) {
 }
 /* the texture cache (below) */
 typedef struct { uint32_t addr, w, h; int fmt, levels; GLuint tex; uint64_t hash; uint32_t checked_list;
-                 uint64_t rep_key; GLuint rep; int rep_extra, find_pending, glyph_sheet; unsigned glyph_ver, dump_gen; int tunic; unsigned tunic_ver; } Tex;   /* rep: a texture pack's */
+                 uint64_t rep_key; GLuint rep; int rep_extra, find_pending, glyph_sheet; unsigned glyph_ver, dump_gen; } Tex;   /* rep: a texture pack's */
 static Tex *texs; static int ntex, cap_tex;
 static void wb_complete(Surf *s);
 static Surf *surf_get(uint32_t addr, uint32_t w, uint32_t h, int fmt, int depth) {
@@ -671,7 +671,6 @@ static void tex_upload(Tex *t) {
         if (!d) return;
         pica_decode_level(maddr, t->fmt, lw, lh, d);   /* texture row j = coordinate t, as pica_vk.c */
         if (l == 0 && t->glyph_sheet) lm_glyph_patch(t->glyph_sheet, (uint8_t *)d, lw, lh);   /* the device's face-button icons */
-        if (t->tunic_ver) lm_tunic_tint(t->tunic, t->addr, t->w, t->h, t->fmt, (uint8_t *)d, (uint8_t *)d, lw, lh);   /* Link's tunic in the player's color */
         glTexSubImage2D(GL_TEXTURE_2D, l, 0, 0, (GLsizei)lw, (GLsizei)lh, GL_RGBA, GL_UNSIGNED_BYTE, d);
         maddr += tex_level_size(t, l);
     }
@@ -695,10 +694,6 @@ static void tex_replace(Tex *t) {
             lm_glyph_fill(t->glyph_sheet, g_mem + t->addr, t->w, t->h, px, c, rw, rh);   /* (the characters the pack's font lacks) */
             lm_glyph_patch(t->glyph_sheet, c, rw, rh); px = c;
         }
-    }
-    if (t->tunic_ver) {   /* Link's tunic in the player's color */
-        uint8_t *c = scratch((size_t)rw * rh * 4);
-        if (c) { lm_tunic_tint(t->tunic, t->addr, t->w, t->h, t->fmt, px, c, rw, rh); px = c; }
     }
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)rw, (GLsizei)rh, GL_RGBA, GL_UNSIGNED_BYTE, px);
     if (levels > 1) glGenerateMipmap(GL_TEXTURE_2D);
@@ -742,21 +737,19 @@ static GLuint tex_get(int unit, int *flush) {
         if (hh != t->hash) { t->hash = hh; need = 1; }
     }
     if (!need && t->glyph_sheet && t->glyph_ver != lm_glyph_version_of(t->glyph_sheet)) need = 1;   /* another device's face-button icons */
-    if (!need && t->tunic && t->tunic_ver != lm_tunic_version(t->tunic)) need = 1;   /* another color for Link's tunic */
     if (need) {   /* new bytes: a texture pack may replace them (looked up by their hash, lm/textures.cpp) */
         t->glyph_sheet = lm_glyph_sheet(g_mem + addr, w, h, fmt); t->glyph_ver = lm_glyph_version_of(t->glyph_sheet);
-        t->tunic = lm_tunic_texture(g_mem + addr, w, h, fmt); t->tunic_ver = lm_tunic_version(t->tunic);
         tex_delete(&t->rep);
         t->rep_extra = 0; t->find_pending = 0;
         t->rep_key = lm_textures_active() ? lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending) : 0;
         tex_upload(t);
     } else if (t->find_pending)   /* a pack worker works out its hash: asked again (the game's texture shows meanwhile) */
         t->rep_key = lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending);
+    if (!t->rep_key && !t->find_pending && t->glyph_sheet) t->rep_key = lm_glyph_key(t->glyph_sheet);   /* (no pack's: the port's own buttons, large) */
     if (g_lm_dump_gen && (need || t->dump_gen != g_lm_dump_gen)) {   /* "Dump game textures": offered once (lm/textures.cpp) */
         t->dump_gen = g_lm_dump_gen; lm_texture_dump(g_mem + addr, w, h, fmt, t->hash);
     }
     if (t->rep_key && !t->rep) tex_replace(t);
-    if (t->tunic) lm_tunic_drawn(t->tunic, t->h);
     if (t->rep) { tex_lod_extra[unit] = t->rep_extra; tex_packed[unit] = 1; return t->rep; }
     return t->tex;
 }
@@ -1550,11 +1543,10 @@ static void scans_drop(void) {
 
 /* gsp.c's DisplayTransfer: what Samus Returns' features need from it, and the scan-out copy (1: the CPU's is not needed) */
 int pica_gl_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim, uint32_t flags) {
-    lm_bottom_frame();   /* a frame was finished: the next bottom-screen draw starts one */
     bloom_out_note(out, flags);
-    const uint32_t iw = in_dim & 0xffff, ih = in_dim >> 16, ow = out_dim & 0xffff, oh = out_dim >> 16;
+    const uint32_t iw = in_dim & 0xffff, ih = in_dim >> 16, oh = out_dim >> 16; uint32_t ow = out_dim & 0xffff;
     static const uint32_t obpp[8] = { 4, 3, 2, 2, 2, 4, 4, 4 };
-    pica_gl_scanout_invalidate(out, out + ow * oh * obpp[(flags >> 12) & 7]);
+    pica_gl_scanout_invalidate(out, out + (flags >> 24 & 1 ? ow >> 1 : ow) * oh * obpp[(flags >> 12) & 7]);
     if (!gl_here()) return 0;
     /* tiled RGBA8 -> linear RGB8, no flip or scaling: the whole target or its first oh memory lines (the bottom screen's
        320 of 400), from the target drawn last at that address that holds them */
@@ -1565,7 +1557,11 @@ int pica_gl_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     const uint32_t ofmt = (flags >> 12) & 7, ifmt = (flags >> 8) & 7;
     static const int target_fmt[8] = { 0, 1, 3, 2, 4, -1, -1, -1 };   /* (a transfer's format -> the PICA color buffer's) */
     static int no565 = -1; if (no565 < 0) no565 = getenv("PWR_VK_NO_565_SCAN") != NULL;   /* (A/B: as before) */
-    if ((ifmt != 0 && !(ifmt == 2 && ofmt == 2 && oh == ih && !no565)) || (ofmt != 1 && !(ofmt == 2 && oh == ih)) || (flags & 0x0300000Bu) || iw != ow || !oh || oh > ih) return 0;
+    if ((ifmt != 0 && !(ifmt == 2 && ofmt == 2 && oh == ih && !no565)) || (ofmt != 1 && !(ofmt == 2 && oh == ih)) || (flags & 0x0200000Bu) || iw < ow || (iw != ow && !(flags & 4)) || !oh || oh > ih) return 0;
+    /* Luigi's Mansion draws its top screen twice as fine across the 240 lines (480 of a 512-wide target) and has the transfer halve
+       it: here the linear filter does, at the internal resolution */
+    const uint32_t from = ow;
+    if (flags >> 24 & 1) ow >>= 1;
     Surf *src = NULL;
     for (int i = 0; i < nsurf; i++) {
         Surf *c = &surfs[i];
@@ -1588,7 +1584,7 @@ int pica_gl_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     }
     if (scan_shown) { glWaitSync(scan_shown, 0, GL_TIMEOUT_IGNORED); glDeleteSync(scan_shown); scan_shown = NULL; }   /* after the presenter's reads */
     const GLint y0 = (GLint)((src->h - oh) * S);   /* memory line y is texture row h - 1 - y: the lines are the last oh rows */
-    blit_color(src->tex, 0, y0, (GLint)W, y0 + (GLint)H, scans[k].tex, 0, 0, (GLint)W, (GLint)H, GL_NEAREST);
+    blit_color(src->tex, 0, y0, (GLint)(from * S), y0 + (GLint)H, scans[k].tex, 0, 0, (GLint)W, (GLint)H, from == ow ? GL_NEAREST : GL_LINEAR);
     if (scans[k].done) glDeleteSync(scans[k].done);
     scans[k].done = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (oh < ih && ow == 240 && oh == 320) {   /* the bottom screen: also filtered to 1x and read back (pica_gl_bottom_pixels) */
@@ -1681,85 +1677,12 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                           const uint32_t *slots, uint32_t n, int topo) {
     const int gpu = vcache == NULL;
     if (!gl_here() || (gpu && !gpu_vs)) return;
-    /* Samus Returns' single screen: the title menus' backdrop quads on the bottom screen are left out, and the top screen's
-       world draws are squeezed to 16:9 and zoomed in clip space (pica_vk.c, the same) */
-    float msx = 1, msy = 1, mox = 0, moy = 0;   /* clip-space scale, then offset (times w) */
-    int ui_draw = 0;   /* the game's interface: kept within the HUD's edges (pica_vk.c's) */
-    UiExtend ui_ext = { 0 };   /* a panel's pattern (pica_top_ui_scale) */
-    if (lm_single()) {
-        const uint32_t fw = R(0x11E) & 0x7ff, fh = ((R(0x11E) >> 12) & 0x3ff) + 1;
-        if (fw == 240 && fh == 320) {
-            const uint32_t dim = R(0x082);
-            const int quad = n == 6 && (R(0x080) & 1) && (dim >> 16 & 0x7ff) == 1024 && (dim & 0x7ff) == 512 && (R(0x08E) & 15) == 7;
-            if (lm_skip_bottom_draw(quad)) return;
-        } else lm_bottom_frame();
-        if (f24(R(0x041)) == 120.f && f24(R(0x043)) == 200.f) {   /* the top screen's viewport */
-            static float world_px;
-            static float world_ms[4], world_p11, world_au;   /* the last world draw's placement and projection (pica_vk.c's) */
-            const V4 c3 = pica_vs_cf[3];
-            const int camera = c3.x == 0.f && c3.y == 0.f && c3.z == -1.f && c3.w == 0.f, depth = R(0x107) & 1, shadow = (R(0x100) & 3) == 3;
-            const float px = -pica_vs_cf[1].x;
-            extern int pica_screen_quad(void);
-            if (!shadow && pica_screen_quad()) {
-                /* a flat quad over the whole screen, or over the camera's whole picture (pica_sw.c screen_quad_probe):
-                   across the whole view */
-                extern float pica_screen_quad_k(void);
-                msx = msy = pica_screen_quad_k();
-            } else if (depth && !shadow) {
-                {   extern float lm_zoom_factor(void);
-                    world_wide_seen = lm_zoom_factor() > 1.001f || pica_world_aspect() > 400.f / 240.f + .01f; }
-                lm_world_scale(&msx, &msy);
-                float lens_g = 0.f;   /* (its shake kept at the game's own: pica_world_lens, after the scale) */
-                {   /* the game's camera made G times wider (lm/camera_fov.cpp, G its aspect over the 3DS's): back to its framing */
-                    const float au = pica_world_aspect();
-                    { float gx, gy; pica_world_gain(au, &gx, &gy, &lens_g); msx *= gx; msy *= gy; }
-                }
-                lm_world_shift(&mox, &moy);   /* (a world map's zoom about its bottom) */
-                if (camera) { const float g = lm_fov_gain(px); msx *= g; msy *= g; world_px = px; }
-                pica_world_lens(lens_g, msx, msy, &mox, &moy);
-                {   extern float pica_world_p11(void);
-                    const float au = pica_world_aspect();
-                    world_au = au; world_p11 = au > 0.f ? pica_world_p11() : 0.f;
-                    world_ms[0] = msx; world_ms[1] = msy; world_ms[2] = mox; world_ms[3] = moy; }
-                {   /* the world map's stocked item, where its bubble went (pica_sw.c pica_ui_world_place) */
-                    extern int pica_ui_world_place(const Vtx *shaded, const uint32_t *slots, uint32_t count, float g, float *dx, float *dy);
-                    float dx, dy;
-                    if (vcache && pica_ui_world_place(vcache, vlist_slot, nvlist, lens_g > 1.f ? lens_g : 1.f, &dx, &dy)) { mox += dx; moy += dy; }
-                }
-            } else if (depth && camera && world_px > 0.f && fabsf(px - world_px) < 1e-3f * world_px) {
-                msx = msy = lm_fov_gain(px);
-            } else if (!depth && vcache && pica_top_ui()) {
-                const int ui_kind = pica_top_ui_scale(vcache, vlist_slot, nvlist, &msx, &msy, &mox, &moy, &ui_ext);   /* the game's interface (pica_sw.c) */
-                if (ui_kind == 3) return;   /* left out (pica_sw.c: the 3D's mode badge) */
-                ui_draw = ui_kind == 1;
-                extern float pica_world_p11(void);
-                const float own_au = !ui_kind && world_p11 > 0.f ? pica_world_aspect() : 0.f;
-                if (own_au > 0.f && fabsf(own_au - world_au) < 1e-3f * world_au && fabsf(pica_world_p11() - world_p11) < 1e-3f * world_p11) {
-                    /* the world camera's own projection without depth test (Link's silhouette): placed as the world's draws
-                       are (pica_vk.c's; #9) */
-                    msx = world_ms[0]; msy = world_ms[1]; mox = world_ms[2]; moy = world_ms[3];
-                } else if (!ui_kind) {   /* in perspective, without depth test (an effect, the sky): with the game's widened camera, as the world */
-                    const float au = pica_world_aspect();
-                    float gx, gy, lens;
-                    pica_world_gain(au, &gx, &gy, &lens);
-                    if (gx != 1.f || gy != 1.f) { lm_world_scale(&msx, &msy); msx *= gx; msy *= gy; lm_world_shift(&mox, &moy);
-                                                  pica_world_lens(lens, msx, msy, &mox, &moy); }
-                    else if (au > 1.6f) {   /* the 3DS's camera where the world is zoomed instead (a world map's): as its world */
-                        float wx, wy, ux, uy; lm_world_scale(&wx, &wy); lm_ui_scale(&ux, &uy);
-                        if (wx > ux * 1.001f) { msx = wx; msy = wy; lm_world_shift(&mox, &moy); }
-                    }
-                }
-            }
-        }
-    }
-    { extern int g_overlay_mirror; extern float g_overlay_mirror_mox;   /* a bar mirrored below its middle (pica.c) */
-      if (g_overlay_mirror) { msx = -1.f; msy = 1.f; mox = g_overlay_mirror_mox; moy = 0.f; } }
     for (int attempt = 0; attempt < 2; attempt++) {
         if (ensure_pass()) return;
         if (cur_c->shown) {   /* the top screen drawn over without a fill since it was shown: cleared first (pica_vk.c's) */
             cur_c->shown = 0;
             static int off = -1; if (off < 0) off = getenv("PWR_VK_NO_SHOWN_CLEAR") != NULL;
-            if (world_wide_seen && !off) {
+            if (lm_view_wide() && !off) {
                 const GLfloat c[4] = { cur_c->clear_px[0] / 255.f, cur_c->clear_px[1] / 255.f, cur_c->clear_px[2] / 255.f, 1.f };
                 clear_color(cur_c->tex, c);
                 if (cur_d && !cur_d->sub && cur_d->w == cur_c->w && cur_d->h == cur_c->h) {
@@ -1851,7 +1774,7 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             w[8] = R(0x2BB); w[9] = R(0x2BC); w[10] = nattr; w[11] = 0;   /* (w[11]: where the attributes start, below) */
             for (int i = 0; i < 7; i++) w[12 + i] = R(0x050 + i);
             w[19] = 0;
-            float *xf = (float *)(vsu + 125 * 16); xf[0] = msx; xf[1] = msy; xf[2] = mox; xf[3] = moy;   /* clip-space scale and offset (above) */
+            float *xf = (float *)(vsu + 125 * 16); xf[0] = xf[1] = 1.f; xf[2] = xf[3] = 0.f;   /* clip-space scale and offset: the game's own */
             if (prog_version != pica_vs_version) {
                 glBindBuffer(GL_TEXTURE_BUFFER, prog_buf); glBufferSubData(GL_TEXTURE_BUFFER, 0, sizeof pica_vs_prog, pica_vs_prog);
                 prog_version = pica_vs_version;
@@ -1907,8 +1830,6 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
         } else {
             Vtx *vd = (Vtx *)(st + (off_vtx - first));
             for (uint32_t i = 0; i < nvlist; i++) vd[i] = vcache[vlist_slot[i]];
-            pica_top_ui_extend(vd, nvlist, &ui_ext);   /* (a panel's pattern, pica_sw.c) */
-            if (msx != 1 || msy != 1 || mox != 0 || moy != 0) for (uint32_t i = 0; i < nvlist; i++) { vd[i].pos.x = vd[i].pos.x * msx + vd[i].pos.w * mox; vd[i].pos.y = vd[i].pos.y * msy + vd[i].pos.w * moy; }
             for (uint32_t i = 0; i < nidx; i++) idx[i] = remap[slots[tri_idx[i]]];
         }
         if (!dmap) PROF(3, {
@@ -1929,25 +1850,13 @@ static void pica_gl_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
         int vx = (int)(R(0x068) & 0x3ff), vy = (int)(R(0x068) >> 16 & 0x3ff);
         if (vx & 0x200) vx -= 0x400; if (vy & 0x200) vy -= 0x400;
         d.vp[0] = (GLint)lroundf((float)vx * S); d.vp[1] = (GLint)lroundf((float)vy * S); d.vp[2] = (GLint)lroundf(2 * vw * S); d.vp[3] = (GLint)lroundf(2 * vh * S);
-        { extern void pica_neighbour_depth(float range[2]); d.dr[0] = 0.f; d.dr[1] = 1.f; pica_neighbour_depth(d.dr); }   /* (pica.c) */
+        d.dr[0] = 0.f; d.dr[1] = 1.f;
         d.sc[2] = (GLint)(cur_c->w * (uint32_t)cur_scale); d.sc[3] = (GLint)(cur_c->h * (uint32_t)cur_scale);
         if (R(0x065) & 3) {
             int ax = (int)(R(0x066) & 0x3ff), ay = (int)(R(0x066) >> 16 & 0x3ff), bx = (int)(R(0x067) & 0x3ff), by = (int)(R(0x067) >> 16 & 0x3ff);
             if (bx >= (int)cur_c->w) bx = (int)cur_c->w - 1; if (by >= (int)cur_c->h) by = (int)cur_c->h - 1;
             const int K = cur_scale;
             d.sc[0] = ax * K; d.sc[1] = ay * K; d.sc[2] = bx >= ax ? (bx - ax + 1) * K : 0; d.sc[3] = by >= ay ? (by - ay + 1) * K : 0;
-        }
-        if (ui_draw) {   /* the interface within the HUD's edges (pica_vk.c, the same) */
-            float ex = 1.f, ey = 1.f;
-            lm_ui_edges(&ex, &ey);
-            if (ex < 1.f || ey < 1.f) {
-                int x0 = (int)floorf(((float)vx + (1.f - ex) * vw) * S), x1 = (int)ceilf(((float)vx + (1.f + ex) * vw) * S);
-                int y0 = (int)floorf(((float)vy + (1.f - ey) * vh) * S), y1 = (int)ceilf(((float)vy + (1.f + ey) * vh) * S);
-                if (x0 < d.sc[0]) x0 = d.sc[0]; if (y0 < d.sc[1]) y0 = d.sc[1];
-                if (x1 > d.sc[0] + d.sc[2]) x1 = d.sc[0] + d.sc[2]; if (y1 > d.sc[1] + d.sc[3]) y1 = d.sc[1] + d.sc[3];
-                if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
-                d.sc[0] = x0; d.sc[1] = y0; d.sc[2] = x1 > x0 ? x1 - x0 : 0; d.sc[3] = y1 > y0 ? y1 - y0 : 0;
-            }
         }
         d.blend = (uint8_t)((R(0x100) >> 8) & 1);
         d.sfac[0] = bfac(bl >> 16 & 15); d.dfac[0] = bfac(bl >> 20 & 15); d.eq[0] = beq(bl & 7);

@@ -11,9 +11,6 @@
 #include <filesystem>
 #include <span>
 #include <utility>
-#ifndef LM_NATIVE
-#include <QSettings>
-#endif
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <backends/imgui_impl_vulkan.h>
@@ -21,14 +18,10 @@
 #include <backends/imgui_impl_opengl3.h>
 #endif
 #include "common/logging/log.h"
-#include "dump.h"   // (native/runtime: the game file's release)
 #include "lm/button_glyphs.h"
 #include "lm/cheats.h"
 #include "lm/frame_rate.h"
 #include "lm/overlay.h"
-#include "coop_net.h"
-#include "../../native/runtime/lm/coop.h"
-#include "../../native/runtime/lm/coop_share.h"
 #include "lm/presentation.h"
 
 namespace LM {
@@ -55,69 +48,16 @@ void CheckResult(VkResult result) {
     }
 }
 
-/// A control reminder: the game's buttons and the port's controls as tokens ({A}, {Touch}...),
-/// named for the device in use (lm/button_glyphs.h Keys: the pad's labels or the keyboard's keys;
-/// in the emulator-based build the 3DS names as the game's icons show them, and both devices').
-struct ControlHint {
-    const char* keys;
-    const char* action;
-};
-
-// The game offers the map tools, file copy and delete only by touch (its buttons do nothing
-// there); touch mode reaches them. (polterscreen shows no help text beside its menus, 2026-11-17, the user: "we no longer
-// need but I do want them to be re-worked": its D-pad works their touch buttons, and the pause map shows its buttons'
-// icons on it, compositor.cpp PauseExtras; only touch mode's own controls are named.)
-constexpr ControlHint PauseMapHints[] = {
-    {"{R}", "Samus page"},
-    {"{B}", "Back to the game"},
-    {"{Touch}", "Touch mode: scan, map pins, info, settings"},
-};
-constexpr ControlHint PauseSamusHints[] = {
-    {"{Stick}", "Choose an item"},
-    {"{A}", "Read more"},
-    {"{L}", "Map"},
-    {"{B}", "Back to the game"},
-};
-constexpr ControlHint MapPinsHints[] = {
-    {"{Touch}", "Touch mode: move the pins"},
-    {"{B}", "Back to the map"},
-};
-constexpr ControlHint FileListHints[] = {
-    {"{A}", "Open a file"},
-    {"{Touch}", "Touch mode: copy or delete an open file"},
-};
-constexpr ControlHint FileOpenHints[] = {
-    {"{Touch}", "Touch mode: copy or delete"},
-    {"{B}", "Back to the files"},
-};
-constexpr ControlHint TouchHints[] = {
-    {"{Move}", "Move"},
-    {"{Tap}", "Tap; hold to drag"},
-    {"{Leave}", "Leave touch mode"},
-};
-constexpr ControlHint MapPinsTouchHints[] = {
-    {"{Move}", "Move"},
-    {"Up", "The pins on the map (down: the buttons again)"},
-    {"Hold {Tap} on a pin", "Drag it to the map, or to the bin to remove it"},
-    {"{Leave}", "Leave touch mode"},
-};
-constexpr std::span<const ControlHint> HintSets[] = {
-    PauseMapHints, PauseSamusHints, MapPinsHints, FileListHints,
-    FileOpenHints, TouchHints,      MapPinsTouchHints,
-};
-enum HintSet { PauseMap, PauseSamus, MapPins, FileList, FileOpen, Touch, MapPinsTouch };
-
-/// The menu's look, after A Link Between Worlds' own menus (the touch screen's dark wood, its gold-rimmed buttons and
-/// cream text, the red of the game's ZELDA): a warm dark panel with rounded corners and a soft gold edge, gold for
-/// headings, lines and what is on, red marking what is chosen or focused, Bahnschrift, and switches for the on/off rows.
-/// (`Cyan` and `Orange` keep their names from the menu it grew from: they are this theme's accent and focus colors.)
-/// Every color here is multiplied by `alpha`: the menu fades in (DrawMenu).
+/// The menu's look, after Luigi's Mansion's own menus (its file select and its options: deep violet night panels, buttons with
+/// a lavender rim, pale text): a dark violet panel with rounded corners and a soft lavender edge, lavender for headings, lines
+/// and what is on, the flashlight's yellow marking what is chosen or focused, and switches for the on/off rows. Every color
+/// here is multiplied by `alpha`: the menu fades in (DrawMenu).
 namespace Theme {
-constexpr ImU32 Cyan = IM_COL32(238, 198, 96, 255);     // the accent: the gold of the game's button rims
-constexpr ImU32 Orange = IM_COL32(222, 58, 48, 255);    // what is chosen: the red of the game's ZELDA
-constexpr ImU32 TextDim = IM_COL32(236, 220, 186, 255); // the cream of its text
-constexpr ImU32 PanelTop = IM_COL32(68, 42, 24, 255);   // its wood (opaque: in HDR the game behind is far brighter than a glass)
-constexpr ImU32 PanelBottom = IM_COL32(32, 19, 11, 255);
+constexpr ImU32 Accent = IM_COL32(176, 156, 246, 255);  // the rim of the game's buttons
+constexpr ImU32 Chosen = IM_COL32(255, 216, 92, 255);   // what is chosen: the flashlight's light
+constexpr ImU32 TextDim = IM_COL32(206, 200, 238, 255); // its pale text
+constexpr ImU32 PanelTop = IM_COL32(46, 28, 92, 255);   // its night (opaque: in HDR the game behind is far brighter than a glass)
+constexpr ImU32 PanelBottom = IM_COL32(15, 11, 42, 255);
 ImFont* title_font = nullptr;   // the UI font again at twice the size: the header stays sharp at 4K (Overlay())
 
 ImU32 Fade(ImU32 col, float alpha) {
@@ -201,7 +141,7 @@ void Rule(ImDrawList* draw, float x0, float x1, float y, ImU32 col) {
 }
 } // namespace Theme
 
-/// The menu's ImGui colors, in Theme's scheme: dark glass, cyan lines, orange for what is chosen or focused.
+/// The menu's ImGui colors, in Theme's scheme: dark glass, accent lines, chosen for what is chosen or focused.
 void ApplyStyle() {
     ImGui::StyleColorsDark();
     auto& style = ImGui::GetStyle();
@@ -224,48 +164,48 @@ void ApplyStyle() {
     style.ScrollbarSize = 10.f;
     style.GrabMinSize = 14.f;
     auto* c = style.Colors;
-    const ImVec4 cyan{1.f, .82f, .16f, 1.f}, orange{.93f, .24f, .20f, 1.f};   // (the theme's yellow and red: Theme)
+    const ImVec4 accent{0.69f, .61f, .96f, 1.f}, chosen{1.f, .85f, .36f, 1.f};   // (the theme's yellow and red: Theme)
     const auto a = [](ImVec4 v, float alpha) { v.w = alpha; return v; };
-    c[ImGuiCol_Text] = {1.f, .97f, .90f, 1.f};
-    c[ImGuiCol_TextDisabled] = {.78f, .68f, .52f, 1.f};
+    c[ImGuiCol_Text] = {.96f, .95f, 1.f, 1.f};
+    c[ImGuiCol_TextDisabled] = {.70f, .67f, .86f, 1.f};
     c[ImGuiCol_WindowBg] = {0.f, 0.f, 0.f, 0.f};
     c[ImGuiCol_ChildBg] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_PopupBg] = {.16f, .09f, .05f, 1.f};
-    c[ImGuiCol_Border] = a(cyan, .45f);
+    c[ImGuiCol_PopupBg] = {.10f, .07f, .24f, 1.f};
+    c[ImGuiCol_Border] = a(accent, .45f);
     c[ImGuiCol_BorderShadow] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_FrameBg] = {.33f, .20f, .11f, .85f};
-    c[ImGuiCol_FrameBgHovered] = a(cyan, .25f);
-    c[ImGuiCol_FrameBgActive] = a(cyan, .40f);
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = {.25f, .15f, .08f, 1.f};
-    c[ImGuiCol_ScrollbarBg] = {.10f, .06f, .03f, .40f};
-    c[ImGuiCol_ScrollbarGrab] = a(cyan, .30f);
-    c[ImGuiCol_ScrollbarGrabHovered] = a(cyan, .50f);
-    c[ImGuiCol_ScrollbarGrabActive] = a(cyan, .70f);
-    c[ImGuiCol_CheckMark] = orange;
-    c[ImGuiCol_SliderGrab] = a(cyan, .80f);
-    c[ImGuiCol_SliderGrabActive] = orange;
-    c[ImGuiCol_Button] = {.42f, .26f, .13f, .90f};
-    c[ImGuiCol_ButtonHovered] = a(cyan, .40f);
-    c[ImGuiCol_ButtonActive] = a(orange, .70f);
-    c[ImGuiCol_Header] = a(cyan, .22f);
-    c[ImGuiCol_HeaderHovered] = a(cyan, .38f);
-    c[ImGuiCol_HeaderActive] = a(cyan, .55f);
-    c[ImGuiCol_Separator] = a(cyan, .35f);
+    c[ImGuiCol_FrameBg] = {.21f, .16f, .42f, .85f};
+    c[ImGuiCol_FrameBgHovered] = a(accent, .25f);
+    c[ImGuiCol_FrameBgActive] = a(accent, .40f);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = {.15f, .10f, .32f, 1.f};
+    c[ImGuiCol_ScrollbarBg] = {.06f, .04f, .16f, .40f};
+    c[ImGuiCol_ScrollbarGrab] = a(accent, .30f);
+    c[ImGuiCol_ScrollbarGrabHovered] = a(accent, .50f);
+    c[ImGuiCol_ScrollbarGrabActive] = a(accent, .70f);
+    c[ImGuiCol_CheckMark] = chosen;
+    c[ImGuiCol_SliderGrab] = a(accent, .80f);
+    c[ImGuiCol_SliderGrabActive] = chosen;
+    c[ImGuiCol_Button] = {.27f, .20f, .54f, .90f};
+    c[ImGuiCol_ButtonHovered] = a(accent, .40f);
+    c[ImGuiCol_ButtonActive] = a(chosen, .70f);
+    c[ImGuiCol_Header] = a(accent, .22f);
+    c[ImGuiCol_HeaderHovered] = a(accent, .38f);
+    c[ImGuiCol_HeaderActive] = a(accent, .55f);
+    c[ImGuiCol_Separator] = a(accent, .35f);
     c[ImGuiCol_Tab] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_TabHovered] = a(cyan, .22f);
-    c[ImGuiCol_TabSelected] = a(cyan, .14f);
-    c[ImGuiCol_TabSelectedOverline] = orange;
+    c[ImGuiCol_TabHovered] = a(accent, .22f);
+    c[ImGuiCol_TabSelected] = a(accent, .14f);
+    c[ImGuiCol_TabSelectedOverline] = chosen;
     c[ImGuiCol_TabDimmed] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_TabDimmedSelected] = a(cyan, .10f);
-    c[ImGuiCol_TabDimmedSelectedOverline] = a(orange, .6f);
-    c[ImGuiCol_NavCursor] = orange;
-    c[ImGuiCol_PlotHistogram] = cyan;   // the launcher's build progress
-    c[ImGuiCol_TextSelectedBg] = a(cyan, .35f);
-    c[ImGuiCol_ModalWindowDimBg] = {.06f, .03f, .01f, .60f};
+    c[ImGuiCol_TabDimmedSelected] = a(accent, .10f);
+    c[ImGuiCol_TabDimmedSelectedOverline] = a(chosen, .6f);
+    c[ImGuiCol_NavCursor] = chosen;
+    c[ImGuiCol_PlotHistogram] = accent;   // the launcher's build progress
+    c[ImGuiCol_TextSelectedBg] = a(accent, .35f);
+    c[ImGuiCol_ModalWindowDimBg] = {.02f, .01f, .08f, .60f};
 }
 
 /// A switch in place of a checkbox (the menu's on/off rows), as ImGui::Checkbox is called: a pill whose knob slides
-/// right and lights it cyan when on; text before a "##" follows it, wrapped to the width there is.
+/// right and lights it accent when on; text before a "##" follows it, wrapped to the width there is.
 bool OnOff(const char* label, bool* value) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -293,13 +233,13 @@ bool OnOff(const char* label, bool* value) {
     const float th = h * .64f, r = th * .5f;
     const ImVec2 a{pos.x + 1.f, pos.y + (h - th) * .5f}, b{pos.x + w - 1.f, a.y + th};
     const ImVec4 off = ImGui::GetStyleColorVec4(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
-    const ImVec4 on{1.f, .82f, .16f, hovered ? .95f : .85f};
+    const ImVec4 on{0.69f, .61f, .96f, hovered ? .95f : .85f};
     const ImVec4 track{off.x + (on.x - off.x) * *t, off.y + (on.y - off.y) * *t, off.z + (on.z - off.z) * *t,
                        off.w + (on.w - off.w) * *t};
     draw->AddRectFilled(a, b, ImGui::GetColorU32(track), r);
-    draw->AddRect(a, b, ImGui::GetColorU32({1.f, .82f, .16f, .35f + .3f * *t}), r, 0, 1.f);
+    draw->AddRect(a, b, ImGui::GetColorU32({0.69f, .61f, .96f, .35f + .3f * *t}), r, 0, 1.f);
     const ImVec2 knob{a.x + r + (b.x - a.x - 2.f * r) * *t, a.y + r};
-    draw->AddCircleFilled(knob, r - 2.5f, ImGui::GetColorU32(ImVec4{1.f, .97f - .1f * *t, .9f - .5f * *t, .8f + .2f * *t}));
+    draw->AddCircleFilled(knob, r - 2.5f, ImGui::GetColorU32(ImVec4{.96f + .04f * *t, .95f - .1f * *t, 1.f - .6f * *t, .85f + .15f * *t}));
     ImGui::RenderNavCursor(bb, id);
     if (label_size.x > 0.f) {
         ImGui::RenderTextWrapped({pos.x + w + style.ItemInnerSpacing.x, pos.y + style.FramePadding.y}, label, label_end, wrap);
@@ -314,8 +254,8 @@ void Section(const char* title) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float right = at.x + ImGui::GetContentRegionAvail().x, mid = at.y + h * .5f;
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const float w = Theme::Text(draw, Theme::title_font, px, {at.x, mid}, ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, .9f}), title, tracking);
-    const ImU32 line = ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, .35f}), clear = ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, 0.f});
+    const float w = Theme::Text(draw, Theme::title_font, px, {at.x, mid}, ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, .9f}), title, tracking);
+    const ImU32 line = ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, .35f}), clear = ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, 0.f});
     draw->AddRectFilledMultiColor({at.x + w + px, mid}, {right, mid + 1.f}, line, clear, clear, line);   // fading out to the right
     ImGui::Dummy({0.f, h});
 }
@@ -335,147 +275,6 @@ void Note(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", text);
     ImGui::PopStyleColor();
-}
-
-/// The HUD tab's grid (2026-12-10, the user: "the HUD element locations should be user defined ... make a grid in the
-/// launcher where you can define what goes where. the bottom right will always be the accept button"): the view in
-/// small, with its corners and the middles of its top and bottom edges, each holding the HUD's pieces placed there, a
-/// button each, and a Hidden tray under it. A piece is picked up (its button), then put down where it goes (any place
-/// but the lower right, the action prompt's; the tray leaves it out); pieces in one place stack from its edge in
-/// HudPiece order. With a pad: the D-pad moves between them, A picks up and puts down. Returns whether a place changed.
-bool HudGrid(std::array<int, 4>& place) {
-    static constexpr std::array<const char*, 4> names{"Hearts and energy", "Rupees", "Equipped items", "Counters"};
-    static int moving = -1;      // the piece picked up (-1: none)
-    static int focus_next = -9;  // the button to focus as the grid next draws: a place (0-4), the tray (-1), a piece (10 + i)
-    static int drawn = -1;       // the frame it last drew: a piece still picked up as the tab was left is put back
-    if (drawn != ImGui::GetFrameCount() - 1) moving = -1, focus_next = -9;
-    drawn = ImGui::GetFrameCount();
-    bool changed = false;
-    ImGuiWindow* window = ImGui::GetCurrentWindow();
-    ImDrawList* draw = window->DrawList;
-    const float font = ImGui::GetFontSize();
-    const float w = std::min(ImGui::GetContentRegionAvail().x, font * 40.f), h = std::round(w * 9.f / 16.f);
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const ImU32 gold = ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, .6f}), faint = ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, .22f});
-    const ImU32 red = ImGui::GetColorU32(ImVec4{.93f, .24f, .20f, 1.f});
-    // the view: a dark field in a gold frame, "The view" faint in its middle
-    draw->AddRectFilled(at, {at.x + w, at.y + h}, ImGui::GetColorU32(ImVec4{.07f, .11f, .06f, .92f}), 6.f);
-    draw->AddRect(at, {at.x + w, at.y + h}, gold, 6.f, 0, 2.f);
-    {
-        const char* text = moving >= 0 ? "Where does it go?" : "The view";
-        const ImVec2 size = ImGui::CalcTextSize(text);
-        draw->AddText({at.x + (w - size.x) * .5f, at.y + (h - size.y) * .5f},
-                      ImGui::GetColorU32(ImVec4{1.f, .97f, .9f, moving >= 0 ? .85f : .3f}), text);
-    }
-    const float pad = std::round(font * .45f), cw = (w - pad * 4.f) / 3.f, ch = std::round(h * .38f);
-    const float gap = std::round(font * .25f), chip_h = std::min(ImGui::GetFrameHeight(), (ch - pad - 3.f * gap) / 4.f);
-    const auto cell = [&](int c) {
-        const ImVec2 a{at.x + pad + static_cast<float>(c % 3) * (cw + pad), c < 3 ? at.y + pad : at.y + h - pad - ch};
-        return ImRect(a, {a.x + cw, a.y + ch});
-    };
-    // a piece's button (or, while one is picked up, its label in a frame) in its place, the stack's next slot
-    const auto chip = [&](int piece, ImVec2 pos, float width, bool button) {
-        const ImVec2 size{width, chip_h};
-        if (button) {
-            ImGui::SetCursorScreenPos(pos);
-            ImGui::PushID(100 + piece);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x * .6f, 0.f});
-            const bool hit = ImGui::Button(names[static_cast<std::size_t>(piece)], size);
-            ImGui::PopStyleVar();
-            // (the focus moved on to the button that now does what comes next: FocusItem, the one just drawn;
-            // SetKeyboardFocusHere tabs to the next tab stop, which a place, an InvisibleButton, is not)
-            if (focus_next == 10 + piece) { ImGui::FocusItem(); focus_next = -9; }
-            if (hit) {
-                moving = piece;
-                focus_next = place[static_cast<std::size_t>(piece)];
-            }
-            ImGui::PopID();
-            return;
-        }
-        const bool picked = piece >= 0 && piece == moving;
-        draw->AddRectFilled(pos, {pos.x + size.x, pos.y + size.y},
-                            ImGui::GetColorU32(picked ? ImVec4{.93f, .24f, .20f, .8f} : ImVec4{.42f, .26f, .13f, .75f}), 2.f);
-        const char* text = piece < 0 ? "Action prompt" : names[static_cast<std::size_t>(piece)];
-        const ImVec2 ts = ImGui::CalcTextSize(text);
-        ImGui::PushClipRect(pos, {pos.x + size.x, pos.y + size.y}, true);
-        draw->AddText({pos.x + std::max(4.f, (size.x - ts.x) * .5f), pos.y + (size.y - ts.y) * .5f},
-                      ImGui::GetColorU32(piece < 0 ? ImGuiCol_TextDisabled : ImGuiCol_Text), text);
-        ImGui::PopClipRect();
-    };
-    for (int c = 0; c < 6; c++) {
-        const ImRect r = cell(c);
-        const bool target = moving >= 0 && c != 5;
-        if (target) {   // while a piece is picked up: each place a button that puts it there
-            ImGui::SetCursorScreenPos(r.Min);
-            ImGui::PushID(200 + c);
-            const bool hit = ImGui::InvisibleButton("place", r.GetSize(), ImGuiButtonFlags_EnableNav);
-            if (focus_next == c) { ImGui::FocusItem(); focus_next = -9; }
-            if (hit) {
-                changed |= place[static_cast<std::size_t>(moving)] != c;
-                place[static_cast<std::size_t>(moving)] = c;
-                focus_next = 10 + moving;
-                moving = -1;
-            }
-            const bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-            ImGui::PopID();
-            draw->AddRectFilled(r.Min, r.Max, ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, lit ? .30f : .08f}), 4.f);
-            draw->AddRect(r.Min, r.Max, lit ? red : gold, 4.f, 0, lit ? 3.f : 1.5f);
-        } else {
-            draw->AddRect(r.Min, r.Max, faint, 4.f, 0, 1.f);
-        }
-        // its pieces, stacked from the view's edge (the top's down, the bottom's up)
-        std::vector<int> here;
-        if (c == 5) here.push_back(-1);
-        for (int i = 0; i < 4; i++) if (place[static_cast<std::size_t>(i)] == c) here.push_back(i);
-        for (std::size_t k = 0; k < here.size(); k++) {
-            const float y = c < 3 ? r.Min.y + gap + static_cast<float>(k) * (chip_h + gap)
-                                  : r.Max.y - gap - chip_h - static_cast<float>(k) * (chip_h + gap);
-            chip(here[k], {r.Min.x + gap, y}, cw - 2.f * gap, moving < 0 && here[k] >= 0);
-        }
-    }
-    // the tray: the pieces left out
-    const float tray_y = at.y + h + pad, tray_h = chip_h + 2.f * gap;
-    const ImRect tray({at.x, tray_y}, {at.x + w, tray_y + tray_h});
-    {
-        const char* label = "Hidden:";
-        const ImVec2 ls = ImGui::CalcTextSize(label);
-        draw->AddText({tray.Min.x + pad, tray.Min.y + (tray_h - ls.y) * .5f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), label);
-        float x = tray.Min.x + pad * 2.f + ls.x;
-        const float tw = (w - (x - tray.Min.x) - pad - 3.f * gap) / 4.f;
-        if (moving >= 0) {
-            ImGui::SetCursorScreenPos({x, tray.Min.y});
-            ImGui::PushID(299);
-            const bool hit = ImGui::InvisibleButton("hide", {tray.Max.x - x, tray_h}, ImGuiButtonFlags_EnableNav);
-            if (focus_next == -1) { ImGui::FocusItem(); focus_next = -9; }
-            if (hit) {
-                changed |= place[static_cast<std::size_t>(moving)] != -1;
-                place[static_cast<std::size_t>(moving)] = -1;
-                focus_next = 10 + moving;
-                moving = -1;
-            }
-            const bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-            ImGui::PopID();
-            draw->AddRectFilled({x, tray.Min.y}, tray.Max, ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, lit ? .30f : .08f}), 4.f);
-            draw->AddRect({x, tray.Min.y}, tray.Max, lit ? red : gold, 4.f, 0, lit ? 3.f : 1.5f);
-        } else {
-            draw->AddRect({x, tray.Min.y}, tray.Max, faint, 4.f, 0, 1.f);
-        }
-        bool any = false;
-        for (int i = 0; i < 4; i++) {
-            if (place[static_cast<std::size_t>(i)] != -1) continue;
-            chip(i, {x + gap, tray.Min.y + gap}, tw, moving < 0);
-            x += tw + gap;
-            any = true;
-        }
-        if (!any && moving < 0) {
-            const char* none = "(none)";
-            draw->AddText({x + gap * 2.f, tray.Min.y + (tray_h - ImGui::CalcTextSize(none).y) * .5f},
-                          ImGui::GetColorU32(ImGuiCol_TextDisabled), none);
-        }
-    }
-    ImGui::SetCursorScreenPos({at.x, tray.Max.y + ImGui::GetStyle().ItemSpacing.y});
-    ImGui::Dummy({w, 0.f});
-    return changed;
 }
 
 /// The height Note(text) takes, spacing included.
@@ -499,8 +298,7 @@ int VideoPresetOf(const PlayerSettings& p, const EmulatorSettings& e) {
         if (rate && e.resolution == PresetResolution(preset, e) &&
             (!e.aniso_option || e.aniso == preset.aniso) &&
             (!e.performance_options ||
-             (e.fsr == preset.fsr && p.wide_culling != preset.only_3ds_view &&
-              (!preset.power_saving || e.power_saving)))) {
+             (e.fsr == preset.fsr && (!preset.power_saving || e.power_saving)))) {
             return static_cast<int>(i);
         }
     }
@@ -514,7 +312,6 @@ void ApplyVideoPreset(const VideoPreset& preset, PlayerSettings& p, EmulatorSett
     }
     if (e.performance_options) {
         e.fsr = preset.fsr;
-        p.wide_culling = !preset.only_3ds_view;
         e.power_saving = e.power_saving || preset.power_saving;
     }
     if (preset.frame_rate <= 30 || p.frame_rate < preset.frame_rate) {
@@ -535,133 +332,11 @@ std::string VideoPresetNote(const VideoPreset& preset, const EmulatorSettings& e
         note += preset.fsr ? ", FSR 1 upscaling" : ", linear upscaling";
     }
     note += ", " + std::to_string(preset.frame_rate) + " FPS (a faster rate you chose stays)";
-    if (e.performance_options && preset.only_3ds_view) {
-        note += preset.power_saving ? "; only the 3DS's view drawn, power-saving waits (below)"
-                                    : "; only the 3DS's view drawn (below)";
-    }
+    if (e.performance_options && preset.power_saving) note += "; power-saving waits (below)";
     return note + ".";
 }
 
 } // namespace
-
-#ifndef LM_NATIVE
-void PlayerSettings::Load(const QString& path) {
-    QSettings file(path, QSettings::IniFormat);
-    widescreen = file.value(QStringLiteral("widescreen"), widescreen).toBool();
-    ultrawide = file.value(QStringLiteral("ultrawide"), ultrawide).toBool() && widescreen;   // never on without 16:9
-    camera_zoom = std::clamp(file.value(QStringLiteral("camera_zoom"), camera_zoom).toFloat(),
-                             CameraZoomMin, CameraZoomMax);
-    hud_scale = file.value(QStringLiteral("hud_scale"), hud_scale).toFloat();
-    hud_opacity = file.value(QStringLiteral("hud_opacity"), hud_opacity).toFloat();
-    show_minimap = file.value(QStringLiteral("show_minimap"), show_minimap).toBool();
-    minimap_size = file.value(QStringLiteral("minimap_size"), minimap_size).toFloat();
-    minimap_opacity = file.value(QStringLiteral("minimap_opacity"), minimap_opacity).toFloat();
-    minimap_brightness = file.value(QStringLiteral("minimap_brightness"), minimap_brightness).toFloat();
-    show_counters = file.value(QStringLiteral("show_counters"), show_counters).toBool();
-    show_abilities = file.value(QStringLiteral("show_abilities"), show_abilities).toBool();
-    hud_within_16_9 = file.value(QStringLiteral("hud_within_16_9"), hud_within_16_9).toBool();
-    show_hud = file.value(QStringLiteral("show_hud"), show_hud).toBool();
-    hearts_size = std::clamp(file.value(QStringLiteral("hearts_size"), hearts_size).toFloat(), .5f, 1.f);
-    {   // (as the native build's, native/runtime/lm/settings.cpp)
-        const bool top = file.value(QStringLiteral("hearts_top"), true).toBool();
-        const bool items = file.value(QStringLiteral("show_items"), true).toBool();
-        const int counters = std::clamp(file.value(QStringLiteral("counters_place"), 0).toInt(), 0, 2);
-        const std::array<int, 4> before{top ? 0 : 3, top ? 3 : 0, items ? 2 : -1, counters == 1 ? 0 : counters == 2 ? 2 : 1};
-        static constexpr std::array<const char*, 4> keys{"hud_hearts", "hud_rupees", "hud_items", "hud_counters"};
-        for (std::size_t i = 0; i < 4; i++) {
-            const int v = file.value(QString::fromLatin1(keys[i]), before[i]).toInt();
-            hud_place[i] = v >= -1 && v < 5 ? v : before[i];
-        }
-    }
-    panel_scale = file.value(QStringLiteral("panel_scale"), panel_scale).toFloat();
-    fit_pause = file.value(QStringLiteral("fit_pause"), fit_pause).toBool();
-    menu_backdrop = file.value(QStringLiteral("menu_backdrop"), menu_backdrop).toFloat();
-    control_hints = file.value(QStringLiteral("control_hints"), control_hints).toBool();
-    menu_scale = file.value(QStringLiteral("menu_scale"), menu_scale).toFloat();
-    show_fps = file.value(QStringLiteral("show_fps"), show_fps).toBool();
-    frame_rate = file.value(QStringLiteral("frame_rate"), frame_rate).toInt();
-    bloom = std::clamp(file.value(QStringLiteral("bloom"), bloom).toFloat(), 0.f, 1.f);
-    hdr = file.value(QStringLiteral("hdr"), hdr).toBool();
-    hdr_peak = file.value(QStringLiteral("hdr_peak"), hdr_peak).toFloat();
-    hdr_paper = file.value(QStringLiteral("hdr_paper"), hdr_paper).toFloat();
-    fxaa = file.value(QStringLiteral("fxaa"), fxaa).toBool();
-    smooth_packs = file.value(QStringLiteral("smooth_packs"), smooth_packs).toBool();
-    brightness = std::clamp(file.value(QStringLiteral("brightness"), brightness).toFloat(), .5f, 1.5f);
-    contrast = std::clamp(file.value(QStringLiteral("contrast"), contrast).toFloat(), .5f, 1.5f);
-    saturation = std::clamp(file.value(QStringLiteral("saturation"), saturation).toFloat(), .5f, 1.5f);
-    stereo = std::clamp(file.value(QStringLiteral("stereo"), stereo).toInt(), 0, static_cast<int>(StereoNames.size()) - 1);
-    stereo_depth = std::clamp(file.value(QStringLiteral("stereo_depth"), stereo_depth).toFloat(), StereoDepthMin, StereoDepthMax);
-    stereo_swap = file.value(QStringLiteral("stereo_swap"), stereo_swap).toBool();
-    if (std::find(FrameRate::Choices.begin(), FrameRate::Choices.end(), frame_rate) ==
-        FrameRate::Choices.end()) {
-        frame_rate = 60;
-    }
-    unlock_galleries = file.value(QStringLiteral("unlock_galleries"), unlock_galleries).toBool();
-    unlock_fusion_mode =
-        file.value(QStringLiteral("unlock_fusion_mode"), unlock_fusion_mode).toBool();
-    unlock_hard_mode = file.value(QStringLiteral("unlock_hard_mode"), unlock_hard_mode).toBool();
-    fusion_suit = file.value(QStringLiteral("fusion_suit"), fusion_suit).toBool();
-    infinite_energy = file.value(QStringLiteral("infinite_energy"), infinite_energy).toBool();
-    stop_timer = file.value(QStringLiteral("stop_timer"), stop_timer).toBool();
-    infinite_lives = file.value(QStringLiteral("infinite_lives"), infinite_lives).toBool();
-    invincible = file.value(QStringLiteral("invincible"), invincible).toBool();
-    max_rupees = file.value(QStringLiteral("max_rupees"), max_rupees).toBool();
-    infinite_missiles = file.value(QStringLiteral("infinite_missiles"), infinite_missiles).toBool();
-    infinite_aeion = file.value(QStringLiteral("infinite_aeion"), infinite_aeion).toBool();
-}
-
-void PlayerSettings::Save(const QString& path) const {
-    QSettings file(path, QSettings::IniFormat);
-    file.setValue(QStringLiteral("widescreen"), widescreen);
-    file.setValue(QStringLiteral("ultrawide"), ultrawide);
-    file.setValue(QStringLiteral("camera_zoom"), camera_zoom);
-    file.setValue(QStringLiteral("hud_scale"), hud_scale);
-    file.setValue(QStringLiteral("hud_opacity"), hud_opacity);
-    file.setValue(QStringLiteral("show_minimap"), show_minimap);
-    file.setValue(QStringLiteral("minimap_size"), minimap_size);
-    file.setValue(QStringLiteral("minimap_opacity"), minimap_opacity);
-    file.setValue(QStringLiteral("minimap_brightness"), minimap_brightness);
-    file.setValue(QStringLiteral("show_counters"), show_counters);
-    file.setValue(QStringLiteral("show_abilities"), show_abilities);
-    file.setValue(QStringLiteral("hud_within_16_9"), hud_within_16_9);
-    file.setValue(QStringLiteral("show_hud"), show_hud);
-    file.setValue(QStringLiteral("hearts_size"), hearts_size);
-    file.setValue(QStringLiteral("hud_hearts"), hud_place[0]);
-    file.setValue(QStringLiteral("hud_rupees"), hud_place[1]);
-    file.setValue(QStringLiteral("hud_items"), hud_place[2]);
-    file.setValue(QStringLiteral("hud_counters"), hud_place[3]);
-    file.setValue(QStringLiteral("panel_scale"), panel_scale);
-    file.setValue(QStringLiteral("fit_pause"), fit_pause);
-    file.setValue(QStringLiteral("menu_backdrop"), menu_backdrop);
-    file.setValue(QStringLiteral("control_hints"), control_hints);
-    file.setValue(QStringLiteral("menu_scale"), menu_scale);
-    file.setValue(QStringLiteral("show_fps"), show_fps);
-    file.setValue(QStringLiteral("frame_rate"), frame_rate);
-    file.setValue(QStringLiteral("bloom"), bloom);
-    file.setValue(QStringLiteral("hdr"), hdr);
-    file.setValue(QStringLiteral("hdr_peak"), hdr_peak);
-    file.setValue(QStringLiteral("hdr_paper"), hdr_paper);
-    file.setValue(QStringLiteral("fxaa"), fxaa);
-    file.setValue(QStringLiteral("smooth_packs"), smooth_packs);
-    file.setValue(QStringLiteral("brightness"), brightness);
-    file.setValue(QStringLiteral("contrast"), contrast);
-    file.setValue(QStringLiteral("saturation"), saturation);
-    file.setValue(QStringLiteral("stereo"), stereo);
-    file.setValue(QStringLiteral("stereo_depth"), stereo_depth);
-    file.setValue(QStringLiteral("stereo_swap"), stereo_swap);
-    file.setValue(QStringLiteral("unlock_galleries"), unlock_galleries);
-    file.setValue(QStringLiteral("unlock_fusion_mode"), unlock_fusion_mode);
-    file.setValue(QStringLiteral("unlock_hard_mode"), unlock_hard_mode);
-    file.setValue(QStringLiteral("fusion_suit"), fusion_suit);
-    file.setValue(QStringLiteral("infinite_energy"), infinite_energy);
-    file.setValue(QStringLiteral("stop_timer"), stop_timer);
-    file.setValue(QStringLiteral("infinite_lives"), infinite_lives);
-    file.setValue(QStringLiteral("invincible"), invincible);
-    file.setValue(QStringLiteral("max_rupees"), max_rupees);
-    file.setValue(QStringLiteral("infinite_missiles"), infinite_missiles);
-    file.setValue(QStringLiteral("infinite_aeion"), infinite_aeion);
-}
-#endif
 
 PlayerSettings PlayerSettings::AsPlayed() const {
     PlayerSettings s = *this;
@@ -669,9 +344,7 @@ PlayerSettings PlayerSettings::AsPlayed() const {
         s.widescreen = s.ultrawide = s.fill_16_10 = false;
     }
     if (!Presentation::original.load(std::memory_order_relaxed)) return s;
-    // 3DS mode: the 3DS's 5:3 view at the game's own camera (the screens are video.c's, set by main.c at the start). The
-    // two-screen layouts neither squeeze nor zoom the world's draws (lm_single), so a wider view or a zoom would only
-    // widen the camera there. The video and texture settings stay the player's.
+    // 3DS mode: the 3DS's 5:3 view at the game's own camera (the screens are video.c's, set by main.c at the start)
     s.widescreen = s.ultrawide = s.fill_16_10 = s.aspect_4_3 = false;
     s.camera_zoom = 1.f;
     return s;
@@ -685,28 +358,16 @@ void PlayerSettings::Publish() const {
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
     P::zoom = s.camera_zoom;
-    P::wide_culling = s.wide_culling;
-    P::hud_scale = s.hud_scale;
-    P::hud_opacity = s.hud_opacity;
-    P::show_minimap = s.show_minimap;
-    P::minimap_size = s.minimap_size;
-    P::minimap_opacity = s.minimap_opacity;
-    P::minimap_brightness = s.minimap_brightness;
-    P::show_counters = s.show_counters;
-    P::show_abilities = s.show_abilities;
-    P::hud_within_16_9 = s.hud_within_16_9;
+    P::gyro = gyro_aim ? gyro_sensitivity : 0.f;
+    P::mouse = mouse_sensitivity;
     P::show_hud = s.show_hud;
-    P::hearts_size = s.hearts_size;
-    for (std::size_t i = 0; i < s.hud_place.size(); i++) P::hud_place[i] = s.hud_place[i];
-    for (std::size_t i = 0; i < s.tunics.size(); i++) {
-        P::tunic_color[i] = Tunic::Target(s.tunics[i], static_cast<int>(i));
-        P::cap_color[i] = Tunic::CapTarget(s.caps[i], s.tunics[i], static_cast<int>(i));
-    }
-    P::coop_enemies = s.online_enemies;
+    P::hud_size = s.hud_size;
+    P::hud_within_16_9 = s.hud_within_16_9;
+    P::map_place = s.map_place;
+    P::map_size = s.map_size;
+    P::map_opacity = s.map_opacity;
     P::panel_scale = s.panel_scale;
-    P::fit_pause = s.fit_pause;
     P::menu_backdrop = s.menu_backdrop;
-    P::bloom = s.bloom;
     P::hdr = s.hdr;
     P::hdr_peak = s.hdr_peak;
     P::hdr_paper = s.hdr_paper;
@@ -719,39 +380,10 @@ void PlayerSettings::Publish() const {
     P::stereo_depth = s.stereo_depth;
     P::stereo_swap = s.stereo_swap;
     FrameRate::target = s.frame_rate;
-    Cheats::enabled = (s.unlock_galleries ? Cheats::Galleries : 0u) |
-                      (s.unlock_fusion_mode ? Cheats::FusionMode : 0u) |
-                      (s.unlock_hard_mode ? Cheats::HardMode : 0u) |
-                      (s.fusion_suit ? Cheats::FusionSuit : 0u) |
-                      (s.infinite_energy ? Cheats::InfiniteEnergy : 0u) |
-                      (s.infinite_missiles ? Cheats::InfiniteMissiles : 0u) |
-                      (s.infinite_aeion ? Cheats::InfiniteAeion : 0u) |
-                      (s.stop_timer ? Cheats::StopTimer : 0u) |
-                      (s.infinite_lives ? Cheats::InfiniteLives : 0u) |
-                      (s.invincible ? Cheats::Invincible : 0u) |
-                      (s.max_rupees ? Cheats::MaxRupees : 0u);
-    Cheats::damage_taken = Cheats::DamageChoice(Cheats::DamageTakenChoices, s.damage_taken);
-    Cheats::damage_dealt = Cheats::DamageChoice(Cheats::DamageDealtChoices, s.damage_dealt);
+    Cheats::enabled = (s.infinite_health ? Cheats::InfiniteHealth : 0u) |
+                      (s.infinite_element ? Cheats::InfiniteElement : 0u) |
+                      0u;
 }
-
-namespace {
-// The Japanese game's letters for the name box (a new file's Rename, which offers the name in kana), from the system's own
-// Japanese font, added to the font just loaded. With that game only: they are a few thousand. Windows (Yu Gothic, MS
-// Gothic), a Mac, SteamOS and Arch, Debian and Ubuntu, Fedora, Android.
-void AddJapaneseLetters(ImGuiIO& io, float size) {
-    if (g_release != LM_JAPAN) return;
-    for (const char* path : {"C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/msgothic.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-                             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                             "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansCJK-Regular.ttc"}) {
-        std::error_code error;
-        if (!std::filesystem::exists(path, error)) continue;
-        ImFontConfig config;
-        config.MergeMode = true;
-        config.OversampleH = config.OversampleV = 1;
-        if (io.Fonts->AddFontFromFileTTF(path, size, &config, io.Fonts->GetGlyphRangesJapanese())) return;
-    }
-}
-}  // namespace
 
 Overlay::Overlay() {
     context = ImGui::CreateContext();
@@ -786,7 +418,6 @@ Overlay::Overlay() {
         if (std::filesystem::exists(path, error)) {
             font = io.Fonts->AddFontFromFileTTF(path, font_size);
             if (font) {
-                AddJapaneseLetters(io, font_size);
                 Theme::title_font = io.Fonts->AddFontFromFileTTF(path, font_size * 2.f);   // the menu's header
                 break;
             }
@@ -796,7 +427,6 @@ Overlay::Overlay() {
         ImFontConfig config;
         config.SizePixels = font_size;
         io.Fonts->AddFontDefault(&config);
-        AddJapaneseLetters(io, font_size);
     }
 }
 
@@ -813,8 +443,7 @@ void Overlay::SetVisible(bool show) {
     visible = show;
     // Input goes back to the game only once the closing button is released (InputBridge).
     if (show) {
-        Presentation::block_game_input = true;
-    }
+        }
     if (!show) {
         // Persist anything changed while the menu was open.
         Act(OverlayAction::Kind::Player);
@@ -861,10 +490,10 @@ void Overlay::DrawNamePrompt(float scale, bool appearing) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 a = ImGui::GetWindowPos(), b{a.x + size.x, a.y + size.y};
         draw->PushClipRectFullScreen();
-        Theme::Panel(draw, a, b, 22.f * scale, Theme::PanelTop, Theme::PanelBottom, Theme::Fade(Theme::Cyan, .75f), 1.5f * scale);
+        Theme::Panel(draw, a, b, 22.f * scale, Theme::PanelTop, Theme::PanelBottom, Theme::Fade(Theme::Accent, .75f), 1.5f * scale);
         draw->PopClipRect();
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Cyan);
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Accent);
     ImGui::TextUnformatted("Your name");
     ImGui::PopStyleColor();
     ImGui::Spacing();
@@ -989,18 +618,6 @@ void Overlay::SetMods(const ModsSnapshot& snapshot) {
     mods = snapshot;
 }
 
-void Overlay::SetRandomizer(const Randomizer::Snapshot& snapshot) {
-    std::scoped_lock lock{mutex};
-    randomizer = snapshot;
-}
-
-void Overlay::SetFps60(int state, const std::string& note, bool installed) {
-    std::scoped_lock lock{mutex};
-    mods.fps60_state = state;
-    mods.fps60_note = note;
-    mods.fps60_installed = installed;
-}
-
 void Overlay::PlayerChanged(bool layout) {
     std::scoped_lock lock{mutex};
     player.Publish();
@@ -1117,13 +734,13 @@ static void DrawShaderBuild(float scale, float width, float height) {
     const float w = std::min(width * .8f, 520.f * scale), pad = 22.f * scale, head = 20.f * scale, num = 44.f * scale, small = 15.f * scale;
     const float bar = 14.f * scale, h = pad * 2.f + head + num + bar + small * 2.f + 26.f * scale;
     const ImVec2 a{(width - w) * .5f, (height - h) * .5f}, b{a.x + w, a.y + h};
-    Theme::Panel(draw, a, b, 14.f * scale, Theme::PanelTop, Theme::PanelBottom, Theme::Cyan, std::max(1.f, scale));
+    Theme::Panel(draw, a, b, 14.f * scale, Theme::PanelTop, Theme::PanelBottom, Theme::Accent, std::max(1.f, scale));
     const auto centered = [&](ImFont* f, float size, float y, ImU32 color, const char* s) {
         const ImVec2 t = f->CalcTextSizeA(size, FLT_MAX, 0.f, s);
         draw->AddText(f, size, {(width - t.x) * .5f, y}, color, s);
     };
     float y = a.y + pad;
-    centered(big, head, y, Theme::Cyan, "PREPARING SHADERS");
+    centered(big, head, y, Theme::Accent, "PREPARING SHADERS");
     y += head + 4.f * scale;
     char pct[16];
     std::snprintf(pct, sizeof pct, "%d%%", static_cast<int>(part * 100.f));
@@ -1131,8 +748,8 @@ static void DrawShaderBuild(float scale, float width, float height) {
     y += num + 8.f * scale;
     const ImVec2 ba{a.x + pad, y}, bb{b.x - pad, y + bar};
     draw->AddRectFilled(ba, bb, IM_COL32(18, 10, 5, 255), bar * .5f);
-    if (part > 0.f) draw->AddRectFilled(ba, {ba.x + std::max(bar, (bb.x - ba.x) * part), bb.y}, Theme::Cyan, bar * .5f);
-    draw->AddRect(ba, bb, Theme::Fade(Theme::Cyan, .55f), bar * .5f, 0, std::max(1.f, scale));
+    if (part > 0.f) draw->AddRectFilled(ba, {ba.x + std::max(bar, (bb.x - ba.x) * part), bb.y}, Theme::Accent, bar * .5f);
+    draw->AddRect(ba, bb, Theme::Fade(Theme::Accent, .55f), bar * .5f, 0, std::max(1.f, scale));
     y += bar + 10.f * scale;
     centered(font, small, y, Theme::Fade(Theme::TextDim, .85f), "Only the first time after an update or a driver update.");
     centered(font, small, y + small + 2.f * scale, Theme::Fade(Theme::TextDim, .85f), "The game starts as soon as this is done.");
@@ -1214,11 +831,8 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     const bool building = !launching && pica_vk_preload_progress(&built, &to_build);   // (nothing to press while the shaders are built)
     if (!launching && !building) {
         DrawHint(scale, static_cast<float>(width), static_cast<float>(height));
+        DrawPrompt(static_cast<float>(width), static_cast<float>(height));
     }
-    if (!show && !building) {
-        DrawControlHints(static_cast<float>(width), static_cast<float>(height));
-    }
-    if (!launching) DrawCoop(scale, static_cast<float>(width), static_cast<float>(height));
     if (!launching) DrawShaderBuild(scale, static_cast<float>(width), static_cast<float>(height));
     if (GetPlayerSettings().show_fps && !launching) {
         DrawFps(scale, static_cast<float>(width));
@@ -1250,9 +864,7 @@ void Overlay::DrawHint(float scale, float width, float height) {
         hint_started = -1.0;
         return;
     }
-    // Polterscreen: the title's own "Press A to Start!" is on the touch screen, which is not shown: the hint says it, with
-    // the button of the device in use (ButtonGlyphs::Keys: Enter on the keyboard)
-    const std::string hint = ButtonGlyphs::Keys("Press {Choose} to start        F1 or Back + Start: settings");
+    const std::string hint = "F1 or Back + Start: settings";
     const char* label = hint.c_str();
     const float size = 22.f * scale;
     const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, label);
@@ -1260,322 +872,126 @@ void Overlay::DrawHint(float scale, float width, float height) {
     const ImVec2 pos{18.f * scale + pad, height - 18.f * scale - pad - text.y};
     auto* draw = ImGui::GetForegroundDrawList();
     draw->AddRectFilled({pos.x - pad, pos.y - pad}, {pos.x + text.x + pad, pos.y + text.y + pad},
-                        IM_COL32(30, 17, 10, static_cast<int>(200 * alpha)), 6.f * scale);
-    draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(255, 247, 230, static_cast<int>(255 * alpha)),
+                        IM_COL32(16, 11, 40, static_cast<int>(200 * alpha)), 6.f * scale);
+    draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(240, 238, 255, static_cast<int>(255 * alpha)),
                   label);
     (void)width;
 }
 
-// ---- online co-op (native/runtime/coop_net.cpp, lm/coop.cpp) ----
+/// The buttons of the Game Boy Horror's open page, down its left side (where the view is wide enough for them), and of a call
+/// under its box: the 3DS's touch buttons have none of their own to show.
+void Overlay::DrawPrompt(float width, float height) {
+    namespace P = Presentation;
+    const int which = P::prompt.load(std::memory_order_relaxed);
+    if (which == P::PromptNone || width <= 0.f || height <= 0.f) return;
+    static const char* const texts[] = {"", "{Gbh}: answer", "{ZL}  {ZR}\npage\n\nD-pad\nfloor\n\n{A}\nzoom in\n\n{B}\nclose",
+                                        "{Stick}\nmove\n\n{A}\nzoom out\n\n{B}\nclose",
+                                        "{ZL}  {ZR}\npage\n\nD-pad\nchoose\n\n{A}\nlook\n\n{B}\nclose", "{B}\nback"};
+    const float aspect = P::view_aspect.load(std::memory_order_relaxed);
+    const float view_h = std::min(height, width / aspect), unit = view_h / 240.f;
+    const float x0 = width / 2 + P::prompt_x.load(std::memory_order_relaxed) * unit, y0 = height / 2 + P::prompt_y.load(std::memory_order_relaxed) * unit;
+    const bool side = which != P::PromptCall;
+    const float size = 8.5f * unit;
+    std::vector<std::string> lines;
+    for (const std::string all = ButtonGlyphs::Keys(texts[which]); const char c : all) {
+        if (lines.empty()) lines.emplace_back();
+        if (c == '\n') lines.emplace_back(); else lines.back() += c;
+    }
+    float widest = 0.f, tall = 0.f;
+    for (const auto& l : lines) { widest = std::max(widest, ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, l.c_str()).x); tall += l.empty() ? size * .55f : size * 1.15f; }
+    if (side && x0 - widest < (width - view_h * aspect) / 2 + 2.f * unit) return;   // (no room beside it)
+    auto* draw = ImGui::GetBackgroundDrawList();
+    float y = side ? y0 - tall / 2 : y0;
+    bool key = true;
+    for (const auto& l : lines) {
+        if (l.empty()) { y += size * .55f; key = true; continue; }
+        const float w = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, l.c_str()).x;
+        const ImVec2 at{side ? x0 - widest / 2 - w / 2 : x0 - w / 2, y};
+        draw->AddText(ImGui::GetFont(), size, {at.x + unit * .6f, at.y + unit * .6f}, IM_COL32(0, 0, 0, 200), l.c_str());
+        draw->AddText(ImGui::GetFont(), size, at, key ? IM_COL32(255, 236, 150, 255) : IM_COL32(236, 234, 250, 235), l.c_str());
+        key = false; y += size * 1.15f;
+    }
+}
+
+/// The launcher's backdrop, in shapes of its own: a clouded night sky with a moon, the mansion on its hill with lights that come and
+/// go behind its windows, bare trees, and a flashlight's beam searching the ground; now and then, lightning.
+static void DrawMansion(ImDrawList* draw, ImVec2 d, float t) {
+    const float u = d.y / 100.f, cx = d.x * .5f;   // (a hundredth of the height)
+    const float strike = std::fmod(t, 17.f), flash = strike < .12f ? .55f : strike > .22f && strike < .5f ? .4f * (1.f - (strike - .22f) / .28f) : 0.f;
+    const auto mix = [&](int r, int g, int b) {
+        const float k = flash;
+        return IM_COL32(static_cast<int>(r + (190 - r) * k), static_cast<int>(g + (200 - g) * k), static_cast<int>(b + (225 - b) * k), 255);
+    };
+    draw->AddRectFilledMultiColor({0.f, 0.f}, d, mix(10, 22, 46), mix(16, 24, 52), mix(34, 92, 92), mix(26, 78, 84));
+    const ImVec2 moon{cx + d.x * .27f, 22.f * u};
+    for (int i = 8; i >= 1; --i) draw->AddCircleFilled(moon, 8.f * u + static_cast<float>(i * i) * .42f * u, IM_COL32(190, 225, 200, 7), 64);
+    draw->AddCircleFilled(moon, 8.f * u, IM_COL32(236, 240, 205, 255), 64);
+    draw->AddCircleFilled({moon.x - 2.6f * u, moon.y + 1.6f * u}, 1.5f * u, IM_COL32(214, 220, 184, 255), 32);
+    draw->AddCircleFilled({moon.x + 2.2f * u, moon.y - 2.4f * u}, 1.1f * u, IM_COL32(218, 224, 188, 255), 32);
+    for (int k = 0; k < 7; k++) {   // clouds drifting over it
+        const float speed = .010f + .004f * static_cast<float>(k % 3), x = std::fmod(.17f * static_cast<float>(k) + t * speed, 1.35f) - .18f, y = 12.f + static_cast<float>(k * 37 % 29);
+        for (int j = 0; j < 5; j++)
+            draw->AddCircleFilled({x * d.x + (static_cast<float>(j) - 2.f) * 6.5f * u, (y + static_cast<float>(j % 2) * 1.8f) * u}, (5.5f - std::fabs(static_cast<float>(j) - 2.f) * 1.2f) * u, IM_COL32(30, 44, 74, 40), 40);
+    }
+    const ImU32 dark = mix(11, 14, 28), darker = mix(7, 9, 20);
+    draw->AddEllipseFilled({cx, 104.f * u}, {d.x * .72f + 40.f * u, 30.f * u}, dark, 0.f, 96);   // the hill
+    const float base = 80.f * u, hx = 1.75f * u, hy = 1.12f * u;   // (the house: wider than the menu's panel before it)
+    const auto quad = [&](float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, ImU32 c) {
+        const ImVec2 q[4] = {{cx + x0 * hx, base - y0 * hy}, {cx + x1 * hx, base - y1 * hy}, {cx + x2 * hx, base - y2 * hy}, {cx + x3 * hx, base - y3 * hy}};
+        draw->AddConvexPolyFilled(q, 4, c);
+    };
+    // the house: two wings, the middle, steep roofs leaning a little, towers
+    quad(-46, 0, -46, 24, -18, 26, -18, 0, darker);   quad(18, 0, 18, 26, 46, 24, 46, 0, darker);
+    quad(-50, 23, -41, 36, -20, 38, -14, 25, darker); quad(14, 25, 20, 38, 41, 36, 50, 23, darker);
+    quad(-20, 0, -20, 34, 20, 34, 20, 0, darker);     quad(-25, 33, -12, 50, 12, 50, 25, 33, darker);
+    quad(-6, 46, -6, 58, 6, 58, 6, 46, darker);       draw->AddTriangleFilled({cx - 9 * hx, base - 57 * hy}, {cx + 1.5f * hx, base - 70 * hy}, {cx + 9 * hx, base - 57 * hy}, darker);
+    for (const float s : {-1.f, 1.f}) {
+        quad(s * 34 - 4, 30, s * 34 - 4, 44, s * 34 + 4, 44, s * 34 + 4, 30, darker);
+        draw->AddTriangleFilled({cx + (s * 34 - 6) * hx, base - 43 * hy}, {cx + (s * 35) * hx, base - 58 * hy}, {cx + (s * 34 + 6) * hx, base - 43 * hy}, darker);
+    }
+    struct Window { float x, y, w, h; };
+    static constexpr Window windows[] = {{-38, 13, 4, 6}, {-28, 13, 4, 6}, {-38, 3, 4, 6}, {-28, 3, 4, 6}, {38, 13, 4, 6}, {28, 13, 4, 6}, {38, 3, 4, 6}, {28, 3, 4, 6},
+                                         {-12, 20, 5, 8}, {0, 20, 5, 8}, {12, 20, 5, 8}, {-12, 5, 5, 8}, {12, 5, 5, 8}, {0, 38, 5, 6}, {0, 50, 4, 5}, {-34, 36, 3, 4}, {34, 36, 3, 4}};
+    int n = 0;
+    for (const Window& w : windows) {
+        const float f = static_cast<float>(n++), glow = std::clamp(.5f + .9f * std::sin(t * (.21f + .037f * std::fmod(f * 7.f, 5.f)) + f * 2.4f), 0.f, 1.f) * (.88f + .12f * std::sin(t * 9.f + f * 5.f));
+        const ImVec2 a{cx + w.x * hx - w.w * .62f * u, base - (w.y + w.h) * hy}, b{cx + w.x * hx + w.w * .62f * u, base - w.y * hy};
+        draw->AddRectFilled(a, b, IM_COL32(26, 32, 50, 255), w.w * .5f * u, ImDrawFlags_RoundCornersTop);
+        if (glow > .02f) {
+            draw->AddRectFilled({a.x - u, a.y - u}, {b.x + u, b.y + u}, IM_COL32(250, 200, 90, static_cast<int>(26 * glow)), w.w * .6f * u, ImDrawFlags_RoundCornersTop);
+            draw->AddRectFilled(a, b, IM_COL32(250, 206, 104, static_cast<int>(220 * glow)), w.w * .5f * u, ImDrawFlags_RoundCornersTop);
+        }
+        draw->AddLine({(a.x + b.x) * .5f, a.y}, {(a.x + b.x) * .5f, b.y}, darker, .5f * u);
+        draw->AddLine({a.x, (a.y + b.y) * .5f}, {b.x, (a.y + b.y) * .5f}, darker, .5f * u);
+    }
+    draw->AddRectFilled({cx - 4 * u, base - 11 * u}, {cx + 4 * u, base}, IM_COL32(40, 30, 40, 255), 4 * u, ImDrawFlags_RoundCornersTop);   // the door
+    const auto tree = [&](float x, float h, float lean) {
+        const std::function<void(ImVec2, float, float, float, int)> branch = [&](ImVec2 p, float a, float len, float w, int depth) {
+            const ImVec2 q{p.x + std::cos(a) * len, p.y - std::sin(a) * len};
+            draw->AddLine(p, q, mix(5, 7, 15), std::max(1.f, w));
+            if (depth) { branch(q, a + .55f, len * .68f, w * .62f, depth - 1); branch(q, a - .42f, len * .74f, w * .62f, depth - 1); }
+        };
+        branch({x, 101.f * u}, 1.571f + lean + .012f * std::sin(t * .7f + x), h * u, 2.6f * u, 5);
+    };
+    tree(d.x * .06f, 22.f, -.08f); tree(d.x * .95f, 24.f, .1f); tree(d.x * .17f, 15.f, .12f); tree(d.x * .85f, 14.f, -.14f);
+    {   // the flashlight, from below the view
+        const float a = 1.571f + .5f * std::sin(t * .23f), spread = .16f, len = 95.f * u;
+        const ImVec2 from{cx + d.x * .1f * std::sin(t * .11f), d.y + 8.f * u};
+        for (int i = 0; i < 4; i++) {
+            const float k = spread * (1.f - .2f * static_cast<float>(i));
+            const ImVec2 q[3] = {from, {from.x + std::cos(a + k) * len, from.y - std::sin(a + k) * len}, {from.x + std::cos(a - k) * len, from.y - std::sin(a - k) * len}};
+            const int start = draw->VtxBuffer.Size;
+            draw->AddTriangleFilled(q[0], q[1], q[2], IM_COL32(255, 244, 170, 20));
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, from, {from.x + std::cos(a) * len, from.y - std::sin(a) * len}, IM_COL32(255, 246, 190, 255), IM_COL32(120, 170, 160, 255));
+        }
+    }
+}
+
 /// A text field chosen with the pad's choosing button starts typing (ImGui types only on the pad's top face button: the
 /// Steam Deck's keyboard never came up)
 static void ChooseToType() {
     const ImGuiKey choose = ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
     if (ImGui::IsItemFocused() && !ImGui::IsItemActive() && ImGui::IsKeyPressed(choose, false)) ImGui::SetKeyboardFocusHere(-1);
-}
-
-/// Over the game: the others' names over their Links (an arrow at the edge for one out of view), who came and went, and
-/// the room's code while its host waits for someone
-void Overlay::DrawCoop(float scale, float width, float height) {
-    if (!CoopNet::Active() && coop_notices.empty()) return;
-    auto* draw = ImGui::GetBackgroundDrawList();
-    ImFont* font = Theme::title_font ? Theme::title_font : ImGui::GetFont();
-    const auto text = [&](float size, ImVec2 at, ImU32 color, const std::string& s, float alpha) {
-        const ImU32 shade = IM_COL32(20, 10, 4, static_cast<int>(230 * alpha));
-        const float o = std::max(1.f, size * .055f);
-        for (int i = 0; i < 8; ++i) draw->AddText(font, size, {at.x + o * std::cos(i * .785f), at.y + o * std::sin(i * .785f)}, shade, s.c_str());
-        draw->AddText(font, size, at, color, s.c_str());
-    };
-    const CoopNet::Status st = CoopNet::GetStatus();
-    if (GetPlayerSettings().online_names) {
-        for (const Coop::Tag& t : Coop::Tags(width, height)) {
-            const float size = std::max(height * .031f, 14.f), alpha = t.paused ? .55f : t.on_screen ? 1.f : .8f;
-            const std::string label = t.paused ? t.name + " (paused)" : t.name;
-            const ImVec2 w = font->CalcTextSizeA(size, FLT_MAX, 0.f, label.c_str());
-            // (his tunic's color, lightened so a dark one still reads)
-            const auto light = [&](int shift) { const float c = static_cast<float>(t.color >> shift & 255); return static_cast<int>(c + (255.f - c) * .68f); };
-            const ImU32 color = IM_COL32(light(16), light(8), light(0), static_cast<int>(255 * alpha));
-            const float x = std::clamp(t.x - w.x * .5f, 4.f, std::max(4.f, width - w.x - 4.f)), y = std::clamp(t.on_screen ? t.y - w.y : t.y - w.y * .5f, 4.f, height - w.y - 4.f);
-            text(size, {x, y}, color, label, alpha);
-            if (!t.on_screen) {   // the way to him
-                const float a = std::atan2(t.dy * height, t.dx * width), r = size * .42f;
-                const ImVec2 c{x + w.x * .5f + std::cos(a) * (w.x * .5f + size * .7f), y + w.y * .5f + std::sin(a) * (w.y * .5f + size * .5f)};
-                const auto at = [&](float d, float k) { return ImVec2{c.x + std::cos(a + d) * r * k, c.y + std::sin(a + d) * r * k}; };
-                draw->AddTriangleFilled(at(0.f, 1.f), at(2.5f, 1.f), at(-2.5f, 1.f), color);
-            }
-        }
-    }
-    for (std::string s; !(s = CoopNet::TakeNotice()).empty();) coop_notices.push_back({previous_time + 5.0, s});
-    while (!coop_notices.empty() && coop_notices.front().first < previous_time) coop_notices.pop_front();
-    float y = height * .16f;
-    const auto card = [&](const std::string& s, float size, float alpha) {
-        const ImVec2 w = font->CalcTextSizeA(size, FLT_MAX, 0.f, s.c_str());
-        const float pad = size * .5f;
-        const ImVec2 a{(width - w.x) * .5f - pad, y}, b{(width + w.x) * .5f + pad, y + w.y + pad};
-        draw->AddRectFilled(a, b, IM_COL32(30, 17, 10, static_cast<int>(205 * alpha)), pad * .5f);
-        draw->AddRect(a, b, Theme::Fade(Theme::Cyan, .6f * alpha), pad * .5f, 0, std::max(1.f, scale));
-        draw->AddText(font, size, {a.x + pad, a.y + pad * .5f}, IM_COL32(255, 247, 230, static_cast<int>(255 * alpha)), s.c_str());
-        y = b.y + pad * .6f;
-    };
-    if (st.phase == CoopNet::InRoom && st.host && CoopNet::OthersHere() == 0) {
-        const std::string& give = st.mode == CoopNet::Address ? st.address : st.code;
-        if (!give.empty()) card((st.mode == CoopNet::Address ? "Your address  " : "Room code  ") + give, 22.f * scale, 1.f);
-    }
-    for (const auto& n : coop_notices) card(n.second, 18.f * scale, static_cast<float>(std::clamp((n.first - previous_time) * 2.0, 0.0, 1.0)));
-}
-
-/// The CO-OP tab: this player's name, how to connect, hosting and joining a room (in the game), and who is in it. Returns
-/// whether a setting changed.
-bool Overlay::DrawCoopTab(PlayerSettings& p, const LauncherSnapshot& l, float label_width, float scale, const std::function<void()>& default_focus) {
-    const bool in_launcher = l.active;
-    bool changed = false;
-    const auto row = [&](const char* label) { Label(label, label_width); ImGui::SetNextItemWidth(-FLT_MIN); };
-    const ImVec2 button{-FLT_MIN, 0.f};
-    const CoopNet::Status st = CoopNet::GetStatus();
-    const auto field = [&](const char* id, const char* hint, std::string& value, int most, ImGuiInputTextFlags flags) {   // kept as typed
-        char b[64];
-        std::snprintf(b, sizeof b, "%s", value.c_str());
-        const bool typed = ImGui::InputTextWithHint(id, hint, b, static_cast<std::size_t>(std::min(most + 1, 64)), flags);
-        ChooseToType();
-        if (typed) { value = b; changed = true; }
-    };
-    const auto status_line = [&] {
-        if (st.message.empty()) return;
-        ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored({1.f, .62f, .4f, 1.f}, "%s", st.message.c_str());
-        ImGui::PopTextWrapPos();
-    };
-    const auto settings = [&] {
-        CoopNet::Settings s;
-        s.mode = p.online_mode;
-        s.listed = p.online_public;
-        s.name = p.online_name;
-        return s;
-    };
-    if (st.phase == CoopNet::Off || in_launcher) {
-        Note("Play with up to three friends online. Everyone plays their own game; in the same area, you see and hear each other's Link.");
-        ImGui::Spacing();
-        status_line();   // (why the last room ended: at the top, in sight)
-        row("Your name");
-        field("##coopname", "Player", p.online_name, CoopNet::kNameMax, 0);
-        default_focus();
-        row("Connection");
-        static constexpr const char* modes[] = {"Private relay", "Direct when possible", "LAN or address"};
-        if (ImGui::Combo("##coopmode", &p.online_mode, modes, 3)) changed = true;
-        Note(p.online_mode == 0   ? "A room code to give your friends. Play goes through our relay: no router setup, and nobody sees your address."
-             : p.online_mode == 1 ? "A room code too, but the players' computers connect to each other where they can: faster, and they can see each other's address."
-                                  : "No room service: friends on your network, on a VPN like Tailscale, or with UDP port 24874 forwarded to the host.");
-        if (p.online_mode != 2 && !CoopNet::RoomsAvailable()) Note("This build has no room codes: choose LAN or address.");
-        row("Names over players");
-        changed |= OnOff("##coopnames", &p.online_names);
-        row("Co-op save");
-        changed |= OnOff("##coopsave", &p.online_save);
-        if (in_launcher) {
-            Note(p.online_save ? "Play starts your co-op save, apart from your normal one. With friends who play theirs, the story, items, keys, chests, doors and hearts are shared. Your wallet "
-                                 "is your own."
-                               : "Off: you play your normal save, and nothing of your friends' progress touches it.");
-            if (p.online_save) {
-                row("Shared enemies");
-                changed |= OnOff("##coopenemies", &p.online_enemies);
-                Note("Experimental: in the same area you fight the same enemies, and a boss loses what each of you takes from it. Friends need it on too.");
-                if (ImGui::Button("Copy my normal save to the co-op save", button)) Act(OverlayAction::Kind::LauncherCoopCopy);
-                const std::string& did = l.coop_note;
-                Note(did.empty() ? "To go on from where you are, or leave it and start a new file together." : did.c_str());
-            }
-        } else if (p.online_save != Share::On()) {
-            Note(p.online_save ? "Your co-op save is played from the game's next start." : "Your normal save is played from the game's next start.");
-        } else {
-            Note(p.online_save ? "This is your co-op save: the story, items, keys, chests, doors and hearts are shared with friends who play theirs."
-                               : "This is your normal save: nothing of your friends' progress touches it.");
-        }
-        ImGui::Spacing();
-        if (in_launcher) { Note("Host or join a room from this tab in the game: F1, or Back + Start."); return changed; }
-        if (ImGui::Button("Host a room", button)) CoopNet::Host(settings());
-        if (p.online_mode != 2) {
-            row("Show my room in the public list");
-            changed |= OnOff("##cooppublic", &p.online_public);
-        }
-        ImGui::Spacing();
-        if (p.online_mode == 2) {
-            row("Host's address");
-            field("##coopaddress", "192.168.1.20", p.online_address, 60, 0);
-        } else {
-            row("Room code");
-            field("##coopcode", "a friend's code", p.online_code, 7, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank);
-        }
-        const std::string to = p.online_mode == 2 ? p.online_address : CoopNet::CleanCode(p.online_code);
-        ImGui::BeginDisabled(to.empty());
-        if (ImGui::Button("Join", button)) CoopNet::Join(settings(), to);
-        ImGui::EndDisabled();
-        if (p.online_mode != 2 && CoopNet::RoomsAvailable()) {
-            if (ImGui::Button("Join any public room", button)) CoopNet::JoinAny(settings());
-            Note("Into whichever public room has space, the fullest first.");
-        }
-        if (p.online_mode != 2 && CoopNet::RoomsAvailable()) {
-            ImGui::Spacing();
-            ImGui::SeparatorText("Public rooms");
-            const std::vector<CoopNet::Room> rooms = CoopNet::PublicRooms();
-            if (rooms.empty()) Note("None right now.");
-            for (std::size_t i = 0; i < rooms.size() && i < 20; ++i) {
-                char line[96];
-                std::snprintf(line, sizeof line, "%s's room    %d of %d players###room%zu", rooms[i].name.c_str(), rooms[i].players, rooms[i].max, i);
-                ImGui::BeginDisabled(rooms[i].players >= rooms[i].max);
-                if (ImGui::Button(line, button)) CoopNet::Join(settings(), rooms[i].code);
-                ImGui::EndDisabled();
-            }
-        }
-        return changed;
-    }
-    if (st.phase == CoopNet::Connecting) {
-        ImGui::TextUnformatted("Connecting...");
-        status_line();
-        if (ImGui::Button("Cancel", button)) CoopNet::Leave();
-        default_focus();
-        return changed;
-    }
-    const std::string& give = st.mode == CoopNet::Address ? st.address : st.code;
-    if (!give.empty()) {
-        Label(st.mode == CoopNet::Address ? "Your address on this network" : "Room code", label_width);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Theme::Cyan));
-        ImGui::SetWindowFontScale(1.35f);
-        ImGui::TextUnformatted(give.c_str());
-        ImGui::SetWindowFontScale(1.f);
-        ImGui::PopStyleColor();
-        if (ImGui::Button("Copy it", button)) ImGui::SetClipboardText(give.c_str());
-        default_focus();
-        if (st.host) Note(st.mode == CoopNet::Address ? "Friends on your network type this; others need your internet address and the port forwarded." : "Friends type this code in their CO-OP tab.");
-    }
-    status_line();
-    ImGui::Spacing();
-    ImGui::SeparatorText("Players");
-    for (int i = 0; i < CoopNet::kPlayers; ++i) {
-        const CoopNet::Player& o = st.players[i];
-        if (!o.here) continue;
-        Label((o.name + (i == 0 ? " (host)" : "")).c_str(), label_width);
-        if (i == st.self) { ImGui::TextUnformatted("You"); continue; }
-        const Coop::Where w = Coop::WhereIs(i);
-        char area[64] = "In a menu", link[48] = "";
-        if (w.same_area) std::snprintf(area, sizeof area, "Here with you");
-        else if (w.in_play) lm_area_name(w.course, w.stage + 1, area, sizeof area);
-        if (o.ping_ms >= 0) std::snprintf(link, sizeof link, "    %d ms%s%s", o.ping_ms, o.route.empty() ? "" : ", ", o.route.c_str());
-        ImGui::Text("%s%s", area, link);
-        if (Share::On()) {
-            const int with = Share::With(i);
-            Label("", label_width);
-            Note(with == 1 ? "Shares your progress" : with == 2 ? "Plays another randomizer seed: progress isn't shared" : "Not in their co-op save yet: progress isn't shared");
-        }
-    }
-    if (!Share::On()) Note("You play your normal save, so progress isn't shared. The co-op save is a setting in this tab when you are in no room.");
-    ImGui::Spacing();
-    if (Share::On()) {
-        row("Shared enemies");
-        changed |= OnOff("##coopenemies", &p.online_enemies);
-    }
-    row("Names over players");
-    changed |= OnOff("##coopnames", &p.online_names);
-    if (ImGui::Button(st.host ? "Close the room" : "Leave the room", button)) CoopNet::Leave();
-    (void)scale;
-    return changed;
-}
-
-void Overlay::DrawControlHints(float width, float height) {
-    namespace P = Presentation;
-    // (not a menu that no Start press opened: the game's own screen over play, whose buttons are not the pause menu's)
-    const bool menu = static_cast<P::Bottom>(P::bottom.load()) == P::Bottom::Menu &&
-                      P::panel_visible.load() && !P::menu_unasked.load();
-    const auto page = static_cast<P::Page>(P::page.load());
-    // The menu's "Menu help text" option turns off every set, touch mode's too. (polterscreen has no such option: touch
-    // mode's, the only set it shows, is always on.)
-#ifdef LM_NATIVE
-    const bool enabled = true;
-#else
-    const bool enabled = GetPlayerSettings().control_hints;
-#endif
-    int set = -1;
-    if (enabled && P::touch_mode.load()) {
-        set = menu && page == P::Page::MapPins && !P::world_map.load() ? MapPinsTouch : Touch;
-    } else if (enabled && menu) {
-#ifdef LM_NATIVE
-        (void)page;   // (polterscreen: its menus' buttons are on them; touch mode's alone are named)
-#else
-        switch (page) {
-        case P::Page::PauseMap:
-            set = PauseMap;
-            break;
-        case P::Page::PauseSamus:
-            set = PauseSamus;
-            break;
-        case P::Page::MapPins:
-            set = MapPins;
-            break;
-        case P::Page::FileList:
-            set = FileList;
-            break;
-        case P::Page::FileOpen:
-            set = FileOpen;
-            break;
-        default:
-            break;
-        }
-#endif
-    }
-    // Fade in and out with the panel, keeping the last set while fading out.
-    const float step = ImGui::GetIO().DeltaTime * 6.f;
-    hint_alpha = std::clamp(hint_alpha + (set >= 0 ? step : -step), 0.f, 1.f);
-    if (set >= 0) {
-        hint_set = set;
-    }
-    const float x1 = static_cast<float>(P::panel_x1.load());
-    const float y1 = static_cast<float>(P::panel_y1.load());
-    if (hint_alpha <= 0.f || hint_set < 0 || x1 <= 0.f) {
-        return;
-    }
-
-    // A column beside the panel, sized by the view so it fits in the room the 4:3 panel leaves
-    // in a 16:9 view; over the view's corner when the window has no room beside it.
-    const float size = std::clamp(height * .026f, 14.f, 72.f);
-    const float pad = size * .6f;
-    const float gap = size * .5f;
-    const float room = width - x1 - 2.f * gap;
-    const bool beside = room >= size * 6.f;
-    const float box_w = beside ? std::min(room, size * 13.f) : std::min(width - 2.f * gap, size * 15.f);
-    const float text_w = box_w - 2.f * pad;
-    auto* font = ImGui::GetFont();
-    const auto hints = HintSets[hint_set];
-    std::vector<std::string> keys;
-    for (const auto& hint : hints) {
-        keys.push_back(ButtonGlyphs::Keys(hint.keys));
-    }
-    float box_h = pad * 2.f;
-    for (std::size_t i = 0; i < hints.size(); ++i) {
-        box_h += font->CalcTextSizeA(size, FLT_MAX, text_w, keys[i].c_str()).y +
-                 font->CalcTextSizeA(size, FLT_MAX, text_w, hints[i].action).y + size * .5f;
-    }
-    box_h -= size * .5f;
-    const float x = beside ? x1 + gap : width - gap - box_w;
-    float y = std::min(y1, height) - gap - box_h;
-    // over the panel (fitted to the window, or a narrow window): above its bottom bar (the touch screen's last
-    // 30 of its 240 lines), so the box is not over the buttons there
-    const float y0 = static_cast<float>(P::panel_y0.load());
-    if (!beside && x < x1 && y1 > y0) {
-        y = std::min(y, y0 + (y1 - y0) * (210.f / 240.f) - gap - box_h);
-    }
-
-    const auto alpha = [this](int value) { return static_cast<int>(value * hint_alpha); };
-    auto* draw = ImGui::GetForegroundDrawList();
-    draw->AddRectFilled({x, y}, {x + box_w, y + box_h}, IM_COL32(4, 14, 22, alpha(215)),
-                        size * .3f);
-    draw->AddRectFilled({x, y + size * .4f}, {x + size * .12f, y + box_h - size * .4f},
-                        IM_COL32(60, 170, 220, alpha(255)));
-    float line_y = y + pad;
-    for (std::size_t i = 0; i < hints.size(); ++i) {
-        draw->AddText(font, size, {x + pad, line_y}, IM_COL32(110, 205, 250, alpha(255)),
-                      keys[i].c_str(), nullptr, text_w);
-        line_y += font->CalcTextSizeA(size, FLT_MAX, text_w, keys[i].c_str()).y;
-        draw->AddText(font, size, {x + pad, line_y}, IM_COL32(220, 240, 255, alpha(255)),
-                      hints[i].action, nullptr, text_w);
-        line_y += font->CalcTextSizeA(size, FLT_MAX, text_w, hints[i].action).y + size * .5f;
-    }
 }
 
 /// polterscreen: a gamepad combo's capture (Quick save, Quick load) counting down to when it takes what is held. `until`
@@ -1607,7 +1023,7 @@ int FaceDiamond(const std::array<int, 4>& face, const std::function<std::string(
     const ImVec2 mid{at.x + std::max(label_w + r + font, (avail - 2.f * step) * .5f - font * 4.f), at.y + h * .5f};
     static constexpr ImVec2 dir[4] = {{0.f, 1.f}, {1.f, 0.f}, {-1.f, 0.f}, {0.f, -1.f}};   // bottom, right, left, top
     int pressed = -1;
-    const ImU32 ink = ImGui::GetColorU32(ImVec4{1.f, .97f, .9f, 1.f});
+    const ImU32 ink = ImGui::GetColorU32(ImVec4{.96f, .95f, 1.f, 1.f});
     for (int b = 0; b < 4; b++) {
         const ImVec2 c{mid.x + dir[b].x * step, mid.y + dir[b].y * step};
         ImGui::SetCursorScreenPos({c.x - r, c.y - r});
@@ -1615,8 +1031,8 @@ int FaceDiamond(const std::array<int, 4>& face, const std::function<std::string(
         if (ImGui::InvisibleButton("face", {2.f * r, 2.f * r}, ImGuiButtonFlags_EnableNav)) pressed = b;
         const bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         ImGui::PopID();
-        draw->AddCircleFilled(c, r, ImGui::GetColorU32(lit ? ImVec4{.42f, .26f, .13f, 1.f} : ImVec4{.20f, .12f, .06f, .95f}), 40);
-        draw->AddCircle(c, r, lit ? ImGui::GetColorU32(ImVec4{.93f, .24f, .20f, 1.f}) : ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, .7f}),
+        draw->AddCircleFilled(c, r, ImGui::GetColorU32(lit ? ImVec4{.27f, .20f, .54f, 1.f} : ImVec4{.13f, .09f, .29f, .95f}), 40);
+        draw->AddCircle(c, r, lit ? ImGui::GetColorU32(ImVec4{1.f, .85f, .36f, 1.f}) : ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, .7f}),
                         40, lit ? 3.f : 1.5f);
         // its mark: a PlayStation pad's symbol, else a letter (an Xbox pad's, colored; a Nintendo pad's by position)
         const float m = r * .48f, t = std::max(2.f, r * .14f);
@@ -1648,14 +1064,14 @@ int FaceDiamond(const std::array<int, 4>& face, const std::function<std::string(
         const std::string text = does(face[static_cast<std::size_t>(b)]);
         const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
         const ImVec2 tp = b == 2 ? ImVec2{c.x - r - font * .6f - ts.x, c.y - ts.y * .5f} : ImVec2{c.x + r + font * .6f, c.y - ts.y * .5f};
-        draw->AddText(tp, lit ? ImGui::GetColorU32(ImVec4{1.f, .82f, .16f, 1.f}) : ink, text.c_str());
+        draw->AddText(tp, lit ? ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, 1.f}) : ink, text.c_str());
     }
     ImGui::SetCursorScreenPos({at.x, at.y + h});
     ImGui::Dummy({avail, 0.f});
     return pressed;
 }
 
-void Overlay::DrawControls(float scale, float label_width,
+bool Overlay::DrawControls(PlayerSettings& p, float scale, float label_width,
                            const std::function<void()>& default_focus) {
     ControlsSnapshot snapshot;
     {
@@ -1685,10 +1101,10 @@ void Overlay::DrawControls(float scale, float label_width,
         Section("FACE BUTTONS");
         const auto does = [&](int control) -> std::string {
             switch (control) {
-            case 0: return "A: action, choose";
-            case 1: return "B: sword, back";
-            case 2: return "X: item";
-            case 3: return "Y: item";
+            case 0: return "A: flashlight, choose";
+            case 1: return "B: walk sideways, back";
+            case 2: return "X: open, shake, talk";
+            case 3: return "Y: search";
             case -1: return "Nothing";
             }
             for (const auto& row : snapshot.rows) if (row.id == control) return row.label;
@@ -1714,22 +1130,25 @@ void Overlay::DrawControls(float scale, float label_width,
         if (ImGui::Button("As on the 3DS (A at the right)", {third, 0.f})) {
             Act(OverlayAction::Kind::FaceButton, OverlayAction::Face3ds);
         }
-        Note(ButtonGlyphs::Keys("Press a button above to change what it does (the button that did that takes its old "
-                                "job). The game's menus follow it as play does: the button for A chooses in menus and "
-                                "talks, picks up and reads in play; the one for B goes back and swings the sword. This "
-                                "settings menu always chooses with {MenuChoose} and goes back with {MenuBack}.").c_str());
+        Note(ButtonGlyphs::Keys("Press a button above to change what it does (the button that did that takes its old job). The "
+                                "game's menus follow it as play does. This settings menu always chooses with {MenuChoose} and goes "
+                                "back with {MenuBack}.").c_str());
         Section("OPTIONS");
     }
-    // Polterscreen: the 3DS D-pad on the right stick, the pad's D-pad moving Link as the left stick does (the right
-    // stick moves the touch screen's pointer whenever that shows, either way)
-    if (snapshot.right_stick_option) {
-        bool on = snapshot.right_stick_dpad;
-        if (OnOff("3DS D-pad on the right stick (the D-pad moves Link); on by default", &on)) {
-            Act(OverlayAction::Kind::RightStickDpad, on ? 1 : 0);
-        }
+    bool changed = false;
+    if (native) {
+        Label("Gyro aiming", label_width);
+        changed |= OnOff("##gyro", &p.gyro_aim);
+        ImGui::BeginDisabled(!p.gyro_aim);
+        Label("Gyro sensitivity", label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::SliderFloat("##gyrospeed", &p.gyro_sensitivity, AimScaleMin, AimScaleMax, "%.2fx");
+        ImGui::EndDisabled();
+        Label("Mouse sensitivity", label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::SliderFloat("##mousespeed", &p.mouse_sensitivity, AimScaleMin, AimScaleMax, "%.2fx");
     }
-    // Polterscreen: the controller's rumble (the 3DS has none: lm-native's cues, from what happens to Link, the
-    // camera's shakes and the game's actions), and its heartbeat while the hearts run low
+    // the controller's rumble (the 3DS has none: lm/rumble.cpp)
     if (snapshot.rumble_option) {
         static const char* const levels[] = {"Off", "Low", "Medium", "High"};
         int level = std::clamp(snapshot.rumble_level, 0, 3);
@@ -1739,7 +1158,7 @@ void Overlay::DrawControls(float scale, float label_width,
             Act(OverlayAction::Kind::RumbleLevel, level);
         }
         bool beat = snapshot.rumble_heartbeat;
-        if (OnOff("Heartbeat rumble while the hearts are low", &beat)) {
+        if (OnOff("Heartbeat rumble while Luigi's health is low", &beat)) {
             Act(OverlayAction::Kind::RumbleHeartbeat, beat ? 1 : 0);
         }
     }
@@ -1770,33 +1189,14 @@ void Overlay::DrawControls(float scale, float label_width,
     }
 
     // The reference, at the page's end: Polterscreen names the keys or buttons of the device in use (ButtonGlyphs::Keys).
-    std::vector<std::string> reference;
-    if (native) {
-        reference = {
-            ButtonGlyphs::Keys("Move: {Stick}        Action, merge: {A}        Sword: {B}        Items: {X} {Y}"),
-            ButtonGlyphs::Keys("Items: {Select}        Gear: {Gear}        Pause: {Start}        {L}, {R}: as the game uses them"),
-            ButtonGlyphs::Keys("The touch screen (the map, its pins) over the view: {ZL}; {ZL} or {B} puts it away"),
-            ButtonGlyphs::Keys("Its pointer: the right stick (with the map up, either stick); touch: {ZR} (with the map up, {A})"),
-            ButtonGlyphs::Keys("Settings: {Close}        Fullscreen: F11"),
-            "Fast-forward, held: the right stick's click, or G",
-        };
-        // the game's menus choose and go back with the buttons bound to its A and B (lm/glyphs.cpp), as in play
-        const u32 dev = ButtonGlyphs::device.load();
-        if (dev == ButtonGlyphs::Xbox || dev == ButtonGlyphs::PlayStation || dev == ButtonGlyphs::Nintendo) {
-            reference.push_back(ButtonGlyphs::Keys("In the game's menus: {Choose} chooses, {Back} goes back        "
-                                                   "This menu: {MenuChoose}, {MenuBack}"));
-            if (snapshot.right_stick_dpad) {
-                reference.push_back("The 3DS D-pad: the right stick        The D-pad moves Link, as the left stick");
-            }
-        } else if (dev == ButtonGlyphs::Keyboard) {
-            reference.push_back("The touch screen: click it with the mouse");
-        }
-    } else {
-        reference = {
-            "Action: A        Sword: B        Items: X, Y        Items menu: Select        The map: ZL        Gear: LT",
-            "Settings: F1 or Back + Start        Fullscreen: F11",
-        };
-    }
+    const std::vector<std::string> reference = {
+        ButtonGlyphs::Keys("Move: {Stick}        Aim: the right stick, the mouse or the controller's gyro"),
+        ButtonGlyphs::Keys("Poltergust: {R} draws in, {L} blows out        Flashlight off: hold {A}"),
+        ButtonGlyphs::Keys("Open, shake, talk: {X}        Search with the Game Boy Horror: {Y}        Walk sideways: hold {B}        Pause: {Start}"),
+        ButtonGlyphs::Keys("The Game Boy Horror: {Gbh} opens it, {Tabs} change its page, {Gbh} or {B} puts it away"),
+        ButtonGlyphs::Keys("Settings: {Close}        Fullscreen: F11"),
+        "Fast-forward, held: the right stick's click, or G",
+    };
     const auto bind_row = [&](const ControlsSnapshot::Row& row) {
         ImGui::PushID(row.id);
         Label(row.label.c_str(), label_width);
@@ -1829,6 +1229,7 @@ void Overlay::DrawControls(float scale, float label_width,
     for (const auto& line : reference) {
         Note(line.c_str());
     }
+    return changed;
 }
 
 ModsSnapshot Overlay::ModsCopy() {
@@ -1837,7 +1238,7 @@ ModsSnapshot Overlay::ModsCopy() {
 }
 
 bool Overlay::ModsTabShown() const {
-    return was_visible && (tab == 5 || tab == 6);   // DrawMenu's Mods and Textures
+    return was_visible && (tab == 4 || tab == 5);   // DrawMenu's Mods and Textures
 }
 
 void Overlay::ChangeMods(OverlayAction::Kind kind, int value,
@@ -1919,205 +1320,14 @@ void Overlay::DrawModsFooter(const ModsSnapshot& snapshot, const char* note) {
     }
 }
 
-// Link's tunics and their caps: a color each (lm/tunic_colors.h), shown at once in the game
-bool Overlay::DrawTunics(PlayerSettings& p, float label_width, const std::function<void()>& default_focus) {
-    bool changed = false;
-    const auto swatch = [](std::uint32_t rgb) {
-        const float size = ImGui::GetTextLineHeight();
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddRectFilled(at, {at.x + size * 1.6f, at.y + size},
-                                                  IM_COL32(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255), size * .2f);
-        ImGui::Dummy({size * 1.6f, size});
-        ImGui::SameLine();
-    };
-    // one choice: slot 0 to 2 the tunics', 3 to 5 the caps'; own: the game's color, about; shown: what it shows now
-    const auto choose = [&](const char* label, Tunic::Choice& c, int slot, std::uint32_t own, std::uint32_t shown, std::uint32_t tunic) {
-        ImGui::PushID(slot);
-        Label(label, label_width);
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##color", Tunic::NameOf(c.pick), ImGuiComboFlags_HeightLarge)) {
-            for (int pick = slot < 3 ? Tunic::Default : Tunic::Same; pick < Tunic::Count; ++pick) {
-                ImGui::PushID(pick);
-                const ImVec2 start = ImGui::GetCursorPos();
-                if (ImGui::Selectable("##pick", pick == c.pick) && pick != c.pick) {
-                    if (pick == Tunic::Custom) {
-                        c.rgb = (shown ? shown : own) & 0xFFFFFFu;   // (from the color shown so far)
-                    }
-                    c.pick = pick;
-                    changed = true;
-                }
-                if (pick == c.pick) {
-                    ImGui::SetItemDefaultFocus();
-                }
-                ImGui::SetCursorPos(start);
-                if (pick != Tunic::Random) {
-                    swatch(pick == Tunic::Same ? tunic : pick == Tunic::Default ? own : pick == Tunic::Custom ? c.rgb
-                                               : Tunic::Colors[static_cast<std::size_t>(pick - 1)].rgb);
-                }
-                ImGui::TextUnformatted(Tunic::NameOf(pick));
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        if (slot == 0) {
-            default_focus();
-        }
-        if (c.pick == Tunic::Custom) {
-            Label("", label_width);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            float rgb[3] = {(c.rgb >> 16 & 255) / 255.f, (c.rgb >> 8 & 255) / 255.f, (c.rgb & 255) / 255.f};
-            if (ImGui::ColorEdit3("##custom", rgb, ImGuiColorEditFlags_PickerHueWheel)) {
-                const auto byte = [](float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.f, 1.f) * 255.f + .5f); };
-                c.rgb = byte(rgb[0]) << 16 | byte(rgb[1]) << 8 | byte(rgb[2]);
-                changed = true;
-            }
-        }
-        ImGui::PopID();
-    };
-    Section("LINK'S TUNICS");
-    for (int i = 0; i < 3; ++i) {
-        const auto at = static_cast<std::size_t>(i);
-        const std::uint32_t tunic = Tunic::Target(p.tunics[at], i), cap = Tunic::CapTarget(p.caps[at], p.tunics[at], i);
-        const bool worn = Presentation::tunic_worn.load(std::memory_order_relaxed) == i + 1;
-        choose(worn ? (std::string(Tunic::Names[at]) + " (worn)").c_str() : Tunic::Names[at], p.tunics[at], i, Tunic::Own[at], tunic, 0);
-        choose("Its cap", p.caps[at], i + 3, Tunic::Own[at], cap, tunic ? tunic : Tunic::Own[at]);
-    }
-    Note("Shown at once, with a texture pack too: on Link, in his paintings on the walls, on the map and the Gear screen. "
-         "Random is another color each time you play.");
-    return changed;
-}
-
-// The randomizer: rickfay's program, downloaded and run by the launcher (launcher.cpp), its options and the seeds made
-void Overlay::DrawRandomizer(float label_width) {
-    Randomizer::Snapshot r;
-    {
-        std::scoped_lock lock{mutex};
-        r = randomizer;
-    }
-    if (!r.option || (r.option == 2 && r.active.empty())) return;
-    Section("RANDOMIZER");
-    const auto title = [&](const std::string& folder) {
-        for (const auto& s : r.seeds) if (s.folder == folder) return s.title;
-        return folder;
-    };
-    if (r.option == 2) {   // in the game: the seed played; another, or none, is the launcher's
-        Label("Seed", label_width);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextWrapped("%s", title(r.active).c_str());
-        Note("This game has its own saves. To play another seed or the normal game, quit to the launcher.");
-        return;
-    }
-    if (r.option == 3) {
-        Note(r.seeds.empty() ? "Only for the USA game: choose it as the game file (the Game tab) to make seeds."
-                             : "Only for the USA game: choose it as the game file (the Game tab) to make seeds or play yours. They are kept.");
-        return;
-    }
-    Note("Puts every item somewhere else, for a new game each time. Made by rickfay and the ALBW Randomizer's "
-         "contributors; downloaded from their page the first time (1.3 MB).");
-    if (!r.seeds.empty()) {
-        Label("Game to play", label_width);
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##randomizer_play", r.active.empty() ? "The normal game" : title(r.active).c_str())) {
-            if (ImGui::Selectable("The normal game", r.active.empty()) && !r.active.empty()) Act(OverlayAction::Kind::RandomizerUse, 0, "");
-            for (const auto& s : r.seeds) {
-                ImGui::PushID(s.folder.c_str());
-                if (ImGui::Selectable(s.title.c_str(), s.folder == r.active) && s.folder != r.active) Act(OverlayAction::Kind::RandomizerUse, 0, s.folder);
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        Note("Each seed has its own saves and its own quick save: begin a new file in it. Your normal saves stay as they are.");
-    }
-    ImGui::BeginDisabled(r.state == 1);
-    Label("New seed", label_width);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##randomizer_seed", "Any (or type a number to share one)", randomizer_seed.data(), randomizer_seed.size(),
-                             ImGuiInputTextFlags_CharsDecimal);
-    Label("Options", label_width);
-    OnOff("##randomizer_options", &randomizer_options);
-    if (randomizer_options) {
-        bool changed = false;
-        for (int i = 0; i < Randomizer::OptionCount; ++i) {
-            const Randomizer::Option& o = Randomizer::Options[i];
-            int& v = r.values[static_cast<std::size_t>(i)];
-            if (o.group) {
-                ImGui::Spacing();
-                ImGui::TextDisabled("%s", o.group);
-            }
-            ImGui::PushID(i);
-            Label(o.label, label_width);
-            bool now = false;
-            if (o.kind == Randomizer::Kind::Toggle) {
-                bool on = v != 0;
-                now = OnOff("##value", &on);
-                v = on ? 1 : 0;
-            } else if (o.kind == Randomizer::Kind::Number) {
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                now = ImGui::SliderInt("##value", &v, o.low, o.high);
-            } else {
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##value", Randomizer::Nth(o.names, v).c_str())) {
-                    for (int n = 0; n < Randomizer::CountOf(o.names); ++n) {
-                        if (ImGui::Selectable(Randomizer::Nth(o.names, n).c_str(), n == v)) {
-                            v = n;
-                            now = true;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-            }
-            if (now) {
-                Randomizer::Agree(r.values, i);
-                changed = true;
-            }
-            if (o.note) Note(o.note);
-            ImGui::PopID();
-        }
-        if (ImGui::Button("Usual options", {-FLT_MIN, 0.f})) {
-            r.values = Randomizer::Standard();
-            changed = true;
-        }
-        if (changed) {
-            std::string text;
-            for (const int v : r.values) text += (text.empty() ? "" : ",") + std::to_string(v);
-            {
-                std::scoped_lock lock{mutex};
-                randomizer.values = r.values;
-            }
-            Act(OverlayAction::Kind::RandomizerOptions, 0, text);
-        }
-    }
-    ImGui::EndDisabled();
-    if (r.state == 1) {
-        const auto& style = ImGui::GetStyle();
-        const float cancel = ImGui::CalcTextSize("Cancel").x + style.FramePadding.x * 2.f;
-        ImGui::ProgressBar(std::max(0.f, r.progress), {ImGui::GetContentRegionAvail().x - cancel - style.ItemSpacing.x, 0.f}, r.note.c_str());
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel##randomizer", {cancel, 0.f})) Act(OverlayAction::Kind::RandomizerCancel);
-    } else {
-        if (ImGui::Button("Make a seed", {-FLT_MIN, 0.f})) Act(OverlayAction::Kind::RandomizerMake, 0, randomizer_seed.data());
-        if (!r.note.empty()) Note(r.note.c_str());
-        if (ImGui::Button("Its page: github.com/rickfay/z17-randomizer", {-FLT_MIN, 0.f})) Act(OverlayAction::Kind::RandomizerPage);
-    }
-}
-
 void Overlay::DrawGameMods(const std::function<void()>& default_focus) {
     const ModsSnapshot snapshot = ModsCopy();
     Note("Game mods, as 3DS emulators take them: romfs, exefs, code patches. The first one listed "
          "wins where mods overlap.");
     // Below the list: the folder button and a line about restarting.
     const char* const mods_note = "Mods load when the game starts.";
-    // polterscreen: AlonBorodAHub's 60 FPS patch made into a mod here (launcher.cpp: downloaded from its GitHub, the
-    // executable header from the player's own game file)
-    const bool fps60_row = snapshot.fps60_option != 0;
-    const std::string fps60_text =
-        snapshot.fps60_state == 2 || snapshot.fps60_state == 3 ? snapshot.fps60_note
-        : "The game draws 60 frames a second (its play stays at 30); the FPS above fill in between. A preview by "
-          "AlonBorodAHub, downloaded from its GitHub. Save states made with it on load only with it on.";
-    const float fps60_height =
-        fps60_row ? ImGui::GetFrameHeightWithSpacing() + NoteHeight(fps60_text.c_str()) : 0.f;
     const float footer =
-        ImGui::GetFrameHeightWithSpacing() + fps60_height +
+        ImGui::GetFrameHeightWithSpacing() +
         (snapshot.restart_needed ? ImGui::GetTextLineHeightWithSpacing() : NoteHeight(mods_note));
     const float height = std::max(ImGui::GetFrameHeightWithSpacing() * 2.f,
                                   ImGui::GetContentRegionAvail().y - footer);
@@ -2138,16 +1348,6 @@ void Overlay::DrawGameMods(const std::function<void()>& default_focus) {
 #endif
     if (count == 0) {
         default_focus();
-    }
-    if (fps60_row) {
-        if (snapshot.fps60_state == 1) {
-            ImGui::ProgressBar(-1.f * static_cast<float>(ImGui::GetTime()), {-FLT_MIN, 0.f}, snapshot.fps60_note.c_str());
-        } else if (ImGui::Button(snapshot.fps60_installed ? "Install the 60 FPS patch by AlonBorodAHub again"
-                                                          : "Install the 60 FPS patch by AlonBorodAHub (3 KB)",
-                                 {-FLT_MIN, 0.f})) {
-            Act(OverlayAction::Kind::Fps60Install, 1);
-        }
-        Note(fps60_text.c_str());
     }
     DrawModsFooter(snapshot, mods_note);
 }
@@ -2248,8 +1448,8 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     bool player_changed = false;
     bool emulator_changed = false;
 
-    // A ninth page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
-    const int TabCount = l.report_tab ? 9 : 8;
+    // An eighth page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
+    const int TabCount = l.report_tab ? 8 : 7;
     if (tab >= TabCount) tab = 0;
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
         requested_tab = (tab + TabCount - 1) % TabCount;
@@ -2264,38 +1464,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     const float rise = static_cast<float>(std::clamp((Now() - opened_at) / .18, 0.0, 1.0));
     const float ease = rise * rise * (3.f - 2.f * rise);
     ImDrawList* back = ImGui::GetBackgroundDrawList();
-    if (l.active) {   // the launcher, no game behind it: the two worlds, Hyrule's green and Lorule's dusk, either side of
-                      // a fissure that glows gold, faint Triforces drifting up across both
-        const ImVec2 d = io.DisplaySize;
-        const float t = static_cast<float>(Now());
-        const float sway = std::sin(t * .35f) * .015f * d.x;
-        const ImVec2 crack_top{d.x * .56f + sway, 0.f}, crack_bottom{d.x * .44f - sway, d.y};
-        back->AddRectFilledMultiColor({0.f, 0.f}, {d.x * .62f, d.y}, IM_COL32(70, 128, 62, 255), IM_COL32(58, 112, 56, 255),
-                                      IM_COL32(22, 58, 32, 255), IM_COL32(26, 62, 34, 255));
-        {   // Lorule: the right of the fissure
-            const ImVec2 q[4] = {crack_top, {d.x, 0.f}, d, crack_bottom};
-            const int start = back->VtxBuffer.Size;
-            back->AddConvexPolyFilled(q, 4, IM_COL32(255, 255, 255, 255));
-            ImGui::ShadeVertsLinearColorGradientKeepAlpha(back, start, back->VtxBuffer.Size, {0.f, 0.f}, {0.f, d.y},
-                                                          IM_COL32(84, 44, 86, 255), IM_COL32(30, 12, 34, 255));
-        }
-        for (int i = 4; i >= 1; --i)   // the fissure's glow, then the fissure
-            back->AddLine(crack_top, crack_bottom, IM_COL32(244, 206, 110, 14 * (5 - i)), d.y * .006f * static_cast<float>(i) * 2.f);
-        back->AddLine(crack_top, crack_bottom, IM_COL32(255, 228, 150, 200), std::max(1.f, d.y * .0025f));
-        static constexpr float tris[7][4] = {   // across (share of the screen), size, speed up, phase
-            {.10f, .07f, .012f, .10f}, {.27f, .05f, .018f, .60f}, {.40f, .09f, .009f, .35f}, {.63f, .06f, .015f, .85f},
-            {.78f, .08f, .011f, .20f}, {.90f, .05f, .017f, .50f}, {.52f, .04f, .021f, .70f}};
-        for (const auto& c : tris) {   // a Triforce: three triangles, rising and turning a little
-            const float s = c[1] * d.y, y = d.y + 2.f * s - std::fmod(c[3] + t * c[2], 1.f) * (d.y + 4.f * s), x = c[0] * d.x;
-            const float h = s * .866f, a = std::sin(t * .5f + c[3] * 6.f) * .15f, ca = std::cos(a), sa = std::sin(a);
-            const auto at = [&](float px, float py) { return ImVec2{x + px * ca - py * sa, y + px * sa + py * ca}; };
-            const ImU32 col = IM_COL32(250, 216, 120, 34);
-            back->AddTriangleFilled(at(0.f, -h), at(-s * .25f, -h * .5f), at(s * .25f, -h * .5f), col);
-            back->AddTriangleFilled(at(-s * .25f, -h * .5f), at(-s * .5f, 0.f), at(0.f, 0.f), col);
-            back->AddTriangleFilled(at(s * .25f, -h * .5f), at(0.f, 0.f), at(s * .5f, 0.f), col);
-        }
+    if (l.active) {   // the launcher, no game behind it: the mansion on its hill at night
+        DrawMansion(back, io.DisplaySize, static_cast<float>(Now()));
     } else {
-        back->AddRectFilled({0.f, 0.f}, io.DisplaySize, IM_COL32(12, 6, 2, static_cast<int>(120.f * ease)));
+        back->AddRectFilled({0.f, 0.f}, io.DisplaySize, IM_COL32(4, 5, 14, static_cast<int>(130.f * ease)));
     }
 
     const ImVec2 size{780.f * scale, 700.f * scale};   // (the header and the tabs: 60 more than before)
@@ -2307,31 +1479,31 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    {   // the panel under everything the window draws, then the header: A LINK BETWEEN SCREENS / THE LEGEND OF ZELDA over a fading rule
+    {   // the panel under everything the window draws, then the header: POLTERSCREEN, the game's name, the page, over a fading rule
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 a = ImGui::GetWindowPos(), b{a.x + size.x, a.y + size.y};
         const float cut = 26.f * scale;
         draw->PushClipRectFullScreen();   // (the edge's glow and the brackets stand outside the window)
         Theme::Panel(draw, a, b, cut, Theme::Fade(Theme::PanelTop, ease), Theme::Fade(Theme::PanelBottom, ease),
-                     Theme::Fade(Theme::Cyan, .75f * ease), 1.5f * scale);
+                     Theme::Fade(Theme::Accent, .75f * ease), 1.5f * scale);
 
         draw->PopClipRect();
         const ImVec2 pad = ImGui::GetStyle().WindowPadding;
         const float header = 44.f * scale, mid = a.y + pad.y + header * .5f;
         const float title = Theme::Text(draw, Theme::title_font, 27.f * scale, {a.x + pad.x + 6.f * scale, mid},
-                                        Theme::Fade(Theme::Cyan, ease), "A LINK BETWEEN SCREENS", 3.f * scale,
-                                        Theme::Fade(Theme::Orange, .22f * ease));
+                                        Theme::Fade(Theme::Accent, ease), "POLTERSCREEN", 3.f * scale,
+                                        Theme::Fade(Theme::Chosen, .22f * ease));
         const char* page = l.active ? "LAUNCHER" : "SETTINGS";
         const float page_w = Theme::Measure(Theme::title_font, 15.f * scale, page, 3.f * scale);
         {   // the game's name between them, where it fits
-            const char* game = "THE LEGEND OF ZELDA";
+            const char* game = "LUIGI'S MANSION";
             const float x = a.x + pad.x + 6.f * scale + title + 14.f * scale;
             if (x + Theme::Measure(Theme::title_font, 15.f * scale, game, 3.f * scale) + 14.f * scale < b.x - pad.x - page_w)
                 Theme::Text(draw, Theme::title_font, 15.f * scale, {x, mid + 4.f * scale}, Theme::Fade(Theme::TextDim, ease), game, 3.f * scale);
         }
         Theme::Text(draw, Theme::title_font, 15.f * scale, {b.x - pad.x - page_w, mid + 4.f * scale},
-                    Theme::Fade(Theme::Orange, .85f * ease), page, 3.f * scale);
-        Theme::Rule(draw, a.x + pad.x, b.x - pad.x, a.y + pad.y + header + 2.f * scale, Theme::Fade(Theme::Cyan, .6f * ease));
+                    Theme::Fade(Theme::Chosen, .85f * ease), page, 3.f * scale);
+        Theme::Rule(draw, a.x + pad.x, b.x - pad.x, a.y + pad.y + header + 2.f * scale, Theme::Fade(Theme::Accent, .6f * ease));
         ImGui::Dummy({0.f, header + 6.f * scale});
     }
 
@@ -2344,17 +1516,17 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         Label(label, label_width);
         ImGui::SetNextItemWidth(-FLT_MIN);
     };
-    // The pages' tabs: a strip of their names in capitals, the page shown lit with an orange bar under it. LB / RB,
+    // The pages' tabs: a strip of their names in capitals, the page shown lit with an chosen bar under it. LB / RB,
     // PageUp / PageDown (above) or a click change it; focus stays in the page.
     if (requested_tab >= 0) tab = requested_tab;
     {
-        static constexpr const char* names[9] = {"GAME", "CO-OP", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "REPORT"};
+        static constexpr const char* names[8] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "REPORT"};
         ImDrawList* draw = ImGui::GetWindowDrawList();
         float px = 17.f * scale, track = 2.5f * scale;
         const float pad = 14.f * scale, h = 36.f * scale;
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const float avail = ImGui::GetContentRegionAvail().x;
-        float widths[9], total = 0.f;
+        float widths[8], total = 0.f;
         for (int i = 0; i < TabCount; ++i) total += widths[i] = Theme::Measure(Theme::title_font, px, names[i], track);
         if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (the launcher's eight: smaller)
             const float k = std::max(.6f, room / total);
@@ -2375,19 +1547,19 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             ImGui::PopID();
             const bool on = tab == i;
             if (on || hovered) {
-                draw->AddRectFilledMultiColor({x, start.y}, {x + w, start.y + h}, Theme::Fade(Theme::Cyan, 0.f),
-                                              Theme::Fade(Theme::Cyan, 0.f), Theme::Fade(Theme::Cyan, (on ? .22f : .10f) * ease),
-                                              Theme::Fade(Theme::Cyan, (on ? .22f : .10f) * ease));
+                draw->AddRectFilledMultiColor({x, start.y}, {x + w, start.y + h}, Theme::Fade(Theme::Accent, 0.f),
+                                              Theme::Fade(Theme::Accent, 0.f), Theme::Fade(Theme::Accent, (on ? .22f : .10f) * ease),
+                                              Theme::Fade(Theme::Accent, (on ? .22f : .10f) * ease));
             }
             if (on) draw->AddRectFilled({x + 4.f * scale, start.y + h - 3.f * scale}, {x + w - 4.f * scale, start.y + h},
-                                        Theme::Fade(Theme::Orange, ease));
+                                        Theme::Fade(Theme::Chosen, ease));
             Theme::Text(draw, Theme::title_font, px, {x + gap * .5f, start.y + h * .5f},
-                        Theme::Fade(on ? Theme::Cyan : Theme::TextDim, ease), names[i], track,
-                        on ? Theme::Fade(Theme::Cyan, .12f * ease) : 0);
+                        Theme::Fade(on ? Theme::Accent : Theme::TextDim, ease), names[i], track,
+                        on ? Theme::Fade(Theme::Accent, .12f * ease) : 0);
             x += w;
         }
         ImGui::PopItemFlag();
-        Theme::Rule(draw, start.x, start.x + avail, start.y + h + 1.f, Theme::Fade(Theme::Cyan, .35f * ease));
+        Theme::Rule(draw, start.x, start.x + avail, start.y + h + 1.f, Theme::Fade(Theme::Accent, .35f * ease));
         ImGui::SetCursorScreenPos({start.x, start.y + h + 8.f * scale});
     }
     // A page newly shown (the menu opened, or another tab) focuses the row it names (default_focus). Opening the menu
@@ -2441,7 +1613,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     const auto original_note = [&](const char* what) {
         if (!original) return;
         ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored({1.f, .82f, .16f, 1.f}, "%s", l.active ? "3DS mode is on (GAME tab)." : "In 3DS mode (GAME tab).");
+        ImGui::TextColored({0.69f, .61f, .96f, 1.f}, "%s", l.active ? "3DS mode is on (GAME tab)." : "In 3DS mode (GAME tab).");
         ImGui::PopTextWrapPos();
         Note(what);
         ImGui::Spacing();
@@ -2464,26 +1636,17 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 });
                 // The game reads the language when it starts: in the launcher only, as in the emulator-based 1.x
                 row("Language");
-                if (g_release == LM_JAPAN) {   // (the game file's release: the launcher's CheckGame, dump.h)
-                    Note("Japanese: the Japanese release has no other.");
-                } else {
-                    // the game file's release's languages (the North American game has three of the five)
-                    std::array<const char*, Languages.size()> names{};
-                    std::array<int, Languages.size()> values{};
-                    int count = 0, language = 0;
-                    for (const Language& entry : Languages) {
-                        if (g_release != LM_EUROPE && !entry.usa) continue;
-                        if (entry.value == p.language) language = count;
-                        names[count] = entry.name;
-                        values[count++] = entry.value;
-                    }
-                    if (ImGui::Combo("##language", &language, names.data(), count) && language < count) {
-                        p.language = values[language];
-                        player_changed = true;
-                    }
-                    Note(g_release == LM_EUROPE ? "The game's text."
-                                                 : "The game's text. German and Italian are the European release's.");
+                std::array<const char*, Languages.size()> names{};
+                int language = 0;
+                for (std::size_t i = 0; i < Languages.size(); ++i) {
+                    names[i] = Languages[i].name;
+                    if (Languages[i].value == p.language) language = static_cast<int>(i);
                 }
+                if (ImGui::Combo("##language", &language, names.data(), static_cast<int>(names.size()))) {
+                    p.language = Languages[static_cast<std::size_t>(language)].value;
+                    player_changed = true;
+                }
+                Note("The game's text.");
             }
             row("Volume");
             emulator_changed |= ImGui::SliderInt("##volume", &e.volume, 0, 100, "%d%%");
@@ -2491,7 +1654,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             // polterscreen: Discord Rich Presence (runtime/lm/discord.cpp), on and off at once
             row("Discord Rich Presence");
             player_changed |= OnOff("##discord", &p.discord_presence);
-            Note("Your Discord profile shows that you're playing and where you are: Hyrule, a dungeon, the file select. "
+            Note("Your Discord profile shows that you're playing and where you are in the mansion. "
                  "It needs the Discord app open on this computer.");
 #endif
             if (!l.active) {   // (the launcher's is under Play, and its Save sync under Saves)
@@ -2584,16 +1747,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             end_tab_item();
         }
-        if (tab_item("Co-op", 1)) {
-            player_changed |= DrawCoopTab(p, l, label_width, scale, default_focus);
-            end_tab_item();
-        }
-        if (tab_item("Display", 2)) {
+        if (tab_item("Display", 1)) {
             original_note("It shows the 3DS's 5:3 view: widescreen, ultrawide, Fill 16:10 and 4:3 mode wait until it's "
                           "off.");
             if (e.deck_preset) {
-                // msr2ds measured on a Steam Deck OLED (2026-11-03, Samus Returns): 3x, the Deck's own 720p, left 40% of
-                // the GPU spare at 60 FPS; Super Mario 3D Land on a Deck is not measured yet.
                 const bool in_use = e.resolution == 3 && e.vsync && p.frame_rate == 60;
                 if (ImGui::Button("Steam Deck: 3x resolution, 60 FPS, V-Sync", {-FLT_MIN, 0.f})) {
                     e.resolution = 3;
@@ -2630,7 +1787,6 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     }
                     if (e.performance_options) {
                         e.fsr = p.custom_fsr;
-                        p.wide_culling = p.custom_wide_culling;
                         e.power_saving = p.custom_power_saving;
                     }
                     p.frame_rate = p.custom_frame_rate;
@@ -2697,7 +1853,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     player_changed = true;
                     p.widescreen = p.widescreen || p.ultrawide;
                 }
-                Note("In play, a window wider than 16:9 shows more of the level. It needs Widescreen "
+                Note("In play, a window wider than 16:9 shows more of the room. It needs Widescreen "
                      "(16:9), which it turns on.");
                 // #38: the same below 16:9, down to 16:10
                 row("Fill 16:10 screens");
@@ -2706,21 +1862,21 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                     p.widescreen = p.widescreen || p.fill_16_10;
                 }
                 Note("In play, a window taller than 16:9, down to 16:10 (Steam Deck, most laptops, a Mac in "
-                     "fullscreen), shows more of the level above and below instead of bars. It needs Widescreen "
+                     "fullscreen), shows more of the room above and below instead of bars. It needs Widescreen "
                      "(16:9), which it turns on.");
             }
             ImGui::EndDisabled();
             if (e.ultrawide_option) {
                 row("4:3 mode");
                 player_changed |= OnOff("##aspect43", &p.aspect_4_3);
-                Note("A 4:3 view: the 3DS's width with a quarter more of the level above and below. It fills a 4:3 "
+                Note("A 4:3 view: the 3DS's width with a quarter more of the room above and below. It fills a 4:3 "
                      "screen, with bars at the sides of a wider one. Widescreen, ultrawide and Fill 16:10 wait while "
                      "it's on.");
             }
             row("Camera zoom");
             player_changed |= ImGui::SliderFloat("##zoom", &p.camera_zoom, CameraZoomMin, CameraZoomMax, "%.2f");
-            Note("In play, below 1 the camera pulls back and shows more of the world around Link; above 1 it comes "
-                 "closer. 1 is the 3DS's own view. Menus, the title and the file select keep the game's framing.");
+            Note("In play, below 1 the camera sees more of the room around Luigi; above 1 it comes closer. 1 is the game's "
+                 "own view. Cutscenes, the title and the menus keep the game's framing.");
             ImGui::EndDisabled();
             if (e.hdr_option) {
                 row("HDR");
@@ -2858,8 +2014,8 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 p.frame_rate = choices[rate];
                 player_changed = true;
             }
-            Note("Above 60, pictures are made between the game's frames: experimental (some effects and moving "
-                 "pieces may flicker or jump).");
+            Note("The game runs at 30 frames a second. Above that, the pictures between two of its frames are made from both: "
+                 "the game plays just as it does at 30.");
             row("V-Sync");
             emulator_changed |= OnOff("##vsync", &e.vsync);
             row("Show FPS");
@@ -2874,15 +2030,6 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 Note("While the game waits (for the next frame, for the graphics), it sleeps instead of checking in a "
                      "loop: more of a slow processor for the game, and on a handheld or laptop more power for the "
                      "graphics. On by default with 4 processor threads or fewer.");
-                // checked lightens the load, as the row above: the setting kept is wide_culling, its opposite
-                row("Draw only the 3DS's view");
-                bool only_3ds = !p.wide_culling;
-                if (OnOff("##only3ds", &only_3ds)) {
-                    p.wide_culling = !only_3ds;
-                    player_changed = true;
-                }
-                Note("With widescreen or ultrawide, the game draws only what the 3DS's own screen would show, so "
-                     "the ground, enemies and objects at the sides appear as they come within it: fewer draws.");
                 row("Texture pack size");
                 static constexpr std::array<const char*, 3> sizes{"Full", "Half (a quarter of the memory)",
                                                                   "Quarter (a sixteenth)"};
@@ -2926,74 +2073,72 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             end_tab_item();
         }
-        if (tab_item("HUD", 3)) {
+        if (tab_item("HUD", 2)) {
             original_note("The HUD and the menus are the game's own, on the touch screen: these rows are for the single "
                           "screen, and wait until it's off.");
             ImGui::BeginDisabled(original);
             row("Show the HUD");
             player_changed |= OnOff("##showhud", &p.show_hud);
             if (!original) default_focus();
-            Note("The hearts, the energy gauge, the rupees, the action prompt (A: Pick up, Throw...) and the counters "
-                 "that come up in play. Off: the picture alone; dialogs and the game's messages still show.");
-            Section("WHERE THE HUD GOES");
-            player_changed |= HudGrid(p.hud_place);
-            Note("Pick a piece, then the place it goes; Hidden leaves it out. Pieces in one place stack from the view's "
-                 "edge. The lower right is the action prompt's (A: Pick up, Throw...). The counters are the counts the "
-                 "game brings up for a moment (the rupees rolling as they change, and the like).");
-            if (ImGui::Button("Default places##hudplaces")) {
-                p.hud_place = PlayerSettings{}.hud_place;
-                player_changed = true;
-            }
-            row("Hearts and energy size");
-            player_changed |= ImGui::SliderFloat("##heartssize", &p.hearts_size, .5f, 1.f, "%.2f");
-            Note("Smaller toward their place's edge (1: as the game draws them; 0.7 by default).");
+            Note("Luigi's health, the element in the Poltergust, the Boo Radar and the money you find. Off: the picture alone; "
+                 "messages and menus still show.");
+            row("HUD size");
+            player_changed |= ImGui::SliderFloat("##hudsize", &p.hud_size, .5f, 1.25f, "%.2f");
             if (e.ultrawide_option) {
                 row("HUD within 16:9");
                 player_changed |= OnOff("##hud169", &p.hud_within_16_9);
-                Note("In a view wider than 16:9 (21:9, 32:9), the hearts, the energy gauge, the rupees and the rest of "
-                     "the HUD keep to the corners of its middle 16:9 instead of the window's. Off by default: they "
-                     "spread out to the window's corners.");
+                Note("In a view wider than 16:9 (21:9, 32:9), the HUD and the map keep to the corners of its middle 16:9 "
+                     "instead of the window's.");
             }
-            row("Touch-screen menus' size");
-            player_changed |= ImGui::SliderFloat("##panel", &p.panel_scale, .5f, 1.f, "%.2f");
-            Note("The file select, the pause menu and the game's other menus and notices, which the 3DS shows on its "
-                 "touch screen, are drawn in the middle of the view: their height there.");
-            row("Behind the menus");
-            player_changed |= ImGui::SliderFloat("##backdrop", &p.menu_backdrop, 0.f, 1.f, "%.2f");
-            Note("How much the picture behind the file select's menus is darkened, and how dark the card under the "
-                 "title's \"Press A\" is. Menus in play leave the game behind them as it is.");
+            Section("THE MANSION'S MAP");
+            row("In play");
+            static constexpr std::array<const char*, 4> places{"Off", "Upper left", "Upper right", "Lower left"};
+            int place = std::clamp(p.map_place + 1, 0, 3);
+            if (ImGui::Combo("##mapplace", &place, places.data(), static_cast<int>(places.size()))) {
+                p.map_place = place - 1;
+                player_changed = true;
+            }
+            Note("The Game Boy Horror's map of the floor you are on, small in a corner of the view. The lower right is the "
+                 "health's.");
+            ImGui::BeginDisabled(p.map_place < 0);
+            row("Size");
+            player_changed |= ImGui::SliderFloat("##mapsize", &p.map_size, .5f, 1.5f, "%.2f");
+            row("Opacity");
+            player_changed |= ImGui::SliderFloat("##mapopacity", &p.map_opacity, .3f, 1.f, "%.2f");
+            ImGui::EndDisabled();
+            Section("THE GAME BOY HORROR");
+            row("Its size");
+            player_changed |= ImGui::SliderFloat("##panel", &p.panel_scale, .6f, 1.f, "%.2f");
+            Note("Opened over the view: the treasures you have, the map and the Ghost Guide.");
+            row("Behind it");
+            player_changed |= ImGui::SliderFloat("##backdrop", &p.menu_backdrop, 0.f, .9f, "%.2f");
+            Note("How much the game behind is darkened while it is open.");
             ImGui::EndDisabled();
             end_tab_item();
         }
-        if (tab_item("Controls", 4)) {
-            DrawControls(scale, label_width, default_focus);
+        if (tab_item("Controls", 3)) {
+            player_changed |= DrawControls(p, scale, label_width, default_focus);
             end_tab_item();
         }
-        if (tab_item("Mods", 5)) {
-            player_changed |= DrawTunics(p, label_width, default_focus);
-            DrawRandomizer(label_width);
-            Section("GAME MODS");
-            DrawGameMods([] {});
+        if (tab_item("Mods", 4)) {
+            DrawGameMods(default_focus);
             end_tab_item();
         }
-        if (tab_item("Textures", 6)) {
+        if (tab_item("Textures", 5)) {
             DrawTexturePacks(label_width, default_focus);
             end_tab_item();
         }
-        if (tab_item("Cheats", 7)) {
-            row("Invincible");
-            player_changed |= OnOff("##invincible", &p.invincible);
+        if (tab_item("Cheats", 6)) {
+            row("Infinite health");
+            player_changed |= OnOff("##health", &p.infinite_health);
             default_focus();
-            Note("Link takes no damage: no hit, fall or trap takes a heart.");
-            row("Infinite energy");
-            player_changed |= OnOff("##energy", &p.infinite_energy);
-            Note("The purple gauge stays where it is: items, Merge and dashing use none of it.");
-            row("Max rupees");
-            player_changed |= OnOff("##rupees", &p.max_rupees);
-            Note("Your rupees are kept at 9999: what you spend comes back at once. Your save keeps the count.");
+            Note("Luigi loses no health.");
+            row("Infinite elements");
+            player_changed |= OnOff("##element", &p.infinite_element);
+            Note("The fire, water or ice in the Poltergust 3000 never runs out.");
             end_tab_item();
         }
-        if (l.report_tab && tab_item("Report", 8)) {
+        if (l.report_tab && tab_item("Report", 7)) {
             if (fresh) {
                 Act(OverlayAction::Kind::LauncherReportLogs);   // (the logs as they are now)
                 report_logs_pending = l.report_logs.empty();     // (the game's menu reads them when the tab first opens)
@@ -3007,7 +2152,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     {   // the footer: a fading rule, then the controls
         const ImVec2 at = ImGui::GetCursorScreenPos();
         Theme::Rule(ImGui::GetWindowDrawList(), at.x, at.x + ImGui::GetContentRegionAvail().x, at.y,
-                    Theme::Fade(Theme::Cyan, .45f * ease));
+                    Theme::Fade(Theme::Accent, .45f * ease));
         ImGui::Dummy({0.f, 1.f});
     }
     {   // the controls along the footer, fitted to the panel's width: narrower gaps, then smaller (a PlayStation pad's
@@ -3038,13 +2183,12 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     if (VideoPresetOf(p, e) < 0 &&
         (!p.custom_video || p.custom_resolution != e.resolution || p.custom_aniso != e.aniso ||
          p.custom_fsr != e.fsr || p.custom_frame_rate != p.frame_rate ||
-         p.custom_wide_culling != p.wide_culling || p.custom_power_saving != e.power_saving)) {
+         p.custom_power_saving != e.power_saving)) {
         p.custom_video = true;
         p.custom_resolution = e.resolution;
         p.custom_aniso = e.aniso;
         p.custom_fsr = e.fsr;
         p.custom_frame_rate = p.frame_rate;
-        p.custom_wide_culling = p.wide_culling;
         p.custom_power_saving = e.power_saving;
         player_changed = true;
     }
@@ -3057,7 +2201,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     if (player_changed) {
         PlayerChanged(p.widescreen != before.widescreen || p.ultrawide != before.ultrawide || p.fill_16_10 != before.fill_16_10 ||
                       p.aspect_4_3 != before.aspect_4_3 ||
-                      p.panel_scale != before.panel_scale || p.fit_pause != before.fit_pause);
+                      p.panel_scale != before.panel_scale);
         if (p.frame_rate != before.frame_rate) {
             Act(OverlayAction::Kind::FrameRate);
         }
@@ -3086,7 +2230,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     using Code = LauncherSnapshot::Code;
     using Update = LauncherSnapshot::Update;
     const auto& style = ImGui::GetStyle();
-    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{1.f, .82f, .16f, 1.f};
+    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{0.69f, .61f, .96f, 1.f};
     // A newer release (polterscreen's launcher looks when it starts): put in place here, or its page
     if (l.update != Update::None) {
         ImGui::PushTextWrapPos(0.f);
@@ -3161,7 +2305,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     Label("Game file", label_width);
     const float browse = l.can_browse ? ImGui::CalcTextSize("Browse...").x + style.FramePadding.x * 2.f : 0.f;
     ImGui::SetNextItemWidth(l.can_browse ? -(browse + style.ItemSpacing.x) : -FLT_MIN);
-    ImGui::InputTextWithHint("##game", "A Link Between Worlds (USA), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
+    ImGui::InputTextWithHint("##game", "Luigi's Mansion (USA), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
                              game_input.size());
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Act(OverlayAction::Kind::LauncherGame, 0, game_input.data());
@@ -3513,7 +2657,7 @@ void Overlay::DrawSaveSync(const LauncherSnapshot& l, float label_width) {
 void Overlay::DrawReport(const LauncherSnapshot& l, float label_width, const std::function<void()>& default_focus) {
     using Report = LauncherSnapshot::Report;
     const auto& style = ImGui::GetStyle();
-    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{1.f, .82f, .16f, 1.f};
+    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{0.69f, .61f, .96f, 1.f};
     const float half = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) / 2.f;
     const auto wrapped = [](const ImVec4& color, const std::string& text) {
         ImGui::PushTextWrapPos(0.f);
@@ -3558,11 +2702,11 @@ void Overlay::DrawReport(const LauncherSnapshot& l, float label_width, const std
     if (l.report == Report::SigningIn) {
         Section("SIGN IN TO GITHUB");
         Note("Enter this code on GitHub's page, which opened in your browser:");
-        {   // the code, large, in the menu's orange
+        {   // the code, large, in the menu's chosen
             const float px = ImGui::GetFontSize() * 2.2f;
             const ImVec2 at = ImGui::GetCursorScreenPos();
-            Theme::Text(ImGui::GetWindowDrawList(), Theme::title_font, px, {at.x, at.y + px * .6f}, Theme::Orange,
-                        l.report_code.empty() ? "..." : l.report_code.c_str(), px * .12f, Theme::Fade(Theme::Orange, .15f));
+            Theme::Text(ImGui::GetWindowDrawList(), Theme::title_font, px, {at.x, at.y + px * .6f}, Theme::Chosen,
+                        l.report_code.empty() ? "..." : l.report_code.c_str(), px * .12f, Theme::Fade(Theme::Chosen, .15f));
             ImGui::Dummy({0.f, px * 1.25f});
         }
         if (ImGui::Button("Open the page again", {half, 0.f})) {

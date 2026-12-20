@@ -29,13 +29,7 @@ std::string UserFolder();
 std::string GameModFolder();
 std::vector<GameMod> GameMods();
 std::string Describe(const GameMod& mod);
-bool IsRandomizer(const GameMod& mod);
-/// A seed the launcher's randomizer made (its marker file in the mod's folder): its number and the icons that name it,
-/// or empty for any other mod
-inline constexpr const char* SeedMarker = "randomizer-seed.json";
-std::string SeedTitle(const GameMod& mod);
-/// Whether the game chosen plays a mod: on, with files, and not a randomizer seed with another release than the USA one
-/// (its code patch is that game's). Such a seed keeps its place and its switch for when the USA game is back.
+/// Whether the game plays a mod: on, with files
 bool Plays(const GameMod& mod);
 void SetModEnabled(const std::string& name, bool enabled);
 void MoveMod(const std::string& name, int direction);
@@ -49,7 +43,7 @@ void MovePack(const std::string& name, int direction);
 
 /// What a restart would load: compared with Booted() to tell whether a change needs one.
 std::string Pending();
-/// At start-up: the enabled game mods' folders (highest priority first) for the RomFS and the code, Cheats::randomizer,
+/// At start-up: the enabled game mods' folders (highest priority first) for the RomFS and the code,
 /// and the enabled texture packs unless `packs_given` (--texture-pack). Remembers Pending().
 void Boot(bool packs_given);
 const std::vector<std::string>& BootedMods();

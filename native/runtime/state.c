@@ -11,6 +11,8 @@
  * rate and the extras patch follow the current settings. "SAVE" holds the game's saves, put back on load (#111:
  * state_saves.cpp); a state without it (made before) leaves the saves alone. */
 #include "state.h"
+#include "motion.h"
+#include "ir.h"
 #include "gpu.h"
 #include "runtime.h"
 #include "lm/lm.h"
@@ -215,6 +217,8 @@ void lm_state_quick_save(void) {
     memory_save(&s); section(&j->body, "MEM ", &s);
     k_state_save(&s); section(&j->body, "KERN", &s);   /* first to name objects (ks_id) */
     services_state_save(&s); section(&j->body, "SERV", &s);
+    motion_state_save(&s); section(&j->body, "MOTN", &s);
+    ir_state_save(&s); section(&j->body, "IR  ", &s);   /* (its handles, before the objects) */
     gsp_state_save(&s); section(&j->body, "GSP ", &s);
     pica_state_save(&s); section(&j->body, "PICA", &s);
     dsp_state_save(&s); section(&j->body, "DSP ", &s);
@@ -276,6 +280,7 @@ void lm_state_quick_load(void) {
     k_state_load_objects(&objs);
     bad |= k_state_load(&kern);
     services_state_load(&serv);
+    { SRd part; motion_state_load(find_section(data, n, "MOTN", &part) ? NULL : &part); ir_state_load(find_section(data, n, "IR  ", &part) ? NULL : &part); }
     gsp_state_load(&gsp);
     pica_state_load(&pica);
     pica_vk_state_reset();

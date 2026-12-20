@@ -21,11 +21,11 @@ extern DumpFile *g_dump;   /* the game's (main.c): its RomFS for fs.c */
    leave the flag as it was: No-Intro's decrypted European and Japanese ones). 0 when it is an NCCH and was read. */
 int dump_ncch(DumpFile *d, uint8_t header[0x200], uint64_t *ncch_offset, int *plain);
 
-/* The Legend of Zelda: A Link Between Worlds' releases, by the program id an NCCH header gives (0x118) */
-enum { LM_USA, LM_EUROPE, LM_JAPAN, LM_RELEASES };
+/* Luigi's Mansion's releases (the Nintendo 3DS game of 2018), by the program id an NCCH header gives (0x118) */
+enum { LM_USA, LM_RELEASES };
 int dump_release_of(uint64_t program);         /* LM_USA..., -1 for another program */
-const char *dump_release_name(int release);    /* "USA", "Europe", "Japan" ("?" for another) */
-uint64_t dump_release_program(int release);    /* 0x00040000000EC300... */
+const char *dump_release_name(int release);    /* "USA" ("?" for another) */
+uint64_t dump_release_program(int release);    /* 0x00040000001D1900... */
 extern int g_release;                          /* the game's (main.c load_dump; LM_USA until then) */
 
 void dump_sha256(const void *data, size_t size, uint8_t out[32]);

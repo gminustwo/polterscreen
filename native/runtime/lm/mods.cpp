@@ -298,8 +298,6 @@ std::vector<GameMod> GameMods() {
 
 std::string Describe(const GameMod& mod) {
     if (mod.path.empty()) return "no mod files found: a mod has romfs, exefs or a code patch";
-    if (const std::string seed = ReadText(P(mod.path) / SeedMarker); !seed.empty())   // (made by the launcher's randomizer)
-        return (g_release == LM_USA ? "a randomizer seed, with its own saves: " : "a randomizer seed, for the USA game only: not played with this one: ") + JsonString(seed, "hash");
     const fs::path folder = P(mod.path);
     const auto has = [&](const char* file) { return Exists(folder / file) || Exists(folder / "exefs" / file); };
     std::vector<std::string> parts;
@@ -317,26 +315,10 @@ std::string Describe(const GameMod& mod) {
     if (parts.empty()) return "changes nothing in the game";
     std::string joined;
     for (const std::string& part : parts) joined += (joined.empty() ? "" : ", ") + part;
-    if (const std::string patcher = ReadText(folder / "patcher.json"); !patcher.empty()) {
-        const std::string seed = JsonString(patcher, "GUI_MSG_NEW_FILE_CREATION");
-        return (seed.empty() ? std::string("Randovania seed") : "Randovania seed " + seed) + ", for a new file: " + joined;
-    }
     return joined;
 }
 
-std::string SeedTitle(const GameMod& mod) {
-    if (mod.path.empty()) return {};
-    const std::string seed = ReadText(P(mod.path) / SeedMarker);
-    return seed.empty() ? std::string() : JsonString(seed, "seed") + ": " + JsonString(seed, "hash");
-}
-
-bool Plays(const GameMod& mod) {
-    return mod.enabled && !mod.path.empty() && (g_release == LM_USA || SeedTitle(mod).empty());
-}
-
-bool IsRandomizer(const GameMod& mod) {
-    return !mod.path.empty() && IsDir(P(mod.path) / "romfs/actors/items/randomizerpowerup");
-}
+bool Plays(const GameMod& mod) { return mod.enabled && !mod.path.empty(); }
 
 void SetModEnabled(const std::string& name, bool enabled) {
     SetEnabledIn("game_mods", GameMods(), name, enabled);
@@ -456,19 +438,12 @@ static void FinishPendingPack() {
 
 void Boot(bool packs_given) {
     FinishPendingPack();
-    bool randomizer = false;
     booted_mods.clear();
     for (const auto& mod : GameMods()) {
-        if (!Plays(mod)) {
-            if (mod.enabled && !mod.path.empty())
-                std::fprintf(stderr, "lm: game mod %s left out: a randomizer seed, for the USA game only\n", LmHideHome(mod.path).c_str());
-            continue;
-        }
+        if (!Plays(mod)) continue;
         std::fprintf(stderr, "lm: game mod %s\n", LmHideHome(mod.path).c_str());
         booted_mods.push_back(mod.path);
-        randomizer |= IsRandomizer(mod);
     }
-    LM::Cheats::randomizer = randomizer;
     if (!packs_given) {
         for (const auto& pack : TexturePacks()) {
             if (pack.enabled) lm_textures_add_pack(pack.path.c_str());

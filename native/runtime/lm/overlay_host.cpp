@@ -18,7 +18,6 @@
 #include "ini.h"
 #include "dump.h"   // (g_release)
 #include "mods.h"
-#include "randomizer_host.h"
 #include "lm.h"
 #include "lm/frame_rate.h"
 #include "lm/overlay.h"
@@ -46,12 +45,10 @@ void input_binding_text(int c, char* buf, size_t n);
 void input_bind_key(int c, int sym);
 void input_bind_pad(int c, int button);
 void input_release_all(void);
-void input_set_right_stick_dpad(int on);
 int lm_rumble_level(void);              // rumble_glue.cpp
 void lm_set_rumble_level(int level);
 int lm_rumble_heartbeat(void);
 void lm_set_rumble_heartbeat(int on);
-int input_right_stick_dpad(void);
 void video_set_fullscreen(int on);
 void video_set_display(const char* name);
 int video_display_count(void);
@@ -128,8 +125,6 @@ void RefreshControls() {
     s.capturing = capturing >= 0 ? capturing : combo_capturing >= 0 ? ComboRow + combo_capturing : -1;
     s.combo_until = combo_until;
     s.controller_connected = video_pad_connected() != 0;
-    s.right_stick_option = true;
-    s.right_stick_dpad = input_right_stick_dpad() != 0;
     s.face_option = true;
     for (int i = 0; i < 4; ++i) s.face[static_cast<std::size_t>(i)] = input_pad_control(SDL_CONTROLLER_BUTTON_A + i);
     s.trigger_option = true;
@@ -148,8 +143,6 @@ void SaveControls() {
         file.SetNumber("native_controls", key + "_key", input_key_binds()[c]);
         file.SetNumber("native_controls", key + "_pad", input_pad_binds()[c]);
     }
-    file.SetBool("native_controls", "right_stick_dpad", input_right_stick_dpad() != 0);
-    file.SetBool("native_controls", "face_layout", true);   // the face buttons as the Controls tab sets them (0.1.0za); LoadControls
     file.SetBool("native_controls", "face_auto", input_face_auto() != 0);   // ...or the default ones, by the pad in use (#29)
     file.SetNumber("native_controls", "trigger_press", input_trigger_press());
     file.SetNumber("native_controls", "stick_deadzone", input_stick_deadzone());
@@ -157,13 +150,11 @@ void SaveControls() {
     file.SetBool("native_controls", "rumble_heartbeat", lm_rumble_heartbeat() != 0);
     file.SetNumber("native_controls", "quick_save_combo", input_combo(COMBO_SAVE));
     file.SetNumber("native_controls", "quick_load_combo", input_combo(COMBO_LOAD));
-    file.SetBool("native_controls", "triggers_bound", true);   // the triggers are bindings (2.0.3); LoadControls
     if (!file.Save()) std::fprintf(stderr, "lm: could not save the controls\n");
 }
 
 void LoadControls() {
     const LmIni::File file(lm_settings_file());
-    input_set_right_stick_dpad(file.Bool("native_controls", "right_stick_dpad", input_right_stick_dpad() != 0));
     input_set_trigger_press(static_cast<int>(file.Number("native_controls", "trigger_press", input_trigger_press())));
     input_set_stick_deadzone(static_cast<int>(file.Number("native_controls", "stick_deadzone", input_stick_deadzone())));
     lm_set_rumble_level(static_cast<int>(file.Number("native_controls", "rumble", lm_rumble_level())));
@@ -183,17 +174,6 @@ void LoadControls() {
             input_pad_binds()[c] = static_cast<int>(file.Number("native_controls", key + "_pad", input_pad_binds()[c]));
         }
     }
-    // Until the playtest build 0.1.0z the game's menus chose with a pad's bottom button whatever A and B did in play, and A was on its right
-    // button by default (as on the 3DS) unless the Nintendo menu layout was on: a file of then that kept that default
-    // (A right, B bottom) and the menus' layout gets the face buttons' new default, Cross / A choosing and acting
-    // alike (the user: "that seems inconsistent"); one with the Nintendo menu layout, or other faces, keeps its own
-    if (!file.Bool("native_controls", "face_layout", false) && !file.Bool("native_controls", "menu_confirm_right", false)) {
-        const int* pad = input_pad_binds();
-        if (pad[C_A] == SDL_CONTROLLER_BUTTON_B && pad[C_B] == SDL_CONTROLLER_BUTTON_A) {
-            input_face_default();
-            std::fprintf(stderr, "[settings] the face buttons: the game's A now on the bottom one, as in menus (0.1.0za)\n");
-        }
-    }
     // The default face buttons follow the pad in use (#29: input.c face_auto). A file from before that says nothing of it:
     // the ones on their defaults do, any others are the player's own
     {
@@ -202,13 +182,6 @@ void LoadControls() {
         const bool automatic = file.Bool("native_controls", "face_auto", by_default);
         if (automatic && pad[C_A] == SDL_CONTROLLER_BUTTON_B && pad[C_B] == SDL_CONTROLLER_BUTTON_A) std::swap(pad[C_A], pad[C_B]);   // (saved with a Nintendo pad in use)
         input_set_face_auto(automatic);
-    }
-    // Before 2.0.3 the triggers were always ZL and ZR's, beside any button bound to them (a pad binding of -1, the
-    // default, meant the trigger alone): such a file gets the triggers as ZL and ZR's buttons where those have none
-    if (!file.Bool("native_controls", "triggers_bound", false)) {
-        int* pad = input_pad_binds();
-        if (pad[C_ZL] < 0) pad[C_ZL] = PAD_TRIGGER_LEFT;
-        if (pad[C_ZR] < 0) pad[C_ZR] = PAD_TRIGGER_RIGHT;
     }
 }
 
@@ -229,44 +202,10 @@ LM::ModsSnapshot ScanMods() {
     s.dumped = lm_textures_dumped();
     s.dump_folder = NativeMods::TextureDumpFolder();
     s.restart_needed = !launcher_mode && NativeMods::Pending() != NativeMods::Booted();
-    char note[256];
-    s.fps60_option = lm_fps60_option();   // AlonBorodAHub's 60 FPS patch (launcher.cpp)
-    s.fps60_installed = lm_fps60_installed() != 0;
-    s.fps60_state = lm_fps60_state(note, sizeof note);
-    s.fps60_note = note;
     return s;
 }
 
 void RefreshMods();
-
-/// Each frame: the randomizer's part of the MODS tab where it changed (launcher.cpp), and the mod list with it
-void PollRandomizer() {
-    static unsigned seen = 0;
-    static int release = -1;   // (the game file's: another one chosen, the randomizer comes or goes)
-    const unsigned now = lm_randomizer_changes();
-    if (now == seen && release == g_release) return;
-    const bool list = seen != 0;
-    if (release >= 0 && release != g_release) RefreshMods();   // (what the list says of the seeds)
-    release = g_release;
-    seen = now;
-    LM::Randomizer::Snapshot s;
-    if (lm_randomizer_snapshot(s) && list) RefreshMods();   // (a seed more, or another one played)
-    O().SetRandomizer(s);
-}
-
-/// Each frame: the 60 FPS patch's install as it goes, and the mod list again once it is there
-void PollFps60() {
-    static int state = -1;
-    static std::string note;
-    char now_note[256];
-    const int now = lm_fps60_state(now_note, sizeof now_note);
-    if (now == state && note == now_note) return;
-    const bool installed = now == 2 && state != 2 && state != -1;
-    state = now;
-    note = now_note;
-    if (installed) RefreshMods();
-    else O().SetFps60(state, note, lm_fps60_installed() != 0);
-}
 
 std::atomic<unsigned> mods_generation{0};   // raised by each RefreshMods: a background scan begun before it is stale
 
@@ -689,16 +628,6 @@ extern "C" void lm_overlay_fullscreen(int on) {   // F11 or Alt+Enter
     O().SetEmulatorSettings(emulator);
 }
 
-/// The bottom screen's panel this frame (x, y, w, h in drawable pixels), or NULL when there is none: the control hints
-/// go beside it.
-extern "C" void lm_overlay_panel(const float* panel) {
-    namespace P = LM::Presentation;
-    P::panel_x0 = panel ? static_cast<int>(panel[0]) : 0;
-    P::panel_y0 = panel ? static_cast<int>(panel[1]) : 0;
-    P::panel_x1 = panel ? static_cast<int>(panel[0] + panel[2]) : 0;
-    P::panel_y1 = panel ? static_cast<int>(panel[1] + panel[3]) : 0;
-}
-
 /// An SDL event: 1 when the overlay took it (any input while it shows, or a key or button for a binding).
 /// sx, sy: drawable pixels per window coordinate.
 extern "C" int lm_overlay_event(const SDL_Event* e, float sx, float sy) {
@@ -844,13 +773,12 @@ extern "C" void lm_overlay_frame(void) {
     constexpr bool ask = true;
     static int keyboard = 0;
 #else
-    const bool ask = g_release == LM_JAPAN;
+    constexpr bool ask = false;
     static int keyboard = -1;
 #endif
     if (ask) {
         // the on-screen keyboard while a text field is typed in (the REPORT tab's): Android shows it only when asked,
-        // where desktop systems take typed text all the time. With the Japanese game there too: an input method left on
-        // would take play's keys (W, A, S, D) for kana and show its window over the game
+        // where desktop systems take typed text all the time
         if (const int typing = O().Typing() ? 1 : 0; typing != keyboard) {
             keyboard = typing;
             composing = false;
@@ -954,7 +882,6 @@ extern "C" void lm_overlay_frame(void) {
         case Kind::LauncherImportConfirm:
         case Kind::LauncherImportCancel:
         case Kind::LauncherSavesFolder:
-        case Kind::LauncherCoopCopy:
         case Kind::LauncherGpuDriver:
         case Kind::LauncherGpuDriverInstall:
         case Kind::LauncherImportCode:
@@ -1010,11 +937,6 @@ extern "C" void lm_overlay_frame(void) {
             break;
         case Kind::KeyboardLayout:
             input_default_keys();
-            SaveControls();
-            RefreshControls();
-            break;
-        case Kind::RightStickDpad:
-            input_set_right_stick_dpad(action.value);
             SaveControls();
             RefreshControls();
             break;
@@ -1076,27 +998,7 @@ extern "C" void lm_overlay_frame(void) {
         case Kind::ModsFolder:
             NativeMods::OpenFolder(NativeMods::TexturePackFolder());
             break;
-        case Kind::Fps60Install:
-            lm_fps60_install();
-            break;
-        case Kind::RandomizerOptions:
-            lm_randomizer_options(action.text);
-            break;
-        case Kind::RandomizerMake:
-            lm_randomizer_make(action.text);
-            break;
-        case Kind::RandomizerCancel:
-            lm_randomizer_cancel();
-            break;
-        case Kind::RandomizerUse:
-            lm_randomizer_use(action.text);
-            break;
-        case Kind::RandomizerPage:
-            lm_randomizer_page();
-            break;
         }
     }
-    PollFps60();
-    PollRandomizer();
     PollModsScan();
 }

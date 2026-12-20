@@ -169,7 +169,7 @@ inline const std::vector<float>& LetterStrokes(char c) {
 /// The control reminders' names (native runtime): the key bound to a game button and the pad
 /// button bound to it, by control (A, B, X, Y, L, R, ZL, ZR, Start, Select), and a pad's own
 /// buttons by role (`PadRole`). nullptr: the 3DS names.
-enum Control : u32 { CA, CB, CX, CY, CL, CR, CZL, CZR, CStart, CSelect, CGear = 18 };   // (CGear: input.c's C_GEAR, after the circle pad)
+enum Control : u32 { CA, CB, CX, CY, CL, CR, CZL, CZR, CStart, CSelect, CGbh = 18 };   // (CGbh: input.c's C_GBH, after the circle pad)
 /// PadChoose and PadCancel: the buttons that choose and go back in the game's menus (Polterscreen: those bound to
 /// its A and B, as in play); PadMenuChoose and PadMenuCancel: in the port's settings menu (the bottom and right ones, the
 /// right and bottom ones on a Nintendo pad, whatever the bindings).
@@ -443,7 +443,7 @@ inline std::string Rename(std::string_view text, u32 mapping) {
 }
 
 /// A control reminder's keys for the device in use. `text` names the game's buttons as {A}, {B},
-/// {X}, {Y}, {L}, {R}, {ZL}, {ZR}, {Start}, {Select}, {Gear} and the port's own controls as {Touch} (touch
+/// {X}, {Y}, {L}, {R}, {ZL}, {ZR}, {Start}, {Select}, {Gbh} (the Game Boy Horror) and the port's own controls as {Touch} (touch
 /// mode), {Stick} (the circle pad), {Move} (moving in touch mode), {Tap} and {Leave} (touch mode's
 /// finger and exit), {Beams} and {Morph} (the triggers' taps), {Choose} and {Back} (the menu's),
 /// {Tabs} and {Close}. Unknown (the emulator-based build): the 3DS names and both devices' keys,
@@ -462,7 +462,7 @@ inline std::string Keys(std::string_view text) {
                 return board ? keys(c) : pad(c);
             }
         }
-        if (t == "Gear") return unknown ? std::string("LT / N") : std::string(board ? keys(CGear) : pad(CGear));
+        if (t == "Gbh") return unknown ? std::string("Back / M") : std::string(board ? keys(CGbh) : pad(CGbh));
         if (unknown) {
             if (t == "Touch") return "L3 / Tab";
             if (t == "Stick") return "Circle Pad";

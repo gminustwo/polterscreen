@@ -31,7 +31,6 @@
 #ifdef LM_HAVE_PNG
 #include <png.h>
 #endif
-extern "C" void lm_font_sheet_outline(std::uint64_t hash, std::uint8_t* rgba, std::size_t pixels);   // font_glyphs.cpp
 
 namespace {
 
@@ -486,7 +485,6 @@ void Worker() {
         guard.unlock();
         Image decoded;
         const bool ok = DecodePng(path, decoded);
-        if (ok) lm_font_sheet_outline(key, decoded.rgba.data(), std::size_t{decoded.w} * decoded.h);   // (font_glyphs.cpp: the font's outline)
         if (ok && detail_halvings) {
             u32 min_w, min_h;
             OriginalSize(path, min_w, min_h);
@@ -646,7 +644,7 @@ extern "C" void lm_textures_set_dump(int on) {
     if (const fs::path config = dump_dir / "pack.json"; !fs::exists(config, ec)) {
         std::ofstream file(config, std::ios::binary);
         file << "{\n    \"author\": \"Polterscreen\",\n    \"version\": \"1.0.0\",\n"
-                "    \"description\": \"Textures dumped from The Legend of Zelda: A Link Between Worlds\",\n    \"options\": {\n"
+                "    \"description\": \"Textures dumped from Luigi's Mansion\",\n    \"options\": {\n"
              << "        \"flip_png_files\": " << (flip_png ? "true" : "false") << ",\n"
              << "        \"use_new_hash\": " << (use_new_hash ? "true" : "false") << "\n    }\n}\n";
     }
@@ -718,8 +716,9 @@ extern "C" void lm_textures_set_stager(void* (*make)(const uint8_t*, uint32_t, u
 }
 
 extern "C" int lm_texture_take(uint64_t key, int want_staged, void** staged, const uint8_t** rgba, uint32_t* w, uint32_t* h) {
-    std::lock_guard<std::mutex> guard(lock);
     *staged = nullptr;
+    if (const int own = lm_glyph_take(key, rgba, w, h)) return own;   // (the buttons' pictures: lm/glyphs.cpp)
+    std::lock_guard<std::mutex> guard(lock);
     const auto it = images.find(key);
     if (it == images.end()) return -1;
     Image& image = it->second;

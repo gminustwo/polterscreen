@@ -1,4 +1,4 @@
-/* polterscreen: The Legend of Zelda: A Link Between Worlds without an emulator, built as msr2ds (Metroid: Samus Returns) is.
+/* polterscreen: Luigi's Mansion (Nintendo 3DS) without an emulator, built as msr2ds (Metroid: Samus Returns) is.
  * The game's ARM code runs from the module the launcher builds from the player's own dump (tools/lm/recomp,
  * lm_aot.dll / liblm_aot.so); the 3DS kernel, services, GPU and DSP are this runtime (from Woohoo! Flight School).
  *
@@ -31,6 +31,8 @@
 #include "dump.h"
 #include "release.h"
 #include "input.h"
+#include "motion.h"
+#include "ir.h"
 #include "log.h"
 #include "lm/lm.h"
 #include "recomp_saves/recomp_saves_c.h"
@@ -140,9 +142,9 @@ static int load_dump(const char *path) {
     if (dump_ncch(f, h, &ncch, &plain)) { fprintf(stderr, "native: %s is not a 3DS game dump, or cannot be read\n", path); dump_close(f); return -1; }
     if (!plain) { fprintf(stderr, "native: the dump is encrypted; decrypt it first\n"); dump_close(f); return -1; }
     if (!(h[0x188 + 7] & 4)) fprintf(stderr, "native: the dump is decrypted, though its NCCH header still says it is encrypted (its ExHeader matches the header's hash)\n");
-    {   /* which release: USA, Europe or Japan (dump.h) */
+    {   /* which release (dump.h) */
         const int r = dump_release_of(le64(h + 0x118));
-        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not The Legend of Zelda: A Link Between Worlds\n", (unsigned long long)le64(h + 0x118));
+        if (r < 0) fprintf(stderr, "native: warning: program %016llx is not Luigi's Mansion\n", (unsigned long long)le64(h + 0x118));
         else g_release = r;
     }
     uint8_t ex[0x800];
@@ -220,19 +222,18 @@ bad:
 
 static int exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 
-/* 60 (the game's own), 90, 120 or 144 FPS. A Link Between Worlds advances by a fixed step a frame and draws 60 frames a
-   second, one each 60 Hz VBlank (2026-12-08: each frame one top-screen transfer per eye and one of the touch screen's).
-   The VBlank stays at 60 Hz (main()'s loop); at 60 each frame shows as it is, and above it the pictures
-   between are made by frame interpolation (frame_interp.c, from Super Mario 3D Land's 30), at the rate of the loop's
-   ticks. Returns the rate. */
+/* 30 (the game's own), 60, 90, 120 or 144 FPS. Luigi's Mansion steps its ghosts, physics and animations once a frame and draws
+   30 frames a second, one every other 60 Hz VBlank. The VBlank stays at 60 Hz (main()'s loop, which ticks at 60 or the rate
+   above it); at 30 each frame shows for two, and above that the pictures between are made by frame interpolation
+   (frame_interp.c) at the loop's ticks. Returns the loop's rate. */
+#define GAME_FPS 30
 static int power_saving;
 static unsigned fi_asked, fi_missed, fi_missed_begun, fi_missed_behind;   /* frame interpolation's pictures asked for and not made in time (the stats) */
 static int set_frame_rate(int fps) {
-    fps = fps > 60 ? fps : 60;   /* (A Link Between Worlds draws 60 frames a second, one a VBlank) */
     static int interp = -1; if (interp < 0) interp = getenv("PWR_NO_INTERP") == NULL;   /* PWR_NO_INTERP=1: no pictures between */
-    fi_set_enabled(interp && fps > 60);
-    fprintf(stderr, "native: %d FPS (the game's own 60%s)\n", fps, fps > 60 ? (interp ? ", the pictures between interpolated" : ", no interpolation: each frame shown longer") : "");
-    return fps;
+    fi_set_enabled(interp && fps > GAME_FPS);
+    fprintf(stderr, "native: %d FPS (the game's own 30%s)\n", fps, fps > GAME_FPS ? (interp ? ", the pictures between interpolated" : ", no interpolation: each frame shown longer") : "");
+    return fps > 60 ? fps : 60;
 }
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
@@ -283,10 +284,11 @@ static double next_tick(double next, int fps) {
 
 
 /* the settings overlay: the frame rate while playing, Restart (LM_EXIT_RESTART: the launcher starts it again) and Quit */
-static volatile int g_fps = 60, g_exit = -1;
-static int fps_choice(int fps) { return fps >= 144 ? 144 : fps >= 120 ? 120 : fps >= 90 ? 90 : 60; }   /* (60: the game's own) */
+static volatile int g_fps = 60, g_exit = -1;   /* (the loop's rate) */
+static int g_shown_fps = 60;                    /* the rate chosen: GAME_FPS, or 60 and more with the pictures between */
+static int fps_choice(int fps) { return fps >= 144 ? 144 : fps >= 120 ? 120 : fps >= 90 ? 90 : fps >= 60 ? 60 : GAME_FPS; }
 void main_set_frame_rate(int fps) {
-    fps = fps_choice(fps);
+    g_shown_fps = fps = fps_choice(fps);
     g_fps = set_frame_rate(fps);
     video_set_fps(g_fps);
 }
@@ -296,7 +298,7 @@ static int power_saving_default(void) { return k_cpu_threads() <= 4; }
 void main_set_power_saving(int on) {
     power_saving = on != 0;
     k_set_power_saving(power_saving);
-    g_fps = set_frame_rate(g_fps);
+    g_fps = set_frame_rate(g_shown_fps);
 }
 void main_exit(int code) { g_exit = code; }
 
@@ -1015,10 +1017,6 @@ int main(int argc, char **argv) {
         module = module_path;
     }
     if (!settings) settings = exists("user/lm/settings.ini") ? "user/lm/settings.ini" : "../lm/settings.ini";
-    {   /* online co-op's own save, with the player's setting (lm/coop_share.cpp) */
-        extern void lm_coop_save_start(const char *settings);
-        lm_coop_save_start(settings);
-    }
     if (!getenv("PWR_SAVE_DIR")) {
         snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
         putenv(save_path);
@@ -1046,17 +1044,16 @@ int main(int argc, char **argv) {
         static char entries[4096]; const char *slash = strrchr(settings, '/'), *bslash = strrchr(settings, '\\');
         if (bslash && (!slash || bslash > slash)) slash = bslash;
         snprintf(entries, sizeof entries, "%.*srecomp-jit-entries-%s-native.txt", slash ? (int)(slash - settings + 1) : 0, settings,
-                 g_release == LM_EUROPE ? "europe" : g_release == LM_JAPAN ? "japan" : "core");
+                 "core");
         rt_set_entries_file(entries);
     }
     if (!fps) fps = lm_settings_frame_rate();
-    fps = fps_choice(fps);
+    g_shown_fps = fps = fps_choice(fps);
     if (rt_mem_init()) { fprintf(stderr, "native: cannot reserve guest address space\n"); return 1; }
     if (load_dump(dump)) return 1;
     fps = g_fps = set_frame_rate(fps);
     video_set_fps(fps);
     { extern uint32_t g_k_limiter_lr; g_k_limiter_lr = 0; }   /* the frame limiter's svcSleepThread return address (the load line): not found yet in this game */
-    lm_apply_patches();
     if (!exists(module)) { fprintf(stderr, "native: no recompiled code at %s: build it in the launcher (Native code)\n", module); return 1; }
 #ifdef __ANDROID__
     module = lm_android_module(module);   /* to the app's private folder, where Android loads code from */
@@ -1065,20 +1062,13 @@ int main(int argc, char **argv) {
 #ifdef __SWITCH__
     lm_nx_memory_line("the native code loaded");
 #endif
-    lm_patches_module_loaded();
     if (g_code_orig) {   /* a game mod changed the code: the functions it changed run on the interpreter */
         rt_code_changed(g_code_base, g_code_orig, g_code_orig_size, g_code_mod, g_code_mod_size);
         free(g_code_orig); free(g_code_mod); g_code_orig = g_code_mod = NULL;
     }
     lm_textures_start();
     { extern void gsp_hook_enqueue(void); gsp_hook_enqueue(); }
-    { extern void lm_gx_trace_install(void); lm_gx_trace_install(); }   /* PWR_LM_GXQ_TRACE (lm/gx_trace.cpp) */
-    { extern void lm_hooklog_install(void); lm_hooklog_install(); }   /* PWR_LM_HOOKLOG (lm/gx_trace.cpp) */
-    { extern void lm_snd_trace_install(void); lm_snd_trace_install(); }   /* PWR_LM_SNDTRACE (lm/gx_trace.cpp) */
-    { extern void lm_sm3dl_cheats_install(void); lm_sm3dl_cheats_install(); }   /* the CHEATS tab's (lm/screen.cpp) */
-    { extern void lm_sound_fixes_install(void); lm_sound_fixes_install(); }   /* streams kept whole (lm/sound_fixes.cpp) */
-    { extern void lm_sm3dl_fixes_install(void); lm_sm3dl_fixes_install(); }   /* a job request queued twice mended (lm/screen.cpp) */
-    { extern void lm_vsync_test_install(void); lm_vsync_test_install(); }   /* PWR_LM_VSYNC (lm/gx_trace.cpp) */   /* command lists copied as the game queues them (gsp.c) */
+    lm_game_install();   /* the port's hooks in the game's code (lm/game.cpp) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
     lm_overlay_start(video_fullscreen(), video_resolution(), video_vsync(), g_mute ? 0 : volume, video_aniso(), video_filter_fsr(),
@@ -1093,7 +1083,7 @@ int main(int argc, char **argv) {
 #ifdef LM_DRM_LEASE
     second_display_start();
 #endif
-    settings_line(fps);
+    settings_line(g_shown_fps);
     fprintf(stderr, "native: boot (input=%s, audio=%s)\n", g_input_none ? "none" : "default", g_mute ? "muted" : "on");
 
     recomp_saves_before_boot();   /* save sync's look at the server done (a few seconds at most): the save is the game's now */
@@ -1118,58 +1108,36 @@ int main(int argc, char **argv) {
             prev = t;
         }
         fps = g_fps;
-        { extern double g_gsp_frame_period_ms; g_gsp_frame_period_ms = fps <= 30 ? 1000.0 / 30 : 1000.0 / fps; }   /* (gsp.c: frames that missed their VBlank) */
+        { extern double g_gsp_frame_period_ms; g_gsp_frame_period_ms = 1000.0 / GAME_FPS; }   /* (gsp.c: frames that missed their VBlank) */
         extern double g_main_part_max[5]; double pt0 = now_s(), pt1, pt2, pt3, pt4;   /* PWR_HITCH: each part's longest */
         stage_set(STAGE_MAIN, "reading input");
         input_update(); pt1 = now_s();
         extern int video_fast_forward(void);
         const int fast_forward = video_fast_forward();   /* held: the right stick's click, G (video.c) */
         stage_set(STAGE_MAIN, "giving the game its VBlank");
-        {   /* 30 FPS: the game's VBlank on every other tick (30 Hz) while it keeps up. Its frame limit (33 ms) runs a little
-               short of two 60 Hz VBlanks, so with each tick's VBlank it ran at 30.3 FPS and caught up with a 50 ms frame
-               every 50 frames (1.65 s), a stutter; at 30 Hz each frame is two ticks, 30.0 FPS. A computer that cannot keep
-               up (more than one late frame in half a second) gets every tick again, which let it run faster then (19.8
-               FPS against 17.7 at 30 Hz, overloaded on one processor thread, 2026-11-06); after a second at 30 it goes
-               back. PWR_VBLANK60=1: every tick always (A/B). */
-            extern unsigned g_gsp_top_swaps;
-            static int off = -1, keeping_up = 1, good, told; static unsigned tick, window, swaps;
-            if (off < 0) off = getenv("PWR_VBLANK60") != NULL;
+        {   /* the game's VBlank, at 60 Hz whatever the loop's rate (it takes two of them a frame) */
             int deliver = 1;
             static double vb_acc;   /* above 60 FPS the loop ticks faster than 60 Hz: the game's VBlank at 60 Hz still */
             if (fast_forward) vb_acc = 0;   /* (fast-forward: a VBlank every tick, the ticks 3 times as often: below) */
             else if (fps > 60) { vb_acc += 60.0 / fps; deliver = vb_acc >= 1.0; if (deliver) vb_acc -= 1.0; }
             else vb_acc = 0;
-            if (0 && fps <= 30 && !off) {   /* (Samus Returns' 30 Hz VBlank: this game takes two VBlanks a frame at 60 Hz) */
-                if (++window >= 30) {   /* 0.5 s: 15 game frames when it keeps up */
-                    const unsigned n = g_gsp_top_swaps - swaps; swaps = g_gsp_top_swaps; window = 0;
-                    if (keeping_up && n <= 13) {
-                        keeping_up = 0; good = 0;
-                        if (told++ < 20) fprintf(stderr, "native: 30 FPS behind (%u frames in 0.5 s): VBlank each tick\n", n);
-                    } else if (!keeping_up) {
-                        good = n >= 15 ? good + 1 : 0;
-                        if (good >= 2) { keeping_up = 1; if (told < 20) fprintf(stderr, "native: 30 FPS kept up: VBlank every other tick\n"); }
-                    }
-                }
-                deliver = !keeping_up || (tick++ & 1) == 0;
-            } else { window = 0; swaps = g_gsp_top_swaps; keeping_up = 1; }
             if (deliver) {   /* its tick and the time to the next one for the game's frame timer (kernel.c, #73) */
                 extern void k_vblank_mark(uint64_t period_ns, uint64_t late_ns);
                 const double step = 1.0 / 60.0;
                 const double late = now_s() - next;
                 k_vblank_mark((uint64_t)(step * 1e9), late > 0 ? (uint64_t)(late * 1e9) : 0);
                 if (late > 0 && late < 0.25) g_main_tick_late_ns += (uint64_t)(late * 1e9);   /* (gsp.c: frames that missed their VBlank) */
+                motion_update(step);   /* the gyroscope and the accelerometer (motion.c) */
                 gsp_vblank();
             }
         }
+        ir_tick(now_s());   /* the Circle Pad Pro's reports (ir.c) */
         pt2 = now_s();
         stage_set(STAGE_MAIN, "applying the cheats and the camera");
-        lm_cheats_frame(now_s());   /* Samus Returns' cheats and the extras' patches (lm/cheats.cpp) */
-        { extern void lm_font_glyphs_frame(void); lm_font_glyphs_frame(); }   /* the pad's symbols in the game's text (lm/font_glyphs.cpp) */
-        { extern void lm_rumble_frame(void); lm_rumble_frame(); }             /* the controller's rumble (lm/rumble_glue.cpp) */
+        lm_cheats_frame(now_s());   /* the CHEATS tab's (lm/cheats.cpp) */
+        { extern void lm_rumble_frame(void); lm_rumble_frame(); }             /* the controller's rumble (lm/rumble.cpp) */
         { extern void lm_memscan_tick(void); lm_memscan_tick(); }   /* PWR_LM_MEMSCAN, PWR_LM_POKE: tests (state.c) */
         { extern void lm_watch_tick(void); lm_watch_tick(); }   /* PWR_LM_WATCH: a test (dispatch.cpp) */
-        { extern void lm_coop_tick(void); lm_coop_tick(); }   /* online co-op: what the others are told while Link stands still (lm/coop.cpp) */
-        lm_camera_frame(now_s());   /* the camera zoom: the game's field of view widened for it (lm/camera_fov.cpp) */
         pt3 = now_s();
         if (fi_enabled() && !video_stereo() && !fast_forward) {   /* frame interpolation: the picture for this moment, made by the GX worker
                                                    (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
@@ -1246,7 +1214,7 @@ int main(int argc, char **argv) {
             extern unsigned dsp_underruns(void);
             const unsigned underruns = dsp_underruns(), fails = g_vid_acquire_fail + g_vid_present_fail;
             const double window_fps = (g_gsp_top_swaps - last_swaps) / (t - last_stat);
-            const int dip = (g_gsp_top_swaps && window_fps < fps * 0.9) || g_frame_over[2] || underruns != told_underruns || fails != told_fails;
+            const int dip = (g_gsp_top_swaps && window_fps < GAME_FPS * 0.9) || g_frame_over[2] || underruns != told_underruns || fails != told_fails;
             dip_run = dip ? dip_run + 1 : 0;
             if (g_frame_max_ms > block_max_ms) block_max_ms = g_frame_max_ms;
             for (int i = 0; i < 3; i++) block_over[i] += g_frame_over[i];
@@ -1257,12 +1225,7 @@ int main(int argc, char **argv) {
                     "frame-max=%.1fms over10=%u over20=%u over50=%u (the last %.0f s%s)\n",
                     frames, lists, draws, g_vid_presented, g_vid_acquire_fail, g_vid_present_fail, g_vid_last_err, (g_gsp_top_swaps - block_swaps) / span,
                     block_max_ms, block_over[0], block_over[1], block_over[2], span, dip ? ", a dip in its last 2 s" : "");
-            load_line(span, g_gsp_top_swaps - block_swaps, block_max_ms, fps);
-            {   /* the frames the game, behind, left its touch screen out of (pica.c top_frame_begins) */
-                extern unsigned g_frames_no_touch; static unsigned told;
-                if (g_frames_no_touch != told) fprintf(stderr, "native: behind: the game left its touch screen out of %u of %u frames\n", g_frames_no_touch - told, g_gsp_top_swaps - block_swaps);
-                told = g_frames_no_touch;
-            }
+            load_line(span, g_gsp_top_swaps - block_swaps, block_max_ms, GAME_FPS);
             fi_stats(fi_asked, fi_missed, fi_missed_begun, fi_missed_behind); fi_asked = fi_missed = fi_missed_begun = fi_missed_behind = 0;
             missed_line();
             if (!video_gl()) gx_line(g_gsp_top_swaps - block_swaps);
@@ -1387,7 +1350,6 @@ int main(int argc, char **argv) {
     if (vk_diag_lost_where()) gpu_lost_end(how, 1);   /* (no shutdown: the driver may never let go of it) */
     video_shutdown();
     lm_discord_stop();   /* the Discord presence cleared */
-    { extern void lm_coop_stop(void); lm_coop_stop(); }   /* out of the co-op room, its connections closed */
     lm_report_stop();    /* a bug report under way stopped (lm/launcher.cpp) */
     recomp_saves_finish();   /* save sync: a save not sent yet goes to the server (a few seconds at most, the window closed) */
 #ifndef _WIN32

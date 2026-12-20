@@ -6,20 +6,20 @@
     "inputs": [
         {
             "id": "game",
-            "label": "Your decrypted dump of The Legend of Zelda: A Link Between Worlds, USA, European or Japanese release (.3ds, .cci, .cxi or .zcci)",
+            "label": "Your decrypted dump of Luigi's Mansion (Nintendo 3DS), USA release (.3ds, .cci, .cxi or .zcci)",
             "help": "The game plays from this file, so keep it where it is. Encrypted dumps are refused.",
             "role": "game",
             "formats": [{ "type": "file", "extensions": ["3ds", "cci", "cxi", "zcci", "zcxi"] }]
         }
     ],
     "prepare": {
-        "program": ["polterscreen.exe", "polterscreen.app", "polterscreen-x86_64.AppImage"],
+        "program": ["polterscreen.exe", "polterscreen-x86_64.AppImage"],
         "args": ["--prepare", "--game={input:game}", "--done={data}/polterscreen.prepared"],
         "label": "Building the game's native code from your dump (a few minutes, once; the build tools are about 105 MB)",
         "done": ["{data}/polterscreen.prepared"]
     },
     "start": {
-        "program": ["polterscreen.exe", "polterscreen.app", "polterscreen-x86_64.AppImage"],
+        "program": ["polterscreen.exe", "polterscreen-x86_64.AppImage"],
         "args": ["--direct", "--game={input:game}"]
     },
     "saves": ["{data}/user/native-save/savedata"],
@@ -33,7 +33,7 @@
         {
             "id": "saves",
             "label": "Saves",
-            "help": "The game's saves: SaveCommon.bin and its three files, Save_0.bin to Save_2.bin.",
+            "help": "The game's saves: its three files, GC_S00.bin to GC_S02.bin.",
             "open": "saves"
         },
         {

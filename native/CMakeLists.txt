@@ -1,20 +1,19 @@
-# polterscreen: Super Mario 3D Land on a Woohoo! Flight School-style runtime (no emulator). The game's code is the module
+# polterscreen: Luigi's Mansion (Nintendo 3DS) on a Woohoo! Flight School-style runtime (no emulator). The game's code is the module
 # the launcher builds from the player's dump (tools/lm/recomp/build_module.py); this program contains none of it.
 #   cmake -S native -B build-native -G Ninja && cmake --build build-native
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(lm_native C CXX)
-set(LM_NATIVE_VERSION "0.1.0c")   # the launcher shows it; the native code's module.json records it
+set(LM_NATIVE_VERSION "0.0.1")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
-# as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry: a build
-# folder configured under the project's first name kept that one, and the Windows releases through 0.0.3 asked GitHub for
-# the releases of gminustwo/Polterscreen (404): no update was ever offered there, and the report links led nowhere.
+# as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry, so an
+# older build folder never keeps another.
 set(LM_UPDATE_REPO "gminustwo/polterscreen")
 # Discord Rich Presence (runtime/lm/discord.cpp): the project's application on Discord's developer portal (empty: none),
 # and its server's invite (the Join the Discord buttons of the launcher's GAME tab and the game's menu). Both are plain
 # variables, not cache entries, so a build folder configured before they were set (with "") still gets them.
-set(LM_DISCORD_APP_ID "1581418773766873243")
-set(LM_DISCORD_INVITE "https://discord.gg/BYpJfTREwv")
+set(LM_DISCORD_APP_ID "")
+set(LM_DISCORD_INVITE "")
 # Bug reports from the launcher (launcher.cpp, the bug reports section): the client ID of the project's GitHub App the
 # player signs in to (GitHub's device sign-in; it opens issues on LM_UPDATE_REPO and makes the log's gist). Empty: the
 # REPORT tab opens the repository's bug report form instead.
@@ -186,7 +185,7 @@ lm_shader(pica.frag.11.inc pica.frag vulkan1.1 ${LM_FRAG_DEFS})
 lm_shader(pica_nd.frag.inc pica.frag vulkan1.3 -DNO_FRAG_DEPTH ${LM_FRAG_DEFS})
 lm_shader(pica_nd.frag.11.inc pica.frag vulkan1.1 -DNO_FRAG_DEPTH ${LM_FRAG_DEFS})
 lm_shader(pica_simple.frag.inc pica_simple.frag vulkan1.1)   # PWR_VK_DBG=simplefs (a GPU cost test), for both modes
-foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag lm.vert lm.frag hdr.frag)
+foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag hdr.frag)
   lm_shader(${sh}.inc ${sh} vulkan1.1)
 endforeach()
 
@@ -200,7 +199,7 @@ endif()
 option(LM_OPENGL "OpenGL presentation as well as Vulkan's" ${LM_OPENGL_DEFAULT})
 set(LM_GL_SOURCES "")
 if (LM_OPENGL)
-    foreach(sh present.vert present.frag lm.vert lm.frag fsr_easu.frag fsr_rcas.frag pica.vert pica.frag pica_vs.vert)
+    foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag pica.vert pica.frag pica_vs.vert)
         add_custom_command(OUTPUT ${SHO}/${sh}.glsl.inc
           COMMAND ${CMAKE_COMMAND} -E make_directory ${SHO}
           COMMAND ${CMAKE_COMMAND} -DIN=${SH}/${sh} -DOUT=${SHO}/${sh}.glsl.inc -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/glsl2inc.cmake
@@ -212,12 +211,10 @@ endif()
 
 set(LM_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
-  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
-  runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
+  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/motion.c runtime/ir.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
+  runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c runtime/steam_pads.c runtime/steam_controller.c
-  runtime/lm/settings.cpp runtime/lm/patches.cpp runtime/lm/gx_trace.cpp runtime/lm/sound_fixes.cpp runtime/lm/screen.cpp runtime/lm/font_glyphs.cpp runtime/lm/cheats.cpp runtime/lm/camera_fov.cpp runtime/lm/draw_lists.cpp runtime/lm/glyphs.cpp runtime/lm/rumble_glue.cpp runtime/lm/neighbours.cpp runtime/lm/tunic_colors.cpp
-  runtime/lm/coop.cpp runtime/lm/coop_share.cpp runtime/lm/coop_foes.cpp runtime/lm/coop_objects.cpp runtime/coop_net.cpp runtime/netrelay.cpp
-  third_party/lm-native/rumble.c third_party/lm-native/rumble_hooks.c third_party/lm-native/bch.c third_party/lm-native/texture_size.c
+  runtime/lm/settings.cpp runtime/lm/game.cpp runtime/lm/screen.cpp runtime/lm/ui.cpp runtime/lm/cheats.cpp runtime/lm/camera.cpp runtime/lm/glyphs.cpp runtime/lm/texts.cpp runtime/lm/rumble.cpp
   runtime/lm/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/lm/ini.cpp runtime/lm/user_move.cpp runtime/lm/mods.cpp runtime/lm/patch.cpp runtime/lm/layered_fs.cpp runtime/lm/overlay_host.cpp
   runtime/lm/music.cpp runtime/lm/music_decoders.c
@@ -226,7 +223,7 @@ set(LM_NATIVE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/lm/overlay.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
   ${SHO}/present.vert.inc ${SHO}/present.frag.inc
-  ${SHO}/fsr_easu.frag.inc ${SHO}/fsr_rcas.frag.inc ${SHO}/pica_nd.frag.inc ${SHO}/lm.vert.inc ${SHO}/lm.frag.inc
+  ${SHO}/fsr_easu.frag.inc ${SHO}/fsr_rcas.frag.inc ${SHO}/pica_nd.frag.inc
   ${SHO}/hdr.frag.inc ${SHO}/pica.vert.11.inc ${SHO}/pica_vs.vert.11.inc ${SHO}/pica.frag.11.inc ${SHO}/pica_nd.frag.11.inc ${SHO}/pica_simple.frag.inc
   ${LM_GL_SOURCES})
 if (ANDROID)
@@ -406,22 +403,6 @@ if (PNG_FOUND)
     target_link_libraries(polterscreen PRIVATE PNG::PNG)
 else()
     message(STATUS "polterscreen: no libpng, texture packs are left out")
-endif()
-# Online co-op's rooms (runtime/coop_net.cpp, netrelay.cpp): libdatachannel over Mbed TLS, static, built by
-# tools/build_netdeps.sh into LM_NETDEPS. Without them the program still builds: co-op then joins by address only.
-set(LM_NETDEPS "" CACHE PATH "tools/build_netdeps.sh's prefix: online co-op's room codes (empty: left out)")
-if (LM_NETDEPS AND EXISTS "${LM_NETDEPS}/lib/libdatachannel.a")
-    set_source_files_properties(runtime/netrelay.cpp PROPERTIES COMPILE_DEFINITIONS "NET_WEBRTC;RTC_STATIC"
-                                INCLUDE_DIRECTORIES "${LM_NETDEPS}/include")
-    set(LM_NET_LIBS ${LM_NETDEPS}/lib/libdatachannel.a ${LM_NETDEPS}/lib/libjuice.a ${LM_NETDEPS}/lib/libusrsctp.a
-                      ${LM_NETDEPS}/lib/libmbedtls.a ${LM_NETDEPS}/lib/libmbedx509.a ${LM_NETDEPS}/lib/libmbedcrypto.a)
-    if (WIN32)
-        list(APPEND LM_NET_LIBS ws2_32 iphlpapi bcrypt crypt32)
-    endif()
-    target_link_libraries(polterscreen PRIVATE ${LM_NET_LIBS})
-    message(STATUS "online co-op's room codes: yes (${LM_NETDEPS})")
-else()
-    message(STATUS "online co-op's room codes: no (no LM_NETDEPS: tools/build_netdeps.sh)")
 endif()
 # Linux: the bottom screen on a panel the compositor leases (drm-lease-v1: a dual-screen handheld's second panel in
 # gamescope), runtime/second_display_lease.c and runtime/drm_lease (Azahar's code, GPLv2 or later). Needs wayland-scanner

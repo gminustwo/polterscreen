@@ -32,12 +32,6 @@ static const char present_vert[] =
 static const char present_frag[] =
 #include "present.frag.glsl.inc"
 ;
-static const char lm_vert[] =
-#include "lm.vert.glsl.inc"
-;
-static const char lm_frag[] =
-#include "lm.frag.glsl.inc"
-;
 static const char easu_frag[] =
 #include "fsr_easu.frag.glsl.inc"
 ;
@@ -47,7 +41,6 @@ static const char rcas_frag[] =
 
 typedef struct { GLuint id; int w, h; } Tex;
 typedef struct { float dst[4], src[4]; int mode[4]; float extra[4]; } Push;                  /* present.vert's P */
-typedef struct { float dst[4], src[4], style[4]; int flags[4]; float color[4]; } LmPush;   /* lm.vert's P */
 
 static SDL_Window *win;
 static SDL_GLContext ctx, pica_ctx, compile_ctx;   /* the presenter's (this thread's), the PICA renderer's (the GX worker's), its compiles' */
@@ -57,7 +50,7 @@ void pica_gl_scan_lock(int on);
 int pica_gl_scanout(uint32_t addr, GLuint *tex, uint32_t *w, uint32_t *h, GLsync *done);
 void pica_gl_scan_shown(GLsync shown);
 static GLuint vao, ubo, fbo_draw, fbo_read;
-static GLuint prog_present, prog_lm, prog_easu, prog_rcas;
+static GLuint prog_present, prog_easu, prog_rcas;
 static Tex tex_top, tex_bot, tex_toast, target, fsr_tmp[2], hi_scr[2];
 static GLint ubo_align = 256; static GLintptr ubo_off;
 #define UBO_SIZE (64 * 1024)
@@ -81,17 +74,6 @@ static void tex_upload(const Tex *t, const uint8_t *px) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, px);
 }
-/* The game's atlases (lm_gui_atlas: its sprites and fonts, the compositor's quads with source 3), each uploaded when it is new;
-   NULL until there is one */
-static Tex hud_atlas[LM_ATLAS_COUNT]; static unsigned hud_atlas_ver[LM_ATLAS_COUNT];
-static const Tex *hud_atlas_tex(int a) {
-    const uint8_t *px; uint32_t w, h;
-    const unsigned ver = lm_gui_atlas(a, &px, &w, &h);
-    if (!ver) return NULL;
-    if (ver != hud_atlas_ver[a]) { hud_atlas_ver[a] = ver; tex_size(&hud_atlas[a], (int)w, (int)h); tex_upload(&hud_atlas[a], px); }
-    return hud_atlas[a].id ? &hud_atlas[a] : NULL;
-}
-
 /* draws go into this texture from here (fbo_draw) */
 static void draw_into(const Tex *t) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_draw);
@@ -137,17 +119,6 @@ static const Tex *hi_screen(int i, uint32_t addr, int screen_w) {
     quad_rot(prog_present, &src, (VidRect){ 0, 0, (float)lh, (float)lw, 1 }, (float)lh, (float)lw, lm_fxaa() ? 4 : 0, 0, grade ? g : NULL, 1, grade);
     return &hi_scr[i];
 }
-/* Samus Returns' compositor: one quad of lm_compose's list, sampling the bottom screen (video.c lm_quad) */
-static void lm_quad(const LmQuad *q, const Tex *bottom, float W, float H) {
-    if (q->dst[2] <= 0 || q->dst[3] <= 0) return;
-    LmPush p = { { q->dst[0] / W * 2 - 1, q->dst[1] / H * 2 - 1, (q->dst[0] + q->dst[2]) / W * 2 - 1, (q->dst[1] + q->dst[3]) / H * 2 - 1 },
-                  { q->src[0], q->src[1], q->src[2], q->src[3] }, { q->style[0], q->style[1], q->style[2], q->style[3] },
-                  { q->feather, q->circle, q->turn, 0 }, { q->color[0], q->color[1], q->color[2], q->color[3] } };
-    glBindTexture(GL_TEXTURE_2D, bottom->id);
-    push(&p, sizeof p);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-}
-
 /* FSR: EASU upscale of a screen into fsr_tmp[i] at the output size (integer rectangle), before the target's pass */
 static void fsr_upscale(int i, const Tex *src, VidRect *r) {
     if (!r->on) return;
@@ -157,33 +128,6 @@ static void fsr_upscale(int i, const Tex *src, VidRect *r) {
     draw_into(&fsr_tmp[i]);
     float ex[4] = { r->w, r->h, 0, 0 };
     quad(prog_easu, src, (VidRect){ 0, 0, r->w, r->h, 1 }, r->w, r->h, 0, 0, ex);
-}
-
-/* Samus Returns: copies of the bottom screen for the compositor's quads that show it as it was (video.c bottom_copy) */
-typedef struct { Tex tex; int ok; } BottomCopy;
-static void bottom_copy(BottomCopy *c, const Tex *sb, int x0) {   /* columns x0 on, every row */
-    if (tex_size(&c->tex, sb->w, sb->h)) c->ok = 0;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_read);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sb->id, 0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_draw);
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c->tex.id, 0);
-    glBlitFramebuffer(x0, 0, sb->w, sb->h, x0, 0, sb->w, sb->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    c->ok = 1;
-}
-static const Tex *bottom_kept(const BottomCopy *c, const Tex *sb) { return c->ok && c->tex.w == sb->w && c->tex.h == sb->h ? &c->tex : sb; }
-/* R held (missiles): the HUD's beam slots as they were before (video.c beam_slots) */
-static BottomCopy beam_copy;
-static const Tex *beam_slots(const Tex *sb) {
-    if (lm_beams_held()) return bottom_kept(&beam_copy, sb);
-    bottom_copy(&beam_copy, sb, sb->w * 250 / BOT_W);
-    return sb;
-}
-/* The menus' panel: the bottom screen as it last read as a menu (video.c menu_panel) */
-static BottomCopy menu_copy;
-static const Tex *menu_panel(const Tex *sb) {
-    if (!lm_menu_live()) return bottom_kept(&menu_copy, sb);
-    bottom_copy(&menu_copy, sb, 0);
-    return sb;
 }
 
 static void APIENTRY gl_debug(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *message, const void *user) {
@@ -265,8 +209,7 @@ int vgl_init(SDL_Window *window, char *err, size_t err_size) {
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &ubo_align); if (ubo_align < 16) ubo_align = 16;
     const char *h330 = "#version 330 core";
     prog_present = program("present", h330, present_vert, present_frag);
-    prog_lm = program("lm", h330, lm_vert, lm_frag);
-    if (!prog_present || !prog_lm) { snprintf(err, err_size, "OpenGL shaders failed (see the log)"); return -1; }
+    if (!prog_present) { snprintf(err, err_size, "OpenGL shaders failed (see the log)"); return -1; }
     if (lm_gl_version() >= 40) {   /* FSR: textureGather, bitfieldExtract (4.00); packHalf2x16 (4.20) only in its unused half paths */
         const char *h400 = lm_gl_version() >= 42 || lm_gl_has("GL_ARB_shading_language_packing")
             ? "#version 400 core\n#extension GL_ARB_shading_language_packing : enable"
@@ -335,10 +278,6 @@ void vgl_frame(const VglFrame *f) {
         if (ht) st = ht;
         if (hb) sb = hb;
     }
-    const Tex *sbeams = f->mf && f->mf->count ? beam_slots(sb) : sb;   /* R held: the beam slots before it */
-    const Tex *smenu = f->mf && f->mf->count ? menu_panel(sb) : sb;    /* the menu as last seen */
-    const Tex *satlas[LM_ATLAS_COUNT];   /* the game's atlases (its sprites and fonts) */
-    for (int a = 0; a < LM_ATLAS_COUNT; a++) satlas[a] = f->mf && f->mf->count ? hud_atlas_tex(a) : NULL;
     VidRect rt = f->rt, rb = f->rb;
     /* the screens' passes: alpha comes from the source (the screens write 1), color blends by it, as video.c's pipelines */
     glDisable(GL_BLEND);
@@ -359,16 +298,6 @@ void vgl_frame(const VglFrame *f) {
         float g[4]; const int grade = lm_grade(g), fx = lm_fxaa();
         quad_rot(prog_present, st, rt, W, H, st == &tex_top && fx ? 4 : m, 0, g, 0, grade && st == &tex_top);
         quad_rot(prog_present, sb, rb, W, H, sb == &tex_bot && fx ? 4 : m, 0, g, 0, grade && sb == &tex_bot);
-    }
-    if (f->mf && f->mf->count) {
-        glUseProgram(prog_lm);
-        for (int i = 0; i < f->mf->count; i++) {
-            const int source = f->mf->quads[i].source;
-            const int a = f->mf->quads[i].atlas;
-            const Tex *atlas = source == 3 && a >= 0 && a < LM_ATLAS_COUNT ? satlas[a] : NULL;
-            if (source == 3 && !atlas) continue;
-            lm_quad(&f->mf->quads[i], source == 1 ? sbeams : source == 2 ? smenu : source == 3 ? atlas : sb, W, H);
-        }
     }
     if (f->toast_show && tex_toast.id)   /* the layout label, top center (pixel for pixel) */
         quad(prog_present, &tex_toast, (VidRect){ floorf((W - (float)tex_toast.w) / 2), fmaxf(12.f, ceilf(lm_overlay_fps_bottom()) + 6.f), (float)tex_toast.w, (float)tex_toast.h, 1 }, W, H, 0, 1, NULL);
@@ -441,10 +370,9 @@ void vgl_shutdown(void) {
 #ifdef __SWITCH__
     /* the launcher's window closed, and the game opens its own in this same program (main.c): nothing of the last
        contexts' is kept */
-    vao = ubo = fbo_draw = fbo_read = prog_present = prog_lm = prog_easu = prog_rcas = 0;
+    vao = ubo = fbo_draw = fbo_read = prog_present = prog_easu = prog_rcas = 0;
     Tex *const all[] = { &tex_top, &tex_bot, &tex_toast, &target, &fsr_tmp[0], &fsr_tmp[1], &hi_scr[0], &hi_scr[1] };
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) *all[i] = (Tex){ 0 };
-    memset(hud_atlas, 0, sizeof hud_atlas); memset(hud_atlas_ver, 0, sizeof hud_atlas_ver);
     ubo_align = 256; ubo_off = 0; pica_bound = compile_bound = 0; egl_display = NULL; win = NULL;
 #endif
 }
