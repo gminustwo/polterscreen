@@ -913,6 +913,80 @@ void Overlay::DrawPrompt(float width, float height) {
     }
 }
 
+/// The launcher's backdrop, in shapes of its own: a clouded night sky with a moon, the mansion on its hill with lights that come and
+/// go behind its windows, bare trees, and a flashlight's beam searching the ground; now and then, lightning.
+static void DrawMansion(ImDrawList* draw, ImVec2 d, float t) {
+    const float u = d.y / 100.f, cx = d.x * .5f;   // (a hundredth of the height)
+    const float strike = std::fmod(t, 17.f), flash = strike < .12f ? .55f : strike > .22f && strike < .5f ? .4f * (1.f - (strike - .22f) / .28f) : 0.f;
+    const auto mix = [&](int r, int g, int b) {
+        const float k = flash;
+        return IM_COL32(static_cast<int>(r + (190 - r) * k), static_cast<int>(g + (200 - g) * k), static_cast<int>(b + (225 - b) * k), 255);
+    };
+    draw->AddRectFilledMultiColor({0.f, 0.f}, d, mix(10, 22, 46), mix(16, 24, 52), mix(34, 92, 92), mix(26, 78, 84));
+    const ImVec2 moon{cx + d.x * .27f, 22.f * u};
+    for (int i = 8; i >= 1; --i) draw->AddCircleFilled(moon, 8.f * u + static_cast<float>(i * i) * .42f * u, IM_COL32(190, 225, 200, 7), 64);
+    draw->AddCircleFilled(moon, 8.f * u, IM_COL32(236, 240, 205, 255), 64);
+    draw->AddCircleFilled({moon.x - 2.6f * u, moon.y + 1.6f * u}, 1.5f * u, IM_COL32(214, 220, 184, 255), 32);
+    draw->AddCircleFilled({moon.x + 2.2f * u, moon.y - 2.4f * u}, 1.1f * u, IM_COL32(218, 224, 188, 255), 32);
+    for (int k = 0; k < 7; k++) {   // clouds drifting over it
+        const float speed = .010f + .004f * static_cast<float>(k % 3), x = std::fmod(.17f * static_cast<float>(k) + t * speed, 1.35f) - .18f, y = 12.f + static_cast<float>(k * 37 % 29);
+        for (int j = 0; j < 5; j++)
+            draw->AddCircleFilled({x * d.x + (static_cast<float>(j) - 2.f) * 6.5f * u, (y + static_cast<float>(j % 2) * 1.8f) * u}, (5.5f - std::fabs(static_cast<float>(j) - 2.f) * 1.2f) * u, IM_COL32(30, 44, 74, 40), 40);
+    }
+    const ImU32 dark = mix(11, 14, 28), darker = mix(7, 9, 20);
+    draw->AddEllipseFilled({cx, 104.f * u}, {d.x * .72f + 40.f * u, 30.f * u}, dark, 0.f, 96);   // the hill
+    const float base = 80.f * u, hx = 1.75f * u, hy = 1.12f * u;   // (the house: wider than the menu's panel before it)
+    const auto quad = [&](float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, ImU32 c) {
+        const ImVec2 q[4] = {{cx + x0 * hx, base - y0 * hy}, {cx + x1 * hx, base - y1 * hy}, {cx + x2 * hx, base - y2 * hy}, {cx + x3 * hx, base - y3 * hy}};
+        draw->AddConvexPolyFilled(q, 4, c);
+    };
+    // the house: two wings, the middle, steep roofs leaning a little, towers
+    quad(-46, 0, -46, 24, -18, 26, -18, 0, darker);   quad(18, 0, 18, 26, 46, 24, 46, 0, darker);
+    quad(-50, 23, -41, 36, -20, 38, -14, 25, darker); quad(14, 25, 20, 38, 41, 36, 50, 23, darker);
+    quad(-20, 0, -20, 34, 20, 34, 20, 0, darker);     quad(-25, 33, -12, 50, 12, 50, 25, 33, darker);
+    quad(-6, 46, -6, 58, 6, 58, 6, 46, darker);       draw->AddTriangleFilled({cx - 9 * hx, base - 57 * hy}, {cx + 1.5f * hx, base - 70 * hy}, {cx + 9 * hx, base - 57 * hy}, darker);
+    for (const float s : {-1.f, 1.f}) {
+        quad(s * 34 - 4, 30, s * 34 - 4, 44, s * 34 + 4, 44, s * 34 + 4, 30, darker);
+        draw->AddTriangleFilled({cx + (s * 34 - 6) * hx, base - 43 * hy}, {cx + (s * 35) * hx, base - 58 * hy}, {cx + (s * 34 + 6) * hx, base - 43 * hy}, darker);
+    }
+    struct Window { float x, y, w, h; };
+    static constexpr Window windows[] = {{-38, 13, 4, 6}, {-28, 13, 4, 6}, {-38, 3, 4, 6}, {-28, 3, 4, 6}, {38, 13, 4, 6}, {28, 13, 4, 6}, {38, 3, 4, 6}, {28, 3, 4, 6},
+                                         {-12, 20, 5, 8}, {0, 20, 5, 8}, {12, 20, 5, 8}, {-12, 5, 5, 8}, {12, 5, 5, 8}, {0, 38, 5, 6}, {0, 50, 4, 5}, {-34, 36, 3, 4}, {34, 36, 3, 4}};
+    int n = 0;
+    for (const Window& w : windows) {
+        const float f = static_cast<float>(n++), glow = std::clamp(.5f + .9f * std::sin(t * (.21f + .037f * std::fmod(f * 7.f, 5.f)) + f * 2.4f), 0.f, 1.f) * (.88f + .12f * std::sin(t * 9.f + f * 5.f));
+        const ImVec2 a{cx + w.x * hx - w.w * .62f * u, base - (w.y + w.h) * hy}, b{cx + w.x * hx + w.w * .62f * u, base - w.y * hy};
+        draw->AddRectFilled(a, b, IM_COL32(26, 32, 50, 255), w.w * .5f * u, ImDrawFlags_RoundCornersTop);
+        if (glow > .02f) {
+            draw->AddRectFilled({a.x - u, a.y - u}, {b.x + u, b.y + u}, IM_COL32(250, 200, 90, static_cast<int>(26 * glow)), w.w * .6f * u, ImDrawFlags_RoundCornersTop);
+            draw->AddRectFilled(a, b, IM_COL32(250, 206, 104, static_cast<int>(220 * glow)), w.w * .5f * u, ImDrawFlags_RoundCornersTop);
+        }
+        draw->AddLine({(a.x + b.x) * .5f, a.y}, {(a.x + b.x) * .5f, b.y}, darker, .5f * u);
+        draw->AddLine({a.x, (a.y + b.y) * .5f}, {b.x, (a.y + b.y) * .5f}, darker, .5f * u);
+    }
+    draw->AddRectFilled({cx - 4 * u, base - 11 * u}, {cx + 4 * u, base}, IM_COL32(40, 30, 40, 255), 4 * u, ImDrawFlags_RoundCornersTop);   // the door
+    const auto tree = [&](float x, float h, float lean) {
+        const std::function<void(ImVec2, float, float, float, int)> branch = [&](ImVec2 p, float a, float len, float w, int depth) {
+            const ImVec2 q{p.x + std::cos(a) * len, p.y - std::sin(a) * len};
+            draw->AddLine(p, q, mix(5, 7, 15), std::max(1.f, w));
+            if (depth) { branch(q, a + .55f, len * .68f, w * .62f, depth - 1); branch(q, a - .42f, len * .74f, w * .62f, depth - 1); }
+        };
+        branch({x, 101.f * u}, 1.571f + lean + .012f * std::sin(t * .7f + x), h * u, 2.6f * u, 5);
+    };
+    tree(d.x * .06f, 22.f, -.08f); tree(d.x * .95f, 24.f, .1f); tree(d.x * .17f, 15.f, .12f); tree(d.x * .85f, 14.f, -.14f);
+    {   // the flashlight, from below the view
+        const float a = 1.571f + .5f * std::sin(t * .23f), spread = .16f, len = 95.f * u;
+        const ImVec2 from{cx + d.x * .1f * std::sin(t * .11f), d.y + 8.f * u};
+        for (int i = 0; i < 4; i++) {
+            const float k = spread * (1.f - .2f * static_cast<float>(i));
+            const ImVec2 q[3] = {from, {from.x + std::cos(a + k) * len, from.y - std::sin(a + k) * len}, {from.x + std::cos(a - k) * len, from.y - std::sin(a - k) * len}};
+            const int start = draw->VtxBuffer.Size;
+            draw->AddTriangleFilled(q[0], q[1], q[2], IM_COL32(255, 244, 170, 20));
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, from, {from.x + std::cos(a) * len, from.y - std::sin(a) * len}, IM_COL32(255, 246, 190, 255), IM_COL32(120, 170, 160, 255));
+        }
+    }
+}
+
 /// A text field chosen with the pad's choosing button starts typing (ImGui types only on the pad's top face button: the
 /// Steam Deck's keyboard never came up)
 static void ChooseToType() {
@@ -1390,38 +1464,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     const float rise = static_cast<float>(std::clamp((Now() - opened_at) / .18, 0.0, 1.0));
     const float ease = rise * rise * (3.f - 2.f * rise);
     ImDrawList* back = ImGui::GetBackgroundDrawList();
-    if (l.active) {   // the launcher, no game behind it: the two worlds, Hyrule's green and Lorule's dusk, either side of
-                      // a fissure that glows gold, faint Triforces drifting up across both
-        const ImVec2 d = io.DisplaySize;
-        const float t = static_cast<float>(Now());
-        const float sway = std::sin(t * .35f) * .015f * d.x;
-        const ImVec2 crack_top{d.x * .56f + sway, 0.f}, crack_bottom{d.x * .44f - sway, d.y};
-        back->AddRectFilledMultiColor({0.f, 0.f}, {d.x * .62f, d.y}, IM_COL32(70, 128, 62, 255), IM_COL32(58, 112, 56, 255),
-                                      IM_COL32(22, 58, 32, 255), IM_COL32(26, 62, 34, 255));
-        {   // Lorule: the right of the fissure
-            const ImVec2 q[4] = {crack_top, {d.x, 0.f}, d, crack_bottom};
-            const int start = back->VtxBuffer.Size;
-            back->AddConvexPolyFilled(q, 4, IM_COL32(255, 255, 255, 255));
-            ImGui::ShadeVertsLinearColorGradientKeepAlpha(back, start, back->VtxBuffer.Size, {0.f, 0.f}, {0.f, d.y},
-                                                          IM_COL32(84, 44, 86, 255), IM_COL32(30, 12, 34, 255));
-        }
-        for (int i = 4; i >= 1; --i)   // the fissure's glow, then the fissure
-            back->AddLine(crack_top, crack_bottom, IM_COL32(244, 206, 110, 14 * (5 - i)), d.y * .006f * static_cast<float>(i) * 2.f);
-        back->AddLine(crack_top, crack_bottom, IM_COL32(255, 228, 150, 200), std::max(1.f, d.y * .0025f));
-        static constexpr float tris[7][4] = {   // across (share of the screen), size, speed up, phase
-            {.10f, .07f, .012f, .10f}, {.27f, .05f, .018f, .60f}, {.40f, .09f, .009f, .35f}, {.63f, .06f, .015f, .85f},
-            {.78f, .08f, .011f, .20f}, {.90f, .05f, .017f, .50f}, {.52f, .04f, .021f, .70f}};
-        for (const auto& c : tris) {   // a Triforce: three triangles, rising and turning a little
-            const float s = c[1] * d.y, y = d.y + 2.f * s - std::fmod(c[3] + t * c[2], 1.f) * (d.y + 4.f * s), x = c[0] * d.x;
-            const float h = s * .866f, a = std::sin(t * .5f + c[3] * 6.f) * .15f, ca = std::cos(a), sa = std::sin(a);
-            const auto at = [&](float px, float py) { return ImVec2{x + px * ca - py * sa, y + px * sa + py * ca}; };
-            const ImU32 col = IM_COL32(250, 216, 120, 34);
-            back->AddTriangleFilled(at(0.f, -h), at(-s * .25f, -h * .5f), at(s * .25f, -h * .5f), col);
-            back->AddTriangleFilled(at(-s * .25f, -h * .5f), at(-s * .5f, 0.f), at(0.f, 0.f), col);
-            back->AddTriangleFilled(at(s * .25f, -h * .5f), at(0.f, 0.f), at(s * .5f, 0.f), col);
-        }
+    if (l.active) {   // the launcher, no game behind it: the mansion on its hill at night
+        DrawMansion(back, io.DisplaySize, static_cast<float>(Now()));
     } else {
-        back->AddRectFilled({0.f, 0.f}, io.DisplaySize, IM_COL32(12, 6, 2, static_cast<int>(120.f * ease)));
+        back->AddRectFilled({0.f, 0.f}, io.DisplaySize, IM_COL32(4, 5, 14, static_cast<int>(130.f * ease)));
     }
 
     const ImVec2 size{780.f * scale, 700.f * scale};   // (the header and the tabs: 60 more than before)
@@ -1433,7 +1479,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    {   // the panel under everything the window draws, then the header: A LINK BETWEEN SCREENS / THE LEGEND OF ZELDA over a fading rule
+    {   // the panel under everything the window draws, then the header: POLTERSCREEN, the game's name, the page, over a fading rule
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 a = ImGui::GetWindowPos(), b{a.x + size.x, a.y + size.y};
         const float cut = 26.f * scale;
@@ -1445,12 +1491,12 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         const ImVec2 pad = ImGui::GetStyle().WindowPadding;
         const float header = 44.f * scale, mid = a.y + pad.y + header * .5f;
         const float title = Theme::Text(draw, Theme::title_font, 27.f * scale, {a.x + pad.x + 6.f * scale, mid},
-                                        Theme::Fade(Theme::Accent, ease), "A LINK BETWEEN SCREENS", 3.f * scale,
+                                        Theme::Fade(Theme::Accent, ease), "POLTERSCREEN", 3.f * scale,
                                         Theme::Fade(Theme::Chosen, .22f * ease));
         const char* page = l.active ? "LAUNCHER" : "SETTINGS";
         const float page_w = Theme::Measure(Theme::title_font, 15.f * scale, page, 3.f * scale);
         {   // the game's name between them, where it fits
-            const char* game = "THE LEGEND OF ZELDA";
+            const char* game = "LUIGI'S MANSION";
             const float x = a.x + pad.x + 6.f * scale + title + 14.f * scale;
             if (x + Theme::Measure(Theme::title_font, 15.f * scale, game, 3.f * scale) + 14.f * scale < b.x - pad.x - page_w)
                 Theme::Text(draw, Theme::title_font, 15.f * scale, {x, mid + 4.f * scale}, Theme::Fade(Theme::TextDim, ease), game, 3.f * scale);
@@ -2259,7 +2305,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     Label("Game file", label_width);
     const float browse = l.can_browse ? ImGui::CalcTextSize("Browse...").x + style.FramePadding.x * 2.f : 0.f;
     ImGui::SetNextItemWidth(l.can_browse ? -(browse + style.ItemSpacing.x) : -FLT_MIN);
-    ImGui::InputTextWithHint("##game", "A Link Between Worlds (USA), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
+    ImGui::InputTextWithHint("##game", "Luigi's Mansion (USA), a decrypted .3ds, .cci, .cxi or .zcci", game_input.data(),
                              game_input.size());
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Act(OverlayAction::Kind::LauncherGame, 0, game_input.data());
