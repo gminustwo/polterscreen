@@ -99,6 +99,7 @@ replaces go to `user/lm/save-backups/` first. Save states are in `user/states/` 
 
 - Most of the mansion has not been played in Polterscreen yet, its bosses and the results screens among it.
 - Co-op with Gooigi needs a second 3DS in the original, and is not available. Neither are amiibo.
+- With OpenGL (graphics without Vulkan 1.3), 60 FPS is the most that keeps up.
 - The save import has not been tried yet.
 
 ## Reporting a problem

@@ -189,8 +189,9 @@ constexpr std::string_view Never[] = {"Lb_Event_B", "Cm_Event_B", "Cm_BlackMask_
 
 bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B"; }
 
+
 // the mansion's map in play: its middle in its view (N_Map_00, y down) and its size there
-constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f;
+constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f, MapScale = .42f;
 
 PlaceOf Place(uint32_t view, std::string_view name) {
     const float big = P::panel_scale.load(std::memory_order_relaxed);
@@ -208,7 +209,7 @@ PlaceOf Place(uint32_t view, std::string_view name) {
     if (st.open) return {true, 0.f, (1.f - st.opened) * 60.f, big, st.opened, false};
     const int corner = P::map_place.load(std::memory_order_relaxed);
     if (name != "Cm_GBHMap_B" || corner == P::MapOff || st.message || st.hud_shown < .02f || !P::show_hud.load(std::memory_order_relaxed)) return {false, 0, 0, 1, 1, false};
-    const float size = .42f * P::map_size.load(std::memory_order_relaxed), margin = 8.f;
+    const float size = MapScale * P::map_size.load(std::memory_order_relaxed), margin = 8.f;
     const float wide = P::hud_within_16_9.load(std::memory_order_relaxed) ? std::min(WideWidth(), 240.f * P::WideAspect) : WideWidth();
     const float x = (wide / 2 - margin - MapW * size / 2) * (corner == P::MapTopRight ? 1.f : -1.f);
     const float y = (120.f - margin - MapH * size / 2) * (corner == P::MapBottomLeft ? 1.f : -1.f);
@@ -230,7 +231,9 @@ void Edges(uint32_t view) {
     };
     corner("N_HUD_02", 1, -1);        // Luigi's health
     corner("N_HUD_03", 1, -1);        // the element in the Poltergust
-    corner("N_GetItem_00", 1, 1);     // the money found
+    corner("N_GetItem_00", 1, 1);     // the money found: below the map where that has the corner
+    if (const uint32_t p = Find(view, "N_GetItem_00"); p && st.gbh && P::map_place.load(std::memory_order_relaxed) == P::MapTopRight)
+        Set(p + Y, Rf(p + Y) - MapH * MapScale * P::map_size.load(std::memory_order_relaxed) - 4.f);
     corner("N_FloorOut_00", -1, 1);   // the floor's and the room's name
     corner("N_LocationOut_00", -1, 1);
     corner("P_TeresaRadar_00", -1, -1);
