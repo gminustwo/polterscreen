@@ -99,6 +99,7 @@ int  lm_panel_touch(float wx, float wy, float ww, float wh, int *tx, int *ty);  
 void lm_texts_frame(void);         /* texts.cpp: the game's words about the 3DS's controls */
 void lm_pad_combo_fired(void);     /* video.c: a save-state combo went off (its buttons do nothing else) */
 /* ---- the buttons' names and icons (glyphs.cpp, font_glyphs.cpp) ---- */
+int  lm_input_keyboard_active(void);   /* ...from the keyboard or the mouse */
 int  lm_input_pad_active(void);    /* the last input came from a gamepad */
 void lm_input_device(int pad, int sdl_type);   /* video.c: the input just used (0 = keyboard/mouse) */
 void lm_input_bindings_changed(void);

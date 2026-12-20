@@ -133,6 +133,7 @@ extern "C" void lm_input_device(int pad, int sdl_type) {
     const u32 dev = Forced() ? Forced() : pad ? DeviceOf(sdl_type) : u32{G::Keyboard};
     if (dev != G::device.load(std::memory_order_relaxed)) Apply(dev);
 }
+extern "C" int lm_input_keyboard_active(void) { return G::device.load(std::memory_order_relaxed) == G::Keyboard; }
 extern "C" int lm_input_pad_active(void) {
     const u32 dev = G::device.load(std::memory_order_relaxed);
     return dev == G::Xbox || dev == G::PlayStation || dev == G::Nintendo;
