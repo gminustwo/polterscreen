@@ -382,7 +382,7 @@ void PlayerSettings::Publish() const {
     FrameRate::target = s.frame_rate;
     Cheats::enabled = (s.infinite_health ? Cheats::InfiniteHealth : 0u) |
                       (s.infinite_element ? Cheats::InfiniteElement : 0u) |
-                      (s.quick_capture ? Cheats::QuickCapture : 0u);
+                      0u;
 }
 
 Overlay::Overlay() {
@@ -2090,9 +2090,6 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             row("Infinite elements");
             player_changed |= OnOff("##element", &p.infinite_element);
             Note("The fire, water or ice in the Poltergust 3000 never runs out.");
-            row("Quick capture");
-            player_changed |= OnOff("##capture", &p.quick_capture);
-            Note("A ghost's heart runs down to nothing at once as you vacuum it.");
             end_tab_item();
         }
         if (l.report_tab && tab_item("Report", 7)) {

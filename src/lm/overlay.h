@@ -63,7 +63,6 @@ struct PlayerSettings {
     // Cheats (lm/cheats.h)
     bool infinite_health = false;
     bool infinite_element = false;
-    bool quick_capture = false;
     int language = 1; ///< One of Languages
     bool discord_presence = true; ///< runtime/lm/discord.cpp
     bool original_3ds = false;    ///< 3DS mode, from the game's next start

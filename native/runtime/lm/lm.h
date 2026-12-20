@@ -118,6 +118,7 @@ const char *lm_pad_label(int button);   /* a pad button's (or PAD_TRIGGER_*'s) s
 
 /* ---- cheats (cheats.cpp) ---- */
 void lm_cheats_frame(double now);   /* each VBlank */
+void lm_player_frame(void);         /* the game's thread, each frame: the cheats made, the player read for the rumble */
 struct CPU;
 int lm_game_hook(struct CPU *c);
 
