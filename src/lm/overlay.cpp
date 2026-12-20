@@ -829,6 +829,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     const bool building = !launching && pica_vk_preload_progress(&built, &to_build);   // (nothing to press while the shaders are built)
     if (!launching && !building) {
         DrawHint(scale, static_cast<float>(width), static_cast<float>(height));
+        DrawPrompt(static_cast<float>(width), static_cast<float>(height));
     }
     if (!launching) DrawShaderBuild(scale, static_cast<float>(width), static_cast<float>(height));
     if (GetPlayerSettings().show_fps && !launching) {
@@ -861,9 +862,7 @@ void Overlay::DrawHint(float scale, float width, float height) {
         hint_started = -1.0;
         return;
     }
-    // Polterscreen: the title's own "Press A to Start!" is on the touch screen, which is not shown: the hint says it, with
-    // the button of the device in use (ButtonGlyphs::Keys: Enter on the keyboard)
-    const std::string hint = ButtonGlyphs::Keys("Press {Choose} to start        F1 or Back + Start: settings");
+    const std::string hint = "F1 or Back + Start: settings";
     const char* label = hint.c_str();
     const float size = 22.f * scale;
     const ImVec2 text = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, label);
@@ -875,6 +874,41 @@ void Overlay::DrawHint(float scale, float width, float height) {
     draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(240, 238, 255, static_cast<int>(255 * alpha)),
                   label);
     (void)width;
+}
+
+/// The buttons of the Game Boy Horror's open page, down its left side (where the view is wide enough for them), and of a call
+/// under its box: the 3DS's touch buttons have none of their own to show.
+void Overlay::DrawPrompt(float width, float height) {
+    namespace P = Presentation;
+    const int which = P::prompt.load(std::memory_order_relaxed);
+    if (which == P::PromptNone || width <= 0.f || height <= 0.f) return;
+    static const char* const texts[] = {"", "{Gbh}: answer", "{ZL}  {ZR}\npage\n\nD-pad\nfloor\n\n{A}\nzoom in\n\n{B}\nclose",
+                                        "{Stick}\nmove\n\n{A}\nzoom out\n\n{B}\nclose",
+                                        "{ZL}  {ZR}\npage\n\nD-pad\nchoose\n\n{A}\nlook\n\n{B}\nclose", "{B}\nback"};
+    const float aspect = P::view_aspect.load(std::memory_order_relaxed);
+    const float view_h = std::min(height, width / aspect), unit = view_h / 240.f;
+    const float x0 = width / 2 + P::prompt_x.load(std::memory_order_relaxed) * unit, y0 = height / 2 + P::prompt_y.load(std::memory_order_relaxed) * unit;
+    const bool side = which != P::PromptCall;
+    const float size = 8.5f * unit;
+    std::vector<std::string> lines;
+    for (const std::string all = ButtonGlyphs::Keys(texts[which]); const char c : all) {
+        if (lines.empty()) lines.emplace_back();
+        if (c == '\n') lines.emplace_back(); else lines.back() += c;
+    }
+    float widest = 0.f, tall = 0.f;
+    for (const auto& l : lines) { widest = std::max(widest, ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, l.c_str()).x); tall += l.empty() ? size * .55f : size * 1.15f; }
+    if (side && x0 - widest < (width - view_h * aspect) / 2 + 2.f * unit) return;   // (no room beside it)
+    auto* draw = ImGui::GetBackgroundDrawList();
+    float y = side ? y0 - tall / 2 : y0;
+    bool key = true;
+    for (const auto& l : lines) {
+        if (l.empty()) { y += size * .55f; key = true; continue; }
+        const float w = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, l.c_str()).x;
+        const ImVec2 at{side ? x0 - widest / 2 - w / 2 : x0 - w / 2, y};
+        draw->AddText(ImGui::GetFont(), size, {at.x + unit * .6f, at.y + unit * .6f}, IM_COL32(0, 0, 0, 200), l.c_str());
+        draw->AddText(ImGui::GetFont(), size, at, key ? IM_COL32(255, 236, 150, 255) : IM_COL32(236, 234, 250, 235), l.c_str());
+        key = false; y += size * 1.15f;
+    }
 }
 
 /// A text field chosen with the pad's choosing button starts typing (ImGui types only on the pad's top face button: the

@@ -2321,7 +2321,7 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     static const uint32_t obpp[8] = { 4, 3, 2, 2, 2, 4, 4, 4 };
     /* exactly the bytes written: the game's two framebuffers sit back to back, and a larger range (4 bytes per RGB8 pixel
        before) invalidated the one on screen, which then showed at guest resolution for a frame (a visible pop at 2x/3x) */
-    pica_vk_scanout_invalidate(out, out + ow * oh * obpp[(flags >> 12) & 7]);
+    pica_vk_scanout_invalidate(out, out + (flags >> 24 & 1 ? ow >> 1 : ow) * oh * obpp[(flags >> 12) & 7]);
     if (state != 1) return 0;
     /* the per-frame scan-out copies only: tiled RGBA8 -> linear RGB8, no flip/scale (see gsp.c display_transfer), the whole
        target or its first oh memory lines (the bottom screen's: 320 of 400) */
@@ -2334,7 +2334,11 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     const uint32_t ofmt = (flags >> 12) & 7, ifmt = (flags >> 8) & 7;
     static const int target_fmt[8] = { 0, 1, 3, 2, 4, -1, -1, -1 };   /* (a transfer's format -> the PICA color buffer's) */
     static int no565 = -1; if (no565 < 0) no565 = getenv("PWR_VK_NO_565_SCAN") != NULL;   /* (A/B: as before) */
-    if ((ifmt != 0 && !(ifmt == 2 && ofmt == 2 && oh == ih && !no565)) || (ofmt != 1 && !(ofmt == 2 && oh == ih)) || (flags & 0x0300000Bu) || iw != ow || !oh || oh > ih) return 0;
+    if ((ifmt != 0 && !(ifmt == 2 && ofmt == 2 && oh == ih && !no565)) || (ofmt != 1 && !(ofmt == 2 && oh == ih)) || (flags & 0x0200000Bu) || iw < ow || (iw != ow && !(flags & 4)) || !oh || oh > ih) return 0;
+    /* Luigi's Mansion draws its top screen twice as fine across the 240 lines (480 of a 512-wide target) and has the transfer halve
+       it: here the linear filter does, at the internal resolution */
+    const uint32_t from = ow;
+    if (flags >> 24 & 1) ow >>= 1;
     /* the target drawn last at that address that holds those lines: Samus Returns draws its bottom screen as a 240x320
        target at the address of its 240x400 scene (already shown on the top screen) and copies the first 320 of 400 lines.
        Memory line y is image row h - 1 - y (fb_off): the lines are the image's last oh rows. Until 2026-11-02 the bottom
@@ -2377,7 +2381,13 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     vkCmdPipelineBarrier(cb_scan, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);   /* after earlier reads of it (video.c) */
     VkImageCopy ic = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { 0, (int32_t)((src->h - oh) * (uint32_t)cur_scale), 0 },
                        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .extent = { W, H, 1 } };
-    vkCmdCopyImage(cb_scan, src->im.img, VK_IMAGE_LAYOUT_GENERAL, scans[k].im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
+    if (from == ow) vkCmdCopyImage(cb_scan, src->im.img, VK_IMAGE_LAYOUT_GENERAL, scans[k].im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
+    else {
+        const int32_t y0 = (int32_t)((src->h - oh) * (uint32_t)cur_scale);
+        VkImageBlit half = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, y0, 0 }, { (int32_t)(from * (uint32_t)cur_scale), y0 + (int32_t)H, 1 } },
+                             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { (int32_t)W, (int32_t)H, 1 } } };
+        vkCmdBlitImage(cb_scan, src->im.img, VK_IMAGE_LAYOUT_GENERAL, scans[k].im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &half, VK_FILTER_LINEAR);
+    }
     rb_pending[sc] = 0;
     if (oh < ih && ow == 240 && oh == 320) {   /* the bottom screen: also filtered to 1x and read back (pica_vk_bottom_pixels) */
         int ok = rb_img.img != VK_NULL_HANDLE;

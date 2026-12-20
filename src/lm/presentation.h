@@ -48,6 +48,12 @@ inline std::atomic<float> map_opacity{.85f};
 inline std::atomic<float> panel_scale{1.f};
 inline std::atomic<float> menu_backdrop{.5f};
 
+/// The buttons of what is shown, told beside it by the settings overlay (Overlay::DrawPrompt): which, and where (the view's
+/// pixels from its middle, 240 high, y down).
+enum Prompt : int { PromptNone, PromptCall, PromptMap, PromptZoomed, PromptList, PromptDialog };
+inline std::atomic<int> prompt{PromptNone};
+inline std::atomic<float> prompt_x{0.f}, prompt_y{0.f};
+
 // ---- the picture ----
 inline std::atomic<bool> hdr{false};
 inline std::atomic<float> hdr_peak{0.f}, hdr_paper{0.f};   ///< nits, 0: the display's

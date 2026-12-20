@@ -1543,9 +1543,9 @@ static void scans_drop(void) {
 /* gsp.c's DisplayTransfer: what Samus Returns' features need from it, and the scan-out copy (1: the CPU's is not needed) */
 int pica_gl_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim, uint32_t flags) {
     bloom_out_note(out, flags);
-    const uint32_t iw = in_dim & 0xffff, ih = in_dim >> 16, ow = out_dim & 0xffff, oh = out_dim >> 16;
+    const uint32_t iw = in_dim & 0xffff, ih = in_dim >> 16, oh = out_dim >> 16; uint32_t ow = out_dim & 0xffff;
     static const uint32_t obpp[8] = { 4, 3, 2, 2, 2, 4, 4, 4 };
-    pica_gl_scanout_invalidate(out, out + ow * oh * obpp[(flags >> 12) & 7]);
+    pica_gl_scanout_invalidate(out, out + (flags >> 24 & 1 ? ow >> 1 : ow) * oh * obpp[(flags >> 12) & 7]);
     if (!gl_here()) return 0;
     /* tiled RGBA8 -> linear RGB8, no flip or scaling: the whole target or its first oh memory lines (the bottom screen's
        320 of 400), from the target drawn last at that address that holds them */
@@ -1556,7 +1556,11 @@ int pica_gl_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     const uint32_t ofmt = (flags >> 12) & 7, ifmt = (flags >> 8) & 7;
     static const int target_fmt[8] = { 0, 1, 3, 2, 4, -1, -1, -1 };   /* (a transfer's format -> the PICA color buffer's) */
     static int no565 = -1; if (no565 < 0) no565 = getenv("PWR_VK_NO_565_SCAN") != NULL;   /* (A/B: as before) */
-    if ((ifmt != 0 && !(ifmt == 2 && ofmt == 2 && oh == ih && !no565)) || (ofmt != 1 && !(ofmt == 2 && oh == ih)) || (flags & 0x0300000Bu) || iw != ow || !oh || oh > ih) return 0;
+    if ((ifmt != 0 && !(ifmt == 2 && ofmt == 2 && oh == ih && !no565)) || (ofmt != 1 && !(ofmt == 2 && oh == ih)) || (flags & 0x0200000Bu) || iw < ow || (iw != ow && !(flags & 4)) || !oh || oh > ih) return 0;
+    /* Luigi's Mansion draws its top screen twice as fine across the 240 lines (480 of a 512-wide target) and has the transfer halve
+       it: here the linear filter does, at the internal resolution */
+    const uint32_t from = ow;
+    if (flags >> 24 & 1) ow >>= 1;
     Surf *src = NULL;
     for (int i = 0; i < nsurf; i++) {
         Surf *c = &surfs[i];
@@ -1579,7 +1583,7 @@ int pica_gl_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
     }
     if (scan_shown) { glWaitSync(scan_shown, 0, GL_TIMEOUT_IGNORED); glDeleteSync(scan_shown); scan_shown = NULL; }   /* after the presenter's reads */
     const GLint y0 = (GLint)((src->h - oh) * S);   /* memory line y is texture row h - 1 - y: the lines are the last oh rows */
-    blit_color(src->tex, 0, y0, (GLint)W, y0 + (GLint)H, scans[k].tex, 0, 0, (GLint)W, (GLint)H, GL_NEAREST);
+    blit_color(src->tex, 0, y0, (GLint)(from * S), y0 + (GLint)H, scans[k].tex, 0, 0, (GLint)W, (GLint)H, from == ow ? GL_NEAREST : GL_LINEAR);
     if (scans[k].done) glDeleteSync(scans[k].done);
     scans[k].done = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (oh < ih && ow == 240 && oh == 320) {   /* the bottom screen: also filtered to 1x and read back (pica_gl_bottom_pixels) */

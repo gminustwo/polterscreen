@@ -143,10 +143,12 @@ struct State {
     bool hud = false;
     bool message = false;
     bool other_lower = false;    // another touch-screen view is up (a menu's)
+    bool phone = false;          // a call's box
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
 std::atomic<bool> want_open{false};
+std::atomic<bool> phone_up{false}, dialog_up{false}, zoomed{false};
 std::atomic<int> gbh_page{-1};     // the Game Boy Horror's page: 0 the map, 1 the items, 2 the ghosts, 3 the gallery's; -1 none
 // the touch-screen views drawn this frame, where (for the mouse): the last one's place
 struct Panel { float x, y, scale; bool on; };
@@ -429,6 +431,7 @@ void Look() {   // the screens that are up
                 now += k ? " L:" : " U:"; now += name; if (g_mem[v + ViewHidden]) now += "(hidden)";
                 if (off) continue;
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
+                if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
                 if (name == "Cm_Hud_T") s.hud = true;
                 else if (name.substr(0, 10) == "Cm_Message") s.message = true;
                 else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
@@ -456,6 +459,12 @@ void CollectHook(CPU* c) {
         if (!st.open && st.gbh && g_mem[st.gbh_body + GbhPage] == g_mem[st.gbh_body + GbhPageAsked] && (g_mem[st.gbh_body + GbhPage] == 1 || g_mem[st.gbh_body + GbhPage] == 2))
             g_mem[st.gbh_body + GbhPageAsked] = 0;
     }
+    phone_up.store(st.phone, std::memory_order_relaxed);
+    if (st.phone && !st.open) { P::prompt_x.store(0.f); P::prompt_y.store(104.f); P::prompt.store(P::PromptCall); }
+    else if (st.opened >= 1.f) {
+        P::prompt_x.store(-160.f * P::panel_scale.load() - 4.f); P::prompt_y.store(0.f);
+        P::prompt.store(dialog_up.load() ? P::PromptDialog : g_mem[st.gbh_body + GbhPage] == 0 ? (zoomed.load() ? P::PromptZoomed : P::PromptMap) : P::PromptList);
+    } else P::prompt.store(P::PromptNone);
     gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
     in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
     if (!lm_single()) return;
@@ -520,6 +529,7 @@ const Target* Near(const std::vector<Target>& all, uint32_t hash, float x, float
 }
 constexpr uint32_t TabButton = Hash("B_GBHTab_00"), PlainButton = Hash("I_GBHBtn_00"), MapArea = Hash("N_MapScissoring_00"), CloseButton = Hash("B_ButtonClose_00");
 
+bool page_is_map() { return gbh_page.load(std::memory_order_relaxed) == 0; }
 // the button next to `from` in a direction: the nearest, straight ahead before to the side
 const Target* Next(const std::vector<Target>& all, const Target* from, int dx, int dy) {
     const Target* best = nullptr; float least = 1e9f;
@@ -545,7 +555,13 @@ extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) 
     if (pad && pad == (was & (Up | Down | Left | Right))) { if (++repeat >= 24) { repeat = 18; pressed |= pad; } } else repeat = 0;
     was = now;
     static int sx, sy; static bool dragging;
-    if (pressed & Gbh) want_open.store(!want_open.load() && !lm_overlay_visible());
+    if (pressed & Gbh && !lm_overlay_visible()) {
+        if (phone_up.load() && !want_open.load()) {   // a call: answered
+            std::lock_guard<std::mutex> hold(targets_lock);
+            if (const Target* t = Named(targets, Hash("B_Call_00"))) Tap(*t);
+            else Tap({160.f, 112.f, 0.f, 0.f, 0, 0});
+        } else if (gbh_page.load() >= 0) want_open.store(!want_open.load());
+    }
     if (want_open.load()) {
         std::vector<Target> all;
         { std::lock_guard<std::mutex> hold(targets_lock); all = targets; }
@@ -553,6 +569,8 @@ extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) 
         const Target* on = nullptr;
         for (const Target& t : all) if (t.pane == f && t.name != TabButton) on = &t;
         const Target* close = Named(all, CloseButton);
+        dialog_up.store(close != nullptr, std::memory_order_relaxed);
+        zoomed.store(page_is_map() && Named(all, MapArea) && !Near(all, PlainButton, 40.f, 81.f, 16.f), std::memory_order_relaxed);
         const int page = gbh_page.load();
         if (pressed & B) { if (close) Tap(*close); else want_open.store(false); }
         if (pressed & (Zl | Zr | L | R) && !close) {   // the next page: its tab
