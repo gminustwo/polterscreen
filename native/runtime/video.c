@@ -2057,6 +2057,11 @@ static void mouse_frame(Rect rt) {
     float x = mouse.ax, y = mouse.ay; const float m = sqrtf(x * x + y * y);
     if (m > 1.f) { x /= m; y /= m; } else if (m < .04f) x = y = 0;
     input_mouse(mouse.left, mouse.right, x, y);
+    {   /* aiming: the mouse is the game's, so it never meets the screen's edge (with the window in front, and the keyboard and mouse in use) */
+        static int held = -1;
+        const int hold = play && lm_input_keyboard_active() && SDL_GetKeyboardFocus() == win && !getenv("PWR_TEST_PAD");
+        if (hold != held) { SDL_SetRelativeMouseMode(hold ? SDL_TRUE : SDL_FALSE); held = hold; mouse.dx = mouse.dy = 0; }
+    }
     if (mouse.moved == 0) mouse.moved = now_s();   /* (shown at the start, until 10 s pass) */
     const double idle = now_s() - mouse.moved;
     const int want = !((play && lm_input_pad_active() && idle > 2.0) || (play && !lm_input_pad_active()) || idle > 10.0);
