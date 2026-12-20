@@ -94,6 +94,7 @@ int  lm_in_play(void);             /* Luigi can be moved: no menu of the game's,
 int  lm_ui_input(uint32_t *buttons, int *cx, int *cy, int *x, int *y);
 int  lm_ui_open(void);             /* the Game Boy Horror is open over the view: the buttons and sticks are its own */
 int  lm_panel_touch(float wx, float wy, float ww, float wh, int *tx, int *ty);   /* the mouse on a panel: the touch-screen point under it */
+void lm_texts_frame(void);         /* texts.cpp: the game's words about the 3DS's controls */
 void lm_pad_combo_fired(void);     /* video.c: a save-state combo went off (its buttons do nothing else) */
 /* ---- the buttons' names and icons (glyphs.cpp, font_glyphs.cpp) ---- */
 int  lm_input_pad_active(void);    /* the last input came from a gamepad */

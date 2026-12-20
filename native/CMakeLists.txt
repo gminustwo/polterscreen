@@ -215,7 +215,7 @@ set(LM_NATIVE_SOURCES
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/motion.c runtime/ir.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
   runtime/log.c runtime/release.c runtime/soc.c runtime/steam_pads.c runtime/steam_controller.c
-  runtime/lm/settings.cpp runtime/lm/game.cpp runtime/lm/screen.cpp runtime/lm/ui.cpp runtime/lm/cheats.cpp runtime/lm/camera.cpp runtime/lm/glyphs.cpp runtime/lm/rumble.cpp
+  runtime/lm/settings.cpp runtime/lm/game.cpp runtime/lm/screen.cpp runtime/lm/ui.cpp runtime/lm/cheats.cpp runtime/lm/camera.cpp runtime/lm/glyphs.cpp runtime/lm/texts.cpp runtime/lm/rumble.cpp
   runtime/lm/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/lm/ini.cpp runtime/lm/user_move.cpp runtime/lm/mods.cpp runtime/lm/patch.cpp runtime/lm/layered_fs.cpp runtime/lm/overlay_host.cpp
   runtime/lm/music.cpp runtime/lm/music_decoders.c

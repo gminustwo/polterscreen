@@ -293,6 +293,7 @@ void DrawTextSheet(uint8_t* rgba, uint32_t w, uint32_t h) {
     static const int controls[2][4] = {{C_A, C_B, C_X, C_Y}, {C_L, C_R, C_ZL, C_ZR}};
     for (int row = 0; row < 2; row++) for (int col = 0; col < 4; col++) Button(cell(col, row), 20, 20, MarkOf(controls[row][col]), 7.f, kText);
     { Canvas c = cell(4, 0); c.x0 = 82.f; Button(c, 37, 20, MarkOf(C_START), 5.8f, kText); }
+    Button(cell(4, 1), 20, 20, MarkOf(C_GBH), 7.f, kText);   // (the HOME button's place: what opens the Game Boy Horror, texts.cpp)
     if (keys) {
         Button(cell(0, 2), 20, 20, {"1-4"}, 7.f, kText);
         Button(cell(1, 2), 20, 20, {KeyMark(C_UP) + "-" + KeyMark(C_DOWN)}, 7.f, kText);

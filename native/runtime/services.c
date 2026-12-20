@@ -179,8 +179,9 @@ static void library_applet_start(uint32_t appid, uint32_t buf, uint32_t size, ui
     fprintf(stderr, "apt: library applet %#x started and closed (%u bytes back)\n", appid, size_back);
 }
 
-/* The console the game asks about: an original 3DS, or a New one (PWR_NEW_3DS=1) */
-static int new_3ds(void) { static int v = -1; if (v < 0) { const char *e = getenv("PWR_NEW_3DS"); v = e ? atoi(e) != 0 : 0; } return v; }
+/* The console the game asks about: a New 3DS, whose C Stick, ZL and ZR Luigi's Mansion uses from the start (an original one asks
+   for a Circle Pad Pro to be paired in the options first: PWR_NEW_3DS=0) */
+static int new_3ds(void) { static int v = -1; if (v < 0) { const char *e = getenv("PWR_NEW_3DS"); v = e ? atoi(e) != 0 : 1; } return v; }
 
 static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
     (void)t; (void)s;
