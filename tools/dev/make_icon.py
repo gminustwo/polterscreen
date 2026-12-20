@@ -2,34 +2,21 @@
 tools/package/polterscreen.png (the AppImage and the macOS app) and the Android launcher icon
 (native/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png).
 
-A gold triangle (2026-12-08, the user: "make the games icon a gold triangle"): one upright triangle of beveled gold, its
-three edges' facets lit from the upper left, its face a warm gradient with a soft sheen, inside a thin dark rim so it
-reads at 16 pixels on any background. Transparent around it. Run from the repository root:
+A ghost, a plain sheet with two eyes and a mouth, caught in a flashlight's beam on a badge the color of night: the beam and the
+ghost are the only light shapes, so it reads at 16 pixels. Transparent around it. Run from the repository root:
 python tools/dev/make_icon.py [--preview <png>]
 """
+import math
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 SIZE = 1024  # drawn large, then downsampled for clean edges
 
 
 def lerp(a, b, t):
     return tuple(int(round(x + (y - x) * t)) for x, y in zip(a, b))
-
-
-def inset(points, d):
-    """The triangle `points` moved in by `d` toward its center (along each vertex's bisector, scaled for an equilateral
-    triangle: 2d from each vertex keeps every edge d away)."""
-    cx = sum(p[0] for p in points) / 3.0
-    cy = sum(p[1] for p in points) / 3.0
-    out = []
-    for x, y in points:
-        vx, vy = cx - x, cy - y
-        n = (vx * vx + vy * vy) ** 0.5
-        out.append((x + vx / n * 2.0 * d, y + vy / n * 2.0 * d))
-    return out
 
 
 def gradient(size, top, bottom):
@@ -43,40 +30,53 @@ def gradient(size, top, bottom):
 
 def draw():
     img = Image.new('RGBA', (SIZE, SIZE), (0, 0, 0, 0))
-    w = 900.0
-    h = w * 0.8660254
-    top_y = (SIZE - h) / 2.0 - 10.0
-    outer = [(SIZE / 2.0, top_y), (SIZE / 2.0 - w / 2.0, top_y + h), (SIZE / 2.0 + w / 2.0, top_y + h)]
+    badge = Image.new('L', (SIZE, SIZE), 0)
+    ImageDraw.Draw(badge).rounded_rectangle([44, 44, SIZE - 44, SIZE - 44], 210, fill=255)
+    rim = Image.new('L', (SIZE, SIZE), 0)
+    ImageDraw.Draw(rim).rounded_rectangle([16, 16, SIZE - 16, SIZE - 16], 236, fill=255)
+    img.paste((150, 128, 236, 255), (0, 0), rim)
+    night = gradient(SIZE, (58, 40, 124), (16, 12, 44))
 
-    # the rim: dark, a little outside the gold, with a soft shadow under it
-    shadow = Image.new('RGBA', (SIZE, SIZE), (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).polygon([(x, y + 18) for x, y in inset(outer, -26)], fill=(20, 10, 0, 150))
-    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(14)))
-    ImageDraw.Draw(img).polygon(inset(outer, -24), fill=(58, 34, 8, 255))
+    # the beam, from the lower left, widening to the upper right
+    beam = Image.new('RGBA', (SIZE, SIZE), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(beam)
+    ox, oy, aim = 150.0, 900.0, math.radians(52)
+    for spread, fill in ((27, (255, 214, 92, 120)), (20, (255, 226, 120, 150)), (12, (255, 240, 170, 130))):
+        r = math.radians(spread)
+        pts = [(ox, oy)] + [(ox + 1500 * math.cos(aim + r * k / 10), oy - 1500 * math.sin(aim + r * k / 10)) for k in range(-10, 11)]
+        layer = Image.new('RGBA', (SIZE, SIZE), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).polygon(pts, fill=fill)
+        beam.alpha_composite(layer)
+    night.alpha_composite(beam.filter(ImageFilter.GaussianBlur(5)))
+    # the flashlight's head
+    nd = ImageDraw.Draw(night)
+    c, n = (math.cos(aim), -math.sin(aim)), (math.sin(aim), math.cos(aim))
+    at = lambda f, s: (ox + c[0] * f + n[0] * s, oy + c[1] * f + n[1] * s)
+    nd.polygon([at(-190, -46), at(-40, -46), at(46, -104), at(46, 104), at(-40, 46), at(-190, 46)], fill=(46, 50, 70, 255))
+    nd.polygon([at(40, -100), at(72, -100), at(72, 100), at(40, 100)], fill=(255, 246, 200, 255))
 
-    # the bevel: each edge's facet between the outer triangle and one moved in, lit from the upper left
-    bevel = inset(outer, 74)
-    d = ImageDraw.Draw(img)
-    apex, left, right = outer
-    iapex, ileft, iright = bevel
-    d.polygon([apex, left, ileft, iapex], fill=(255, 232, 140, 255))    # the left edge: toward the light
-    d.polygon([apex, right, iright, iapex], fill=(214, 156, 44, 255))   # the right edge
-    d.polygon([left, right, iright, ileft], fill=(160, 104, 20, 255))   # the bottom edge: away from it
+    # the ghost: a round head, a hem of three waves
+    g = Image.new('L', (SIZE, SIZE), 0)
+    gd = ImageDraw.Draw(g)
+    cx, top, w, bottom = 590, 190, 236, 740
+    gd.ellipse([cx - w, top, cx + w, top + 2 * w], fill=255)
+    gd.rectangle([cx - w, top + w, cx + w, bottom - 50], fill=255)
+    for k in range(3):
+        x0 = cx - w + k * (2 * w / 3)
+        gd.ellipse([x0, bottom - 130, x0 + 2 * w / 3, bottom + 30], fill=255)
+    shadow = Image.new('RGBA', (SIZE, SIZE), (20, 12, 40, 0))
+    shadow.putalpha(g.filter(ImageFilter.GaussianBlur(26)).point(lambda v: v * 150 // 255))
+    night.alpha_composite(ImageChops.offset(shadow, 18, 26))
+    body = gradient(SIZE, (255, 255, 255), (196, 214, 246))
+    night.paste(body, (0, 0), g)
+    nd = ImageDraw.Draw(night)
+    for x in (-84, 84):
+        nd.ellipse([cx + x - 42, 372, cx + x + 42, 492], fill=(34, 24, 70, 255))
+        nd.ellipse([cx + x - 22, 392, cx + x + 4, 422], fill=(255, 255, 255, 255))
+    nd.ellipse([cx - 54, 530, cx + 54, 640], fill=(34, 24, 70, 255))
 
-    # the face: a warm gradient, a sheen across its upper left
-    face = gradient(SIZE, (255, 224, 112), (206, 140, 30))
-    sheen = Image.new('L', (SIZE, SIZE), 0)
-    ImageDraw.Draw(sheen).polygon([(0, 380), (SIZE, -120), (SIZE, 40), (0, 540)], fill=70)
-    sheen = sheen.filter(ImageFilter.GaussianBlur(40))
-    face = Image.composite(Image.new('RGBA', (SIZE, SIZE), (255, 248, 214, 255)), face, sheen)
-    mask = Image.new('L', (SIZE, SIZE), 0)
-    ImageDraw.Draw(mask).polygon(bevel, fill=255)
-    img.paste(face, (0, 0), mask)
-
-    # a fine line where the facets meet the face
-    ImageDraw.Draw(img).line(bevel + [bevel[0]], fill=(120, 76, 12, 200), width=6, joint='curve')
+    img.paste(night, (0, 0), badge)
     return img
-
 
 def main():
     image = draw()

@@ -2815,9 +2815,8 @@ LogSummary Summarize(const std::vector<std::string>& lines) {
         } else if (line.rfind("exit: ", 0) == 0) {
             s.ended = true;
             if (const std::size_t after = line.rfind(" after "); after != std::string::npos) s.played = Trim(line.substr(after + 7));
-        } else if (line.rfind("[state] area: ", 0) == 0) {   // "[state] area: FieldLight16 (Hyrule)" (screen.cpp)
-            const std::size_t open = line.find('('), close = line.rfind(')');
-            if (open != std::string::npos && close != std::string::npos && close > open) s.area = line.substr(open + 1, close - open - 1);
+        } else if (line.rfind("[state] room loaded: ", 0) == 0) {   // "[state] room loaded: map2/room_03" (screen.cpp)
+            s.area = Trim(line.substr(21));
         }
     }
     return s;

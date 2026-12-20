@@ -1,4 +1,4 @@
-/* polterscreen: The Legend of Zelda: A Link Between Worlds without an emulator, built as msr2ds (Metroid: Samus Returns) is.
+/* polterscreen: Luigi's Mansion (Nintendo 3DS) without an emulator, built as msr2ds (Metroid: Samus Returns) is.
  * The game's ARM code runs from the module the launcher builds from the player's own dump (tools/lm/recomp,
  * lm_aot.dll / liblm_aot.so); the 3DS kernel, services, GPU and DSP are this runtime (from Woohoo! Flight School).
  *

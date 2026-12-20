@@ -423,7 +423,10 @@ void Look() {   // the screens that are up
         const uint32_t body = rd32(b + 8);
         if (!Mapped(body)) break;
         const bool hidden = g_mem[body + Hidden] != 0;
-        char t[64]; std::snprintf(t, sizeof t, " [%06x%s", rd32(body), hidden ? " hidden" : ""); now += t;
+        static const bool trace = std::getenv("PWR_LM_TRACE") != nullptr || std::getenv("PWR_TEST_PAD") != nullptr;   // (the tests read the bodies' methods too)
+        if (trace) { char t[64]; std::snprintf(t, sizeof t, " [%06x%s", rd32(body), hidden ? " hidden" : ""); now += t; }
+        else if (hidden) continue;
+        else now += " [";
         if (rd32(body) == GbhBody && !hidden) { s.gbh = true; s.gbh_body = body; }
         std::vector<uint32_t> parts[2];
         for (int k = 0; k < 2; k++) {
@@ -446,7 +449,7 @@ void Look() {   // the screens that are up
         if (!parts[0].empty() && !parts[1].empty() && rd32(body) != GbhBody) for (const auto& part : parts) paired.insert(paired.end(), part.begin(), part.end());
     }
     st = s;
-    if (now != last) { last = now; std::fprintf(stderr, "ui:%s\n", now.c_str()); }
+    if (now != last) { last = now; std::fprintf(stderr, std::getenv("PWR_TEST_PAD") ? "ui:%s\n" : "[state] the screens up:%s\n", now.c_str()); }
 }
 
 void CollectHook(CPU* c) {

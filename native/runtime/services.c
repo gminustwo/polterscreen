@@ -278,20 +278,8 @@ static void apt_handle(KThread *t, uint32_t *cmd, KObject *s) {
 }
 
 /* ---- cfg:u: system configuration blocks ---- */
-/* the console's country (cfg's codes): the USA for the North American game (as the emulator-based 1.x left it, its
-   European languages included), Japan for the Japanese one, and for the European one the language's own */
-static int country(void) {
-    if (g_release == LM_JAPAN) return 1;
-    if (g_release != LM_EUROPE) return 49;
-    switch (lm_settings_language()) {
-    case 2: return 77;    /* French: France */
-    case 3: return 78;    /* German: Germany */
-    case 4: return 83;    /* Italian: Italy */
-    case 5: return 105;   /* Spanish: Spain */
-    case 8: return 94;    /* Dutch: the Netherlands */
-    default: return 110;  /* English: the United Kingdom */
-    }
-}
+/* the console's country (cfg's codes): the USA, the North American game's */
+static int country(void) { return 49; }
 static void cfg_block(uint32_t id, uint8_t *out, uint32_t size) {
     memset(out, 0, size);
     switch (id) {

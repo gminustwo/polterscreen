@@ -61,13 +61,18 @@ extern "C" float lm_view_aspect(void) { return P::view_aspect.load(std::memory_o
 extern "C" int lm_view_wide(void) { return lm_view_aspect() > P::NativeAspect + .01f; }
 
 // ---- where the player is ----
-// A file of the game's read whole (layered_fs.cpp)
+// A file of the game's read whole (layered_fs.cpp): a room's model tells the log where Luigi is, or is about to be
 extern "C" void lm_scene_note(const char* path) {
     static const bool trace = std::getenv("PWR_LM_FILES") != nullptr;
     if (trace) std::fprintf(stderr, "[file] %s\n", path);
+    static char last[64];
+    const char* room = std::strstr(path, "mapmdl/");
+    if (!room || !std::strstr(room, "room_") || !std::strcmp(last, room + 7)) return;
+    std::snprintf(last, sizeof last, "%s", room + 7);
+    std::fprintf(stderr, "[state] room loaded: %.*s\n", static_cast<int>(std::strcspn(last, ".")), last);
 }
 // Discord Rich Presence's two lines (discord.cpp)
 extern "C" void lm_presence(char* details, int details_size, char* state, int state_size) {
-    std::snprintf(details, static_cast<size_t>(details_size), "Exploring the mansion");
+    std::snprintf(details, static_cast<size_t>(details_size), "%s", lm_in_play() ? "Exploring the mansion" : "In a menu");
     std::snprintf(state, static_cast<size_t>(state_size), "%s", "");
 }

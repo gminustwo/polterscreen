@@ -1,20 +1,19 @@
-# polterscreen: Super Mario 3D Land on a Woohoo! Flight School-style runtime (no emulator). The game's code is the module
+# polterscreen: Luigi's Mansion (Nintendo 3DS) on a Woohoo! Flight School-style runtime (no emulator). The game's code is the module
 # the launcher builds from the player's dump (tools/lm/recomp/build_module.py); this program contains none of it.
 #   cmake -S native -B build-native -G Ninja && cmake --build build-native
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(lm_native C CXX)
-set(LM_NATIVE_VERSION "0.1.0c")   # the launcher shows it; the native code's module.json records it
+set(LM_NATIVE_VERSION "0.0.1")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
-# as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry: a build
-# folder configured under the project's first name kept that one, and the Windows releases through 0.0.3 asked GitHub for
-# the releases of gminustwo/Polterscreen (404): no update was ever offered there, and the report links led nowhere.
+# as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry, so an
+# older build folder never keeps another.
 set(LM_UPDATE_REPO "gminustwo/polterscreen")
 # Discord Rich Presence (runtime/lm/discord.cpp): the project's application on Discord's developer portal (empty: none),
 # and its server's invite (the Join the Discord buttons of the launcher's GAME tab and the game's menu). Both are plain
 # variables, not cache entries, so a build folder configured before they were set (with "") still gets them.
-set(LM_DISCORD_APP_ID "1581418773766873243")
-set(LM_DISCORD_INVITE "https://discord.gg/BYpJfTREwv")
+set(LM_DISCORD_APP_ID "")
+set(LM_DISCORD_INVITE "")
 # Bug reports from the launcher (launcher.cpp, the bug reports section): the client ID of the project's GitHub App the
 # player signs in to (GitHub's device sign-in; it opens issues on LM_UPDATE_REPO and makes the log's gist). Empty: the
 # REPORT tab opens the repository's bug report form instead.
@@ -404,22 +403,6 @@ if (PNG_FOUND)
     target_link_libraries(polterscreen PRIVATE PNG::PNG)
 else()
     message(STATUS "polterscreen: no libpng, texture packs are left out")
-endif()
-# Online co-op's rooms (runtime/coop_net.cpp, netrelay.cpp): libdatachannel over Mbed TLS, static, built by
-# tools/build_netdeps.sh into LM_NETDEPS. Without them the program still builds: co-op then joins by address only.
-set(LM_NETDEPS "" CACHE PATH "tools/build_netdeps.sh's prefix: online co-op's room codes (empty: left out)")
-if (LM_NETDEPS AND EXISTS "${LM_NETDEPS}/lib/libdatachannel.a")
-    set_source_files_properties(runtime/netrelay.cpp PROPERTIES COMPILE_DEFINITIONS "NET_WEBRTC;RTC_STATIC"
-                                INCLUDE_DIRECTORIES "${LM_NETDEPS}/include")
-    set(LM_NET_LIBS ${LM_NETDEPS}/lib/libdatachannel.a ${LM_NETDEPS}/lib/libjuice.a ${LM_NETDEPS}/lib/libusrsctp.a
-                      ${LM_NETDEPS}/lib/libmbedtls.a ${LM_NETDEPS}/lib/libmbedx509.a ${LM_NETDEPS}/lib/libmbedcrypto.a)
-    if (WIN32)
-        list(APPEND LM_NET_LIBS ws2_32 iphlpapi bcrypt crypt32)
-    endif()
-    target_link_libraries(polterscreen PRIVATE ${LM_NET_LIBS})
-    message(STATUS "online co-op's room codes: yes (${LM_NETDEPS})")
-else()
-    message(STATUS "online co-op's room codes: no (no LM_NETDEPS: tools/build_netdeps.sh)")
 endif()
 # Linux: the bottom screen on a panel the compositor leases (drm-lease-v1: a dual-screen handheld's second panel in
 # gamescope), runtime/second_display_lease.c and runtime/drm_lease (Azahar's code, GPLv2 or later). Needs wayland-scanner

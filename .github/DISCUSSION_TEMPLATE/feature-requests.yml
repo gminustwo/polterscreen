@@ -25,5 +25,5 @@ body:
     id: version
     attributes:
       label: Polterscreen version
-      description: Shown at the bottom of the launcher's GAME tab, e.g. "Polterscreen 0.1.0".
-      placeholder: "0.1.0"
+      description: Shown at the bottom of the launcher's GAME tab, e.g. "Polterscreen 0.0.1".
+      placeholder: "0.0.1"
