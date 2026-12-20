@@ -1016,7 +1016,8 @@ int main(int argc, char **argv) {
 #endif
         module = module_path;
     }
-    if (!settings) settings = exists("user/lm/settings.ini") ? "user/lm/settings.ini" : "../lm/settings.ini";
+    /* (a first start has none yet: it is written there, never outside the program's own folder) */
+    if (!settings) settings = !exists("user/lm/settings.ini") && exists("../lm/settings.ini") ? "../lm/settings.ini" : "user/lm/settings.ini";
     if (!getenv("PWR_SAVE_DIR")) {
         snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
         putenv(save_path);
