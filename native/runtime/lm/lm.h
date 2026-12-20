@@ -105,6 +105,9 @@ int  lm_glyph_sheet(const uint8_t *level0, uint32_t w, uint32_t h, int fmt);   /
 void lm_glyph_patch(int sheet, uint8_t *rgba, uint32_t w, uint32_t h);
 /* ...and before it, for a texture pack's: the characters its font lacks, from the game's sheet (level0, gw x gh), into out */
 void lm_glyph_fill(int sheet, const uint8_t *level0, uint32_t gw, uint32_t gh, const uint8_t *pack, uint8_t *out, uint32_t w, uint32_t h);
+/* a sheet no pack replaces: its key for lm_texture_take, which gives its large picture (lm_glyph_take: 1, 0 not one of these) */
+uint64_t lm_glyph_key(int sheet);
+int  lm_glyph_take(uint64_t key, const uint8_t **rgba, uint32_t *w, uint32_t *h);
 unsigned lm_glyph_version(void);
 unsigned lm_glyph_version_of(int sheet);
 const char *lm_pad_label(int button);   /* a pad button's (or PAD_TRIGGER_*'s) short name on the device in use: "LT", "RS", "View" ... */

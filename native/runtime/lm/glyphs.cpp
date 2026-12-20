@@ -3,7 +3,13 @@
 // the game's own pictures of its buttons are drawn again in their textures as the renderer uploads them (lm_glyph_sheet,
 // lm_glyph_patch), so they show what the player presses wherever the game has them.
 // LM_BUTTON_ICONS=xbox|playstation|nintendo|keyboard forces one (tests).
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cmath>
+#include <iterator>
+#include <utility>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -137,8 +143,210 @@ extern "C" int lm_settings_back(void) { return SettingsBack(PadFamily()); }
 extern "C" const char* lm_pad_label(int button) { return Label(button); }
 
 // ---- the game's pictures of its buttons ----
-extern "C" int lm_glyph_sheet(const uint8_t*, uint32_t, uint32_t, int) { return 0; }
-extern "C" void lm_glyph_patch(int, uint8_t*, uint32_t, uint32_t) {}
+// Two textures have them all: the sheet its text takes them from (15 cells of 20 x 20, Start's twice as wide) and the X that floats
+// over Luigi's head by a thing to look at. Both are drawn here in shapes, at 8 times the game's size (or a texture pack's), each with
+// what the player presses for it: a pad's letter or symbol, its shoulder's name, a key.
+namespace {
+
+struct Sheet { uint32_t w, h; int fmt; uint64_t hash; };
+constexpr Sheet kSheets[] = {{128, 64, 13, 0x3A4FC028FCCEBC0Aull}, {32, 32, 13, 0xB8CAA3234E5188F8ull}};
+constexpr int TextSheet = 1, FloatingX = 2;
+
+struct Canvas {   // one cell: u = pixels a unit of the game's picture; (0, 0) its top left
+    uint8_t* rgba; uint32_t w, h; float u, x0, y0;
+    void Blend(uint32_t px, uint32_t py, const float c[3], float a) const {
+        if (a <= 0.f || px >= w || py >= h) return;
+        uint8_t* p = rgba + (static_cast<std::size_t>(h - 1 - py) * w + px) * 4;   // (rows bottom first)
+        const float was = p[3] / 255.f, out = a + was * (1.f - a);
+        for (int k = 0; k < 3; k++) p[k] = static_cast<uint8_t>(std::lround((c[k] * 255.f * a + p[k] * was * (1.f - a)) / std::max(out, 1e-4f)));
+        p[3] = static_cast<uint8_t>(std::lround(out * 255.f));
+    }
+    // a shape by its distance function (units, negative inside), over the cell's cw x ch units
+    template <class D, class C> void Fill(float cw, float ch, D&& distance, C&& color) const {
+        const uint32_t ax = static_cast<uint32_t>(std::max(0.f, x0 * u)), ay = static_cast<uint32_t>(std::max(0.f, y0 * u));
+        const uint32_t bx = std::min(w, static_cast<uint32_t>((x0 + cw) * u)), by = std::min(h, static_cast<uint32_t>((y0 + ch) * u));
+        for (uint32_t py = ay; py < by; py++) for (uint32_t px = ax; px < bx; px++) {
+            const float x = (static_cast<float>(px) + .5f) / u - x0, y = (static_cast<float>(py) + .5f) / u - y0;
+            const float a = std::clamp(.5f - distance(x, y) * u, 0.f, 1.f);
+            if (a > 0.f) { float c[4]; color(x, y, c); Blend(px, py, c, a * c[3]); }
+        }
+    }
+};
+float Box(float x, float y, float cx, float cy, float hw, float hh, float r) {
+    const float qx = std::fabs(x - cx) - hw + r, qy = std::fabs(y - cy) - hh + r;
+    return std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - r;
+}
+float Segment(float px, float py, float ax, float ay, float bx, float by) {
+    const float dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const float t = l > 0.f ? std::clamp(((px - ax) * dx + (py - ay) * dy) / l, 0.f, 1.f) : 0.f;
+    return std::hypot(px - ax - t * dx, py - ay - t * dy);
+}
+struct Line { float ax, ay, bx, by; };
+// a text's strokes in a box about (cx, cy), at most bw x bh; *thick: their half width
+std::vector<Line> Text(const std::string& text, float cx, float cy, float bw, float bh, float* thick) {
+    std::vector<Line> out;
+    const float n = static_cast<float>(text.size()), wide = n * 4.f + (n - 1.f) * 1.9f;
+    const float k = std::min(bw / wide, bh / 6.f);
+    float x = cx - wide * k / 2.f; const float y = cy - 3.f * k;
+    for (const char c : text) {
+        const auto& s = G::LetterStrokes(c);
+        for (std::size_t i = 0; i + 3 < s.size(); i += 2) {
+            if (s[i] < 0.f) { i -= 1; continue; }        // (a line ends: the next starts after the -1)
+            if (s[i + 2] < 0.f) { i += 1; continue; }
+            out.push_back({x + s[i] * k, y + s[i + 1] * k, x + s[i + 2] * k, y + s[i + 3] * k});
+        }
+        if (c == '-') out.push_back({x + .5f * k, y + 3.f * k, x + 3.5f * k, y + 3.f * k});
+        if (c == '+') { out.push_back({x, y + 3.f * k, x + 4.f * k, y + 3.f * k}); out.push_back({x + 2.f * k, y + 1.f * k, x + 2.f * k, y + 5.f * k}); }
+        x += 5.9f * k;
+    }
+    *thick = std::max(.62f * k, .28f);
+    return out;
+}
+struct Look { float fill[4], rim[4], ink[4]; };
+constexpr Look kText{{.98f, .98f, .98f, 1}, {.06f, .05f, .08f, 1}, {.16f, .15f, .2f, 1}};
+
+void Lines(const Canvas& c, float cw, float ch, const std::vector<Line>& lines, float thick, const float* ink) {
+    c.Fill(cw, ch, [&](float x, float y) { float d = 1e9f; for (const Line& l : lines) d = std::min(d, Segment(x, y, l.ax, l.ay, l.bx, l.by)); return d - thick; },
+           [&](float, float, float* o) { std::copy(ink, ink + 4, o); });
+}
+// what a button shows: a PlayStation symbol, or a text (one letter on a face button's disc, else in a box)
+struct Mark { std::string text; u32 symbol = G::NoSymbol; bool disc = false; };
+void Symbol(const Canvas& c, float cw, float ch, float cx, float cy, float r, u32 symbol, float thick, const float* ink) {
+    std::vector<Line> l;
+    const float k = r * .62f;
+    if (symbol == G::Circle) {
+        c.Fill(cw, ch, [&](float x, float y) { return std::fabs(std::hypot(x - cx, y - cy) - k) - thick; }, [&](float, float, float* o) { std::copy(ink, ink + 4, o); });
+        return;
+    }
+    if (symbol == G::Cross) l = {{cx - k * .85f, cy - k * .85f, cx + k * .85f, cy + k * .85f}, {cx - k * .85f, cy + k * .85f, cx + k * .85f, cy - k * .85f}};
+    else if (symbol == G::Square) { const float q = k * .85f; l = {{cx - q, cy - q, cx + q, cy - q}, {cx + q, cy - q, cx + q, cy + q}, {cx + q, cy + q, cx - q, cy + q}, {cx - q, cy + q, cx - q, cy - q}}; }
+    else { const float t = k * 1.15f, y = cy + k * .15f; l = {{cx, y - t, cx + t * .87f, y + t * .5f}, {cx + t * .87f, y + t * .5f, cx - t * .87f, y + t * .5f}, {cx - t * .87f, y + t * .5f, cx, y - t}}; }
+    Lines(c, cw, ch, l, thick, ink);
+}
+void Button(const Canvas& c, float cw, float ch, const Mark& m, float radius, const Look& look) {
+    const float cx = cw / 2, cy = ch / 2;
+    const auto rim = [&](float, float, float* o) { std::copy(look.rim, look.rim + 4, o); };
+    const auto fill = [&](float, float, float* o) { std::copy(look.fill, look.fill + 4, o); };
+    if (m.disc) {
+        c.Fill(cw, ch, [&](float x, float y) { return std::hypot(x - cx, y - cy) - radius; }, rim);
+        c.Fill(cw, ch, [&](float x, float y) { return std::hypot(x - cx, y - cy) - radius + 1.f; }, fill);
+        if (m.symbol != G::NoSymbol) { Symbol(c, cw, ch, cx, cy, radius - 1.f, m.symbol, .62f, look.ink); return; }
+        float t; const auto l = Text(m.text, cx, cy, radius, radius * 1.16f, &t); Lines(c, cw, ch, l, t, look.ink);
+        return;
+    }
+    const float hw = std::min(cw / 2 - 1.f, m.text.size() > 2 ? cw / 2 - 1.f : radius), hh = radius - .6f;
+    c.Fill(cw, ch, [&](float x, float y) { return Box(x, y, cx, cy, hw, hh, 2.4f); }, rim);
+    c.Fill(cw, ch, [&](float x, float y) { return Box(x, y, cx, cy, hw - 1.f, hh - 1.f, 1.6f); }, fill);
+    float t; const auto l = Text(m.text, cx, cy, hw * 2 - 4.2f, hh * 1.12f, &t); Lines(c, cw, ch, l, t, look.ink);
+}
+
+Mark PadMark(int button) {
+    const u32 dev = PadFamily();
+    static const char* const letters[3][4] = {{"A", "B", "X", "Y"}, {"", "", "", ""}, {"B", "A", "Y", "X"}};
+    static const u32 symbols[4] = {G::Cross, G::Circle, G::Square, G::Triangle};
+    if (Face(button)) return dev == G::PlayStation ? Mark{"", symbols[button], true} : Mark{letters[dev == G::Nintendo ? 2 : 0][button], G::NoSymbol, true};
+    static const char* const other[3][11] = {{"", "", "", "", "VIEW", "", "MENU", "LS", "RS", "LB", "RB"}, {"", "", "", "", "SHARE", "PS", "OPT", "L3", "R3", "L1", "R1"},
+                                             {"", "", "", "", "-", "", "+", "LS", "RS", "L", "R"}};
+    const int f = dev == G::PlayStation ? 1 : dev == G::Nintendo ? 2 : 0;
+    if (button == PAD_TRIGGER_LEFT) return {f == 1 ? "L2" : f == 2 ? "ZL" : "LT"};
+    if (button == PAD_TRIGGER_RIGHT) return {f == 1 ? "R2" : f == 2 ? "ZR" : "RT"};
+    if (button >= 0 && button < 11) return {other[f][button]};
+    static const char* const ways[4] = {"UP", "DOWN", "LEFT", "RIGHT"};
+    return {button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? ways[button - SDL_CONTROLLER_BUTTON_DPAD_UP] : "-"};
+}
+std::string KeyMark(int control) {   // a key's name, short and in the strokes there are (capitals and digits)
+    std::string name = BoundKey(control), out;
+    static const std::pair<const char*, const char*> shorter[] = {{"Left Shift", "SHIFT"}, {"Right Shift", "SHIFT"}, {"Left Ctrl", "CTRL"}, {"Right Ctrl", "CTRL"},
+        {"Left Alt", "ALT"}, {"Right Alt", "ALT"}, {"Backspace", "BACK"}, {"Escape", "ESC"}, {"CapsLock", "CAPS"}, {"PageUp", "PGUP"}, {"PageDown", "PGDN"}, {"Delete", "DEL"}, {"Insert", "INS"}};
+    for (const auto& [from, to] : shorter) if (name == from) return to;
+    for (const char c : name) if (const int up = std::toupper(static_cast<unsigned char>(c)); (up >= 'A' && up <= 'Z') || (up >= '0' && up <= '9')) out += static_cast<char>(up);
+    return out.empty() ? (name.empty() ? "-" : "KEY") : out.substr(0, 5);
+}
+Mark MarkOf(int control) {
+    if (G::device.load(std::memory_order_relaxed) == G::Keyboard) return {KeyMark(control)};
+    const int b = input_pad_binds()[control];
+    return b >= 0 ? PadMark(b) : Mark{"-"};
+}
+
+void Cross(const Canvas& c, int lit) {   // the D-pad; lit: 1 up and down, 2 left and right
+    const auto shape = [](float x, float y, float grow) { return std::min(Box(x, y, 10, 10, 2.4f + grow, 6.f + grow, .6f), Box(x, y, 10, 10, 6.f + grow, 2.4f + grow, .6f)); };
+    c.Fill(20, 20, [&](float x, float y) { return shape(x, y, 1.f); }, [](float, float, float* o) { std::copy(kText.rim, kText.rim + 4, o); });
+    c.Fill(20, 20, [&](float x, float y) { return shape(x, y, 0.f); }, [](float, float, float* o) { std::copy(kText.fill, kText.fill + 4, o); });
+    for (int i = 0; i < 2 && lit; i++) {
+        const float s = i ? 1.f : -1.f, cx = lit == 2 ? 10.f + 4.1f * s : 10.f, cy = lit == 1 ? 10.f + 4.1f * s : 10.f;
+        Lines(c, 20, 20, lit == 1 ? std::vector<Line>{{cx - 1.f, cy - .5f * s, cx, cy + .6f * s}, {cx, cy + .6f * s, cx + 1.f, cy - .5f * s}}
+                                  : std::vector<Line>{{cx - .5f * s, cy - 1.f, cx + .6f * s, cy}, {cx + .6f * s, cy, cx - .5f * s, cy + 1.f}}, .42f, kText.ink);
+    }
+}
+void Stick(const Canvas& c, const char* letter) {
+    c.Fill(20, 20, [](float x, float y) { return std::hypot(x - 10.f, y - 10.f) - 7.f; }, [](float, float, float* o) { std::copy(kText.rim, kText.rim + 4, o); });
+    c.Fill(20, 20, [](float x, float y) { return std::hypot(x - 10.f, y - 10.f) - 6.f; }, [](float, float, float* o) { const float g[4] = {.72f, .72f, .75f, 1}; std::copy(g, g + 4, o); });
+    c.Fill(20, 20, [](float x, float y) { return std::hypot(x - 10.f, y - 10.f) - 4.6f; }, [](float, float, float* o) { std::copy(kText.fill, kText.fill + 4, o); });
+    float t; const auto l = Text(letter, 10.f, 10.f, 4.2f, 5.2f, &t); Lines(c, 20, 20, l, t, kText.ink);
+}
+
+void DrawTextSheet(uint8_t* rgba, uint32_t w, uint32_t h) {
+    const float u = static_cast<float>(w) / 128.f;
+    const bool keys = G::device.load(std::memory_order_relaxed) == G::Keyboard;
+    std::memset(rgba, 0, std::size_t{w} * h * 4);
+    const auto cell = [&](int col, int row) { return Canvas{rgba, w, h, u, col * 20.f, row * 20.f}; };
+    static const int controls[2][4] = {{C_A, C_B, C_X, C_Y}, {C_L, C_R, C_ZL, C_ZR}};
+    for (int row = 0; row < 2; row++) for (int col = 0; col < 4; col++) Button(cell(col, row), 20, 20, MarkOf(controls[row][col]), 7.f, kText);
+    { Canvas c = cell(4, 0); c.x0 = 82.f; Button(c, 37, 20, MarkOf(C_START), 5.8f, kText); }
+    if (keys) {
+        Button(cell(0, 2), 20, 20, {"1-4"}, 7.f, kText);
+        Button(cell(1, 2), 20, 20, {KeyMark(C_UP) + "-" + KeyMark(C_DOWN)}, 7.f, kText);
+        Button(cell(2, 2), 20, 20, {KeyMark(C_LEFT) + "-" + KeyMark(C_RIGHT)}, 7.f, kText);
+        std::string move; for (const int c : {C_CUP, C_CLEFT, C_CDOWN, C_CRIGHT}) move += KeyMark(c).substr(0, 1);
+        Button(cell(3, 2), 20, 20, {move}, 7.f, kText);
+        Button(cell(4, 2), 20, 20, {move}, 7.f, kText);
+    } else {
+        for (int i = 0; i < 3; i++) Cross(cell(i, 2), i);
+        Stick(cell(3, 2), "L"); Stick(cell(4, 2), "L");
+    }
+}
+void DrawFloatingX(uint8_t* rgba, uint32_t w, uint32_t h) {   // (the game's: a metal disc lit from above, the letter sunk into it)
+    std::memset(rgba, 0, std::size_t{w} * h * 4);
+    const Canvas c{rgba, w, h, static_cast<float>(w) / 32.f, 0.f, 0.f};
+    const auto metal = [](float, float y, float* o) {
+        const float t = std::clamp((y - 1.f) / 30.f, 0.f, 1.f), v = t < .12f ? .92f : .84f - .34f * t;
+        o[0] = v * .92f; o[1] = v * .97f; o[2] = v * .98f; o[3] = 1.f;
+    };
+    const float ink[4] = {.17f, .22f, .23f, 1.f};
+    const Mark m = MarkOf(C_X);
+    const float cx = 16.f, cy = 16.f;
+    const bool wide = !m.disc && m.text.size() > 1;
+    const auto shape = [&](float x, float y, float in) { return wide ? Box(x, y, cx, cy, 15.f - in, 10.5f - in, 5.f - in) : std::hypot(x - cx, y - cy) - 14.4f + in; };
+    c.Fill(32, 32, [&](float x, float y) { return shape(x, y, 0.f); }, [](float, float y, float* o) { const float v = .55f - .35f * y / 32.f; o[0] = v * .8f; o[1] = v; o[2] = v; o[3] = 1.f; });
+    c.Fill(32, 32, [&](float x, float y) { return shape(x, y, 1.1f); }, metal);
+    if (m.symbol != G::NoSymbol) { Symbol(c, 32, 32, cx, cy, 13.f, m.symbol, 1.35f, ink); return; }
+    float t; const auto l = Text(m.text, cx, cy, wide ? 22.f : 12.f, wide ? 11.f : 15.f, &t); Lines(c, 32, 32, l, std::min(t, 1.5f), ink);
+}
+
+}  // namespace
+
+extern "C" int lm_glyph_sheet(const uint8_t* level0, uint32_t w, uint32_t h, int fmt) {
+    for (std::size_t i = 0; i < std::size(kSheets); i++) {
+        const Sheet& s = kSheets[i];
+        if (w == s.w && h == s.h && fmt == s.fmt && Common::CityHash64(reinterpret_cast<const char*>(level0), std::size_t{w} * h) == s.hash) return static_cast<int>(i) + 1;
+    }
+    return 0;
+}
+extern "C" void lm_glyph_patch(int sheet, uint8_t* rgba, uint32_t w, uint32_t h) {
+    if (sheet < 1 || sheet > static_cast<int>(std::size(kSheets)) || w < kSheets[sheet - 1].w * 2) return;   // (the game's own size: its own pictures, until the large one is up)
+    if (sheet == TextSheet) DrawTextSheet(rgba, w, h); else DrawFloatingX(rgba, w, h);
+}
+// pica_vk.c, pica_gl.c: a sheet no texture pack replaces is replaced by its own picture, 8 times the game's size (textures.cpp's keys)
+constexpr uint64_t GlyphKey = 0x504F4C5445520000ull;
+extern "C" uint64_t lm_glyph_key(int sheet) { return sheet > 0 ? GlyphKey | static_cast<uint64_t>(sheet) : 0; }
+extern "C" int lm_glyph_take(uint64_t key, const uint8_t** rgba, uint32_t* w, uint32_t* h) {
+    if ((key & ~0xFFFFull) != GlyphKey) return 0;
+    const int sheet = static_cast<int>(key & 0xFFFF);
+    if (sheet < 1 || sheet > static_cast<int>(std::size(kSheets))) return -1;
+    static const std::vector<uint8_t> clear(std::size_t{1024} * 512 * 4);   // (lm_glyph_patch draws into the upload)
+    *rgba = clear.data(); *w = kSheets[sheet - 1].w * 8; *h = kSheets[sheet - 1].h * 8;
+    return 1;
+}
 extern "C" void lm_glyph_fill(int, const uint8_t*, uint32_t, uint32_t, const uint8_t*, uint8_t*, uint32_t, uint32_t) {}
 extern "C" int lm_glyph_cells(int, uint32_t, uint32_t, void (*)(void*, int, int, int, int, const uint8_t*), void*) { return 0; }
 extern "C" unsigned lm_glyph_version(void) { return version.load(std::memory_order_relaxed); }

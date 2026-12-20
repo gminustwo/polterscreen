@@ -716,8 +716,9 @@ extern "C" void lm_textures_set_stager(void* (*make)(const uint8_t*, uint32_t, u
 }
 
 extern "C" int lm_texture_take(uint64_t key, int want_staged, void** staged, const uint8_t** rgba, uint32_t* w, uint32_t* h) {
-    std::lock_guard<std::mutex> guard(lock);
     *staged = nullptr;
+    if (const int own = lm_glyph_take(key, rgba, w, h)) return own;   // (the buttons' pictures: lm/glyphs.cpp)
+    std::lock_guard<std::mutex> guard(lock);
     const auto it = images.find(key);
     if (it == images.end()) return -1;
     Image& image = it->second;

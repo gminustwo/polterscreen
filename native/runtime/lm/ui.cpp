@@ -372,6 +372,10 @@ void ViewHook(CPU* c) {
     Arrange(view, name);
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
+    if (!at.map && IsGbh(name)) {   // (its lines run on past the touch screen's edges)
+        if (!(rd16(root + Flags) & FlagClip)) { Keep(root + Flags); wr16(root + Flags, rd16(root + Flags) | FlagClip); }
+        Set(root + Width, 320.f * at.scale * k); Set(root + Height, 240.f * at.scale);
+    }
     if (const uint32_t f = focus.load(std::memory_order_relaxed); f && !at.map) {   // the cursor's button a little larger
         const uint32_t p = Mapped(f) ? rd32(f + Parent) : 0;
         int left = 2000;
