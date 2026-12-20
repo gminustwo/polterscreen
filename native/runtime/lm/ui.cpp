@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -44,7 +45,9 @@ constexpr uint32_t Layout = 0x04, Core = 0x08, Root = 0x44C, ViewW = 0x54C, Scre
 // a pane
 constexpr uint32_t NameHash = 0x08, Children = 0x18, ChildList = 0x20, Width = 0x28, Height = 0x2C, ScaleX = 0x30, ScaleY = 0x34,
                    X = 0x44, Y = 0x48, WorldX = 0x94, WorldY = 0x98, Flags = 0xE8, Shown = 0xEA, Alpha = 0xF0;
-constexpr uint32_t PictureMethods = 0x467BE4;
+constexpr uint32_t Parent = 0x0C, WorldAlpha = 0xF1, AnchorX = 0xEC, AnchorY = 0xED;
+constexpr uint16_t FlagTouch = 0x2, FlagClip = 0x4;
+constexpr uint32_t PictureMethods = 0x467BE4, Anchors = 0x43FF40;
 // a body
 constexpr uint32_t UpperCount = 0x04, UpperList = 0x08, LowerCount = 0x30, LowerList = 0x34, Hidden = 0x5E;
 constexpr uint32_t GbhPage = 0x62, GbhPageAsked = 0x63;
@@ -86,13 +89,30 @@ void PutBack() {
     kept.clear();
 }
 
+// a pane and all under it not drawn (their transparency comes down the tree)
+void Hide(uint32_t pane) {
+    if (!pane) return;
+    Keep(pane + Flags); Keep(pane + Alpha);
+    wr16(pane + Flags, rd16(pane + Flags) | 0x88);
+    g_mem[pane + Alpha] = 0;
+}
+void Fade(uint32_t pane, float by) {
+    if (by > .999f) return;
+    const float own = rd16(pane + Flags) & 8 ? g_mem[pane + Alpha] : 255.f;
+    Keep(pane + Flags); Keep(pane + Alpha);
+    wr16(pane + Flags, rd16(pane + Flags) | 0x88);
+    g_mem[pane + Alpha] = static_cast<uint8_t>(std::clamp(own * by, 0.f, 255.f));
+}
+
 // the view's shape: a top-screen x is this much narrower in the picture than it will be seen
 float Squeeze() { return P::NativeAspect / std::max(lm_view_aspect(), .5f); }
 // the view's width in the 3DS's pixels (its height is 240)
 float WideWidth() { return 240.f * lm_view_aspect(); }
 
 // ---- the screens as they are now ----
-struct PlaceOf { bool show; float x, y, scale, alpha; };   // a touch-screen view's middle in the view's pixels (from its middle), its size
+// a touch-screen view: its middle in the view's pixels (from the view's middle, y down), its size, how solid; the part shown alone
+// (a pane under the root: the rest is hidden)
+struct PlaceOf { bool show; float x, y, scale, alpha; bool map; };
 struct State {
     bool gbh = false;            // the Game Boy Horror's body is up
     uint32_t gbh_body = 0;
@@ -104,18 +124,27 @@ struct State {
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
 std::atomic<bool> want_open{false};
-std::atomic<int> page_step{0};   // pages asked for with the controller
+std::atomic<int> gbh_page{-1};     // the Game Boy Horror's page: 0 the map, 1 the items, 2 the ghosts, 3 the gallery's; -1 none
 // the touch-screen views drawn this frame, where (for the mouse): the last one's place
 struct Panel { float x, y, scale; bool on; };
 Panel panel_now{}, panel_shown{};
 
+bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B"; }
+
+// the mansion's map in play: its middle in its view (N_Map_00, y down) and its size there
+constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f;
+
 PlaceOf Place(std::string_view name) {
     const float big = P::panel_scale.load(std::memory_order_relaxed);
-    if (name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B" || name.substr(0, 6) == "Mn_Map") {
-        if (st.open) return {true, 0.f, 0.f, big, 1.f};
-        return {false, 0.f, 0.f, 1.f, 1.f};
-    }
-    return {true, 0.f, 0.f, big, 1.f};
+    if (!IsGbh(name)) return {true, 0.f, 0.f, big, 1.f, false};
+    if (st.open) return {true, 0.f, (1.f - st.opened) * 60.f, big, st.opened, false};
+    const int corner = P::map_place.load(std::memory_order_relaxed);
+    if (name != "Cm_GBHMap_B" || corner == P::MapOff || st.message || !P::show_hud.load(std::memory_order_relaxed)) return {false, 0, 0, 1, 1, false};
+    const float size = .42f * P::map_size.load(std::memory_order_relaxed), margin = 8.f;
+    const float wide = P::hud_within_16_9.load(std::memory_order_relaxed) ? std::min(WideWidth(), 240.f * P::WideAspect) : WideWidth();
+    const float x = (wide / 2 - margin - MapW * size / 2) * (corner == P::MapTopRight ? 1.f : -1.f);
+    const float y = (120.f - margin - MapH * size / 2) * (corner == P::MapBottomLeft ? 1.f : -1.f);
+    return {true, x - MapX * size, y - MapY * size, size, P::map_opacity.load(std::memory_order_relaxed), true};
 }
 
 // The panes of the HUD's corners, moved out to the view's edges (or the middle 16:9's) and sized by the player's HUD size.
@@ -153,6 +182,33 @@ void FullWidth(uint32_t pane, float by, float screen, int& left) {
     for (uint32_t i = 0; i < n; i++) FullWidth(rd32(p + 4 * i), by, screen, left);
 }
 
+// A clip rectangle is the pane's own size in the screen's pixels, whatever the panes above scale it by
+void Clips(uint32_t pane, float sx, float sy, int& left) {
+    if (!Mapped(pane) || left-- <= 0) return;
+    if (rd16(pane + Flags) & FlagClip) { Set(pane + Width, Rf(pane + Width) * sx); Set(pane + Height, Rf(pane + Height) * sy); }
+    const uint32_t n = std::min<uint32_t>(rd32(pane + Children), 400), p = rd32(pane + ChildList);
+    if (n && !Mapped(p)) return;
+    for (uint32_t i = 0; i < n; i++) Clips(rd32(p + 4 * i), sx, sy, left);
+}
+
+// ---- what can be touched on the panels shown: the controller's cursor goes over them ----
+struct Target { float x, y, w, h; uint32_t pane, name; };   // on the touch screen
+std::vector<Target> targets_now;
+std::mutex targets_lock;
+std::vector<Target> targets;      // the last frame's (targets_lock)
+std::atomic<uint32_t> focus{0};   // the pane the cursor is on
+void Touchable(uint32_t pane, const PlaceOf& at, float k, int& left) {
+    if (!Mapped(pane) || left-- <= 0 || g_mem[pane + WorldAlpha] == 0) return;
+    if (rd16(pane + Flags) & FlagTouch) {
+        const float w = Rf(pane + Width) * std::fabs(Rf(pane + ScaleX)), h = Rf(pane + Height) * std::fabs(Rf(pane + ScaleY));
+        const float ax = Rf(Anchors + 4u * std::min<uint32_t>(g_mem[pane + AnchorX], 2)), ay = Rf(Anchors + 12u + 4u * std::min<uint32_t>(g_mem[pane + AnchorY], 2));
+        targets_now.push_back({160.f + (Rf(pane + WorldX) - 200.f - at.x * k) / (at.scale * k) + w * ax, 120.f + (Rf(pane + WorldY) - 120.f - at.y) / at.scale - h * ay, w, h, pane, rd32(pane + NameHash)});
+    }
+    const uint32_t n = std::min<uint32_t>(rd32(pane + Children), 400), p = rd32(pane + ChildList);
+    if (n && !Mapped(p)) return;
+    for (uint32_t i = 0; i < n; i++) Touchable(rd32(p + 4 * i), at, k, left);
+}
+
 std::vector<uint32_t> moved;   // the touch screen's views drawn elsewhere this frame
 
 // runs the game's function at the hook's address, as called
@@ -167,6 +223,11 @@ void Run(CPU* c) {
 }
 void Return(CPU* c) { c->thumb = c->r[14] & 1; c->r[15] = c->r[14] & ~1u; }
 
+bool Under(uint32_t root, uint32_t pane) {
+    for (int i = 0; i < 40 && Mapped(pane); i++, pane = rd32(pane + Parent)) if (pane == root) return true;
+    return false;
+}
+
 void ViewHook(CPU* c) {
     static bool inside;
     if (inside || !lm_single()) return;
@@ -177,9 +238,14 @@ void ViewHook(CPU* c) {
     kept.clear();
     if (g_mem[view + Screen] == 0) {
         if (name == "Cm_Hud_T") {
-            if (!P::show_hud.load(std::memory_order_relaxed)) {
-                for (const char* n : {"N_HUD_02", "N_HUD_03", "P_TeresaRadar_00", "N_GetItem_00"})
-                    if (const uint32_t p = Find(view, n)) { Keep(p + Flags); g_mem[p + Shown] = 0; Set(p + X, 4000.f); }
+            if (!P::show_hud.load(std::memory_order_relaxed) || st.open)
+                for (const char* n : {"N_HUD_01", "N_HUD_00", "P_Location_00"}) Hide(Find(view, n));
+            if (st.opened > 0.f) {   // the game behind the Game Boy Horror darkened: the HUD's own black screen
+                if (const uint32_t p = Find(view, "I_BlackMask_00")) {
+                    const uint8_t dark = static_cast<uint8_t>(255.f * P::menu_backdrop.load(std::memory_order_relaxed) * st.opened);
+                    if (dark > g_mem[p + Alpha]) { Keep(p + Alpha); g_mem[p + Alpha] = dark; }
+                    Keep(p + Shown); g_mem[p + Shown] = 1;
+                }
             }
             Edges(view);
         }
@@ -201,8 +267,17 @@ void ViewHook(CPU* c) {
     Set(root + Y, 120.f + at.y);
     Set(root + ScaleX, Rf(root + ScaleX) * at.scale * k);
     Set(root + ScaleY, Rf(root + ScaleY) * at.scale);
-    Keep(root + Flags); Keep(root + Alpha);
-    if (at.alpha < .999f) { wr16(root + Flags, rd16(root + Flags) | 8); g_mem[root + Alpha] = static_cast<uint8_t>(g_mem[root + Alpha] * at.alpha); }
+    Fade(root, at.alpha);
+    if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
+    { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
+    if (const uint32_t f = focus.load(std::memory_order_relaxed); f && !at.map) {   // the cursor's button a little larger
+        const uint32_t p = Mapped(f) ? rd32(f + Parent) : 0;
+        int left = 2000;
+        if (p && p != root && Find(root, rd32(f + NameHash), left) && Under(root, f)) {
+            const float by = 1.12f + .05f * std::sin(static_cast<float>(lm_test_clock(0.0)) * 6.f);
+            Set(p + ScaleX, Rf(p + ScaleX) * by); Set(p + ScaleY, Rf(p + ScaleY) * by);
+        }
+    }
     Set(view + ViewW, 400.f);   // (the clip rectangles of its panes are the top screen's)
     Dirty(root);
     const uint8_t screen = g_mem[context + 0x1018];
@@ -211,7 +286,11 @@ void ViewHook(CPU* c) {
     g_mem[context + 0x1018] = screen;
     PutBack();
     moved.push_back(view);
-    panel_now = {at.x, at.y, at.scale, true};
+    if (!at.map) {
+        int left = 2000;
+        Touchable(root, at, k, left);
+        panel_now = {at.x, at.y, at.scale, true};
+    }
     Return(c);
 }
 
@@ -261,20 +340,29 @@ void CollectHook(CPU* c) {
     static bool inside;
     if (inside) return;
     Look();
-    st.open = st.gbh && want_open.load(std::memory_order_relaxed);
     if (!st.gbh) want_open.store(false, std::memory_order_relaxed);
-    in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
-    if (st.open) {
-        if (const int step = page_step.exchange(0)) {
-            const int page = g_mem[st.gbh_body + GbhPageAsked];
-            g_mem[st.gbh_body + GbhPageAsked] = static_cast<uint8_t>((page + step + 3) % 3);
-        }
+    {   // (opening and closing: about a sixth of a second at the game's 30 frames)
+        const bool want = st.gbh && want_open.load(std::memory_order_relaxed);
+        st.opened = std::clamp(st.opened + (want ? .2f : -.25f), 0.f, 1.f);
+        if (!st.gbh) st.opened = 0.f;
+        if (!want && st.opened > 0.f && st.opened < .8f) st.opened = 0.f;
+        st.open = st.opened > 0.f;
+        // closed, it goes back to the map (the one in play)
+        if (!st.open && st.gbh && g_mem[st.gbh_body + GbhPage] == g_mem[st.gbh_body + GbhPageAsked] && (g_mem[st.gbh_body + GbhPage] == 1 || g_mem[st.gbh_body + GbhPage] == 2))
+            g_mem[st.gbh_body + GbhPageAsked] = 0;
     }
+    gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
+    in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
     if (!lm_single()) return;
     panel_now.on = false;
     inside = true;
     Run(c);
     inside = false;
+    {
+        std::lock_guard<std::mutex> hold(targets_lock);
+        targets.swap(targets_now);
+        targets_now.clear();
+    }
     panel_shown = panel_now;
     panel_up.store(panel_shown.on, std::memory_order_relaxed);
     Return(c);
@@ -312,15 +400,84 @@ extern "C" void lm_ui_install(void) {
 enum : uint32_t { A = 1, B = 2, Select = 4, Start = 8, Right = 0x10, Left = 0x20, Up = 0x40, Down = 0x80, R = 0x100, L = 0x200, X_ = 0x400, Y_ = 0x800,
                   Gbh = 0x2000, Zl = 0x4000, Zr = 0x8000 };
 extern "C" int lm_ui_open(void) { return want_open.load(std::memory_order_relaxed); }
-extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int*, int*) {
-    static uint32_t was;
-    const uint32_t now = *buttons, pressed = now & ~was;
+namespace {
+// A finger for the game: taps wait their turn (held 5 VBlanks, 4 between: the game reads the touch screen 30 times a second), and
+// a drag follows the stick (the zoomed map)
+struct Finger { int x = 0, y = 0, held = 0, rest = 0; } finger;
+void Tap(const Target& t) { if (!finger.held && !finger.rest) finger = {static_cast<int>(t.x), static_cast<int>(t.y), 5, 4}; }
+const Target* Named(const std::vector<Target>& all, uint32_t hash) {
+    for (auto i = all.rbegin(); i != all.rend(); ++i) if (i->name == hash) return &*i;
+    return nullptr;
+}
+const Target* Near(const std::vector<Target>& all, uint32_t hash, float x, float y, float within) {
+    for (auto i = all.rbegin(); i != all.rend(); ++i) if (i->name == hash && std::fabs(i->x - x) < within && std::fabs(i->y - y) < within) return &*i;
+    return nullptr;
+}
+constexpr uint32_t TabButton = Hash("B_GBHTab_00"), PlainButton = Hash("I_GBHBtn_00"), MapArea = Hash("N_MapScissoring_00"), CloseButton = Hash("B_ButtonClose_00");
+
+// the button next to `from` in a direction: the nearest, straight ahead before to the side
+const Target* Next(const std::vector<Target>& all, const Target* from, int dx, int dy) {
+    const Target* best = nullptr; float least = 1e9f;
+    for (const Target& t : all) {
+        if (t.name == MapArea || t.name == TabButton || &t == from) continue;
+        const float x = t.x - (from ? from->x : 160.f), y = t.y - (from ? from->y : 120.f);
+        const float ahead = x * dx + y * dy, aside = std::fabs(x * dy) + std::fabs(y * dx);
+        if (from && ahead < 4.f) continue;
+        const float far = from ? ahead + aside * 2.5f : t.x + t.y * 4.f;   // (none yet: the first from the top left)
+        if (far < least) { least = far; best = &t; }
+    }
+    return best;
+}
+}  // namespace
+
+extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) {
+    static uint32_t was; static int repeat;
+    const bool flat = std::abs(*cx) < 90 && std::abs(*cy) < 90;
+    const uint32_t stick = flat ? 0 : std::abs(*cx) > std::abs(*cy) ? (*cx > 0 ? Right : Left) : (*cy > 0 ? Up : Down);
+    const uint32_t now = *buttons | (gbh_page.load() == 0 ? 0 : stick);
+    uint32_t pressed = now & ~was;
+    const uint32_t pad = now & (Up | Down | Left | Right);
+    if (pad && pad == (was & (Up | Down | Left | Right))) { if (++repeat >= 24) { repeat = 18; pressed |= pad; } } else repeat = 0;
     was = now;
+    static int sx, sy; static bool dragging;
     if (pressed & Gbh) want_open.store(!want_open.load() && !lm_overlay_visible());
-    if (!want_open.load()) return 0;
-    if (pressed & B) want_open.store(false);
-    if (pressed & (Zl | Zr)) page_step.fetch_add(pressed & Zr ? 1 : -1);
-    *buttons = 0; *cx = *cy = 0;
+    if (want_open.load()) {
+        std::vector<Target> all;
+        { std::lock_guard<std::mutex> hold(targets_lock); all = targets; }
+        const uint32_t f = focus.load();
+        const Target* on = nullptr;
+        for (const Target& t : all) if (t.pane == f && t.name != TabButton) on = &t;
+        const Target* close = Named(all, CloseButton);
+        const int page = gbh_page.load();
+        if (pressed & B) { if (close) Tap(*close); else want_open.store(false); }
+        if (pressed & (Zl | Zr | L | R) && !close) {   // the next page: its tab
+            const int to = (page == 0 ? 1 : page == 1 ? 0 : 2) + (pressed & (Zr | R) ? 1 : -1);   // (the tabs' order: items, map, ghosts)
+            if (const Target* t = Near(all, TabButton, 65.f + 95.f * static_cast<float>((to + 3) % 3), 207.f, 30.f)) Tap(*t);
+            focus.store(0);
+        }
+        if (page == 0 && !close) {
+            if (pressed & Up) if (const Target* t = Near(all, PlainButton, 40.f, 81.f, 16.f)) Tap(*t);
+            if (pressed & Down) if (const Target* t = Near(all, PlainButton, 40.f, 145.f, 16.f)) Tap(*t);
+            if (pressed & (A | X_)) if (const Target* t = Near(all, PlainButton, 284.f, 114.f, 20.f)) Tap(*t);
+            // the zoomed map: the stick drags it
+            const Target* map = Named(all, MapArea);
+            if (map && (std::abs(*cx) > 30 || std::abs(*cy) > 30)) {
+                if (!dragging) { dragging = true; sx = static_cast<int>(map->x); sy = static_cast<int>(map->y); }
+                else { sx -= *cx / 40; sy += *cy / 40; }
+                if (std::abs(sx - static_cast<int>(map->x)) > 60 || std::abs(sy - static_cast<int>(map->y)) > 45) dragging = false;   // (lifted, and again from the middle)
+                else { *buttons = 0; *cx = *cy = 0; *x = sx; *y = sy; return 1; }
+            } else dragging = false;
+        } else {
+            if (const uint32_t d = pressed & (Up | Down | Left | Right))
+                if (const Target* t = Next(all, on, d & Right ? 1 : d & Left ? -1 : 0, d & Down ? 1 : d & Up ? -1 : 0)) { focus.store(t->pane); on = t; }
+            if (pressed & A) { if (on) Tap(*on); else if (close) Tap(*close); }
+        }
+        *buttons = 0; *cx = *cy = 0;
+    } else {
+        focus.store(0); dragging = false;
+    }
+    if (finger.held) { finger.held--; *x = finger.x; *y = finger.y; return 1; }
+    if (finger.rest) finger.rest--;
     return 0;
 }
 
