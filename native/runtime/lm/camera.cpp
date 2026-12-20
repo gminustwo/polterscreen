@@ -40,9 +40,19 @@ void UpdateHook(CPU* c) {
     given = want;
 }
 
+// What an aim's push is read from (0x255288: the stick, the C Stick, buttons... its fifth argument, on the stack). 12 is the
+// console tilted up and down; 13, where the game uses it, tilted both ways. The gyro of a controller in the hands aims both ways
+// everywhere (motion.c gives the game the controller's turning left and right for the console's tilting).
+constexpr GameAddr AimSource{0x255288};
+void AimHook(CPU* c) {
+    const uint32_t at = c->r[13];
+    if (lm_gyro_scale() > 0.f && k_region_state(at) && rd32(at) == 12) wr32(at, 13);
+}
+
 }  // namespace
 
 extern "C" void lm_camera_install(void) {
+    rt_add_call_hook(AimSource, AimHook);
     if (rd32(Update) != 0xE92D401Fu && rd32(Update) == 0) return;
     rt_add_call_hook(Update, UpdateHook);
 }

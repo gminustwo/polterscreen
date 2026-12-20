@@ -11,6 +11,7 @@
  * any, the console lies still. */
 #include "motion.h"
 #include "input.h"
+#include "lm/lm.h"
 #include <SDL.h>
 #include <math.h>
 #include <pthread.h>
@@ -39,8 +40,11 @@ void motion_bind(KObject *shared, KObject *accel, KObject *gyro) {
 }
 /* from SDL's axes (x right, y up, z toward the player; radians a second, meters a second squared) to the 3DS's */
 void motion_pad_gyro(const float v[3]) {
-    const float deg = 57.2957795f;
-    pthread_mutex_lock(&M); rate[0] = -v[0] * deg; rate[1] = v[1] * deg; rate[2] = -v[2] * deg; rate_at = secs(); pthread_mutex_unlock(&M);
+    const float deg = 57.2957795f * lm_gyro_scale();
+    pthread_mutex_lock(&M); 
+    /* the game aims by the console's pitch (x) and roll (z), never its yaw: a controller is turned, not rolled, so its yaw goes
+       with the roll */
+    rate[0] = -v[0] * deg; rate[1] = v[1] * deg; rate[2] = (-v[2] - v[1]) * deg; rate_at = secs(); pthread_mutex_unlock(&M);
 }
 void motion_pad_accel(const float v[3]) {
     const float g = 1.f / 9.80665f;

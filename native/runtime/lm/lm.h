@@ -27,6 +27,8 @@ const char *lm_state_message(void);          /* state.c: "Saved", "Loaded"... on
 int lm_fxaa(void);                           /* FXAA on the game's picture (#51) */
 int lm_smooth_packs(void);                   /* texture packs' textures filtered smoothly (#51) */
 int lm_grade(float *v);                      /* brightness, contrast, saturation into v[0..2] (#25); 0 when all are 1 */
+float lm_gyro_scale(void);                   /* the controller's gyro to the console's (0: off) */
+float lm_mouse_scale(void);                  /* the mouse's movement to the right stick's */
 float lm_bloom(void);                        /* the player's Bloom setting, 1 = the game's glow as drawn */
 int lm_hdr(float *peak, float *paper);       /* HDR on; its brightness in nits (0 = the display's) */
 /* stereoscopic 3D (#17): 0 off, 1 side by side at half width (each eye squeezed into half the window: 3D TVs, Acer
@@ -100,6 +102,7 @@ void lm_pad_combo_fired(void);     /* video.c: a save-state combo went off (its 
 int  lm_input_pad_active(void);    /* the last input came from a gamepad */
 void lm_input_device(int pad, int sdl_type);   /* video.c: the input just used (0 = keyboard/mouse) */
 void lm_input_bindings_changed(void);
+void lm_input_pad_gyro(int on);    /* the controller in use aims by its gyro */
 int  lm_settings_choose(void);     /* the SDL button that chooses in the port's settings menu (a Nintendo pad's right one), and goes back */
 int  lm_settings_back(void);
 int  lm_glyph_sheet(const uint8_t *level0, uint32_t w, uint32_t h, int fmt);   /* pica_vk.c: a texture of the game's with a button's picture (1 on), or 0 */

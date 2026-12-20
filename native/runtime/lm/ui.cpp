@@ -334,6 +334,7 @@ void ViewHook(CPU* c) {
         if (name == "Cm_Hud_T") {
             if (!P::show_hud.load(std::memory_order_relaxed) || st.open)
                 for (const char* n : {"N_HUD_01", "N_HUD_00", "P_Location_00"}) Hide(Find(view, n));
+
             if (st.opened > 0.f) {   // the game behind the Game Boy Horror darkened: the HUD's own black screen
                 if (const uint32_t p = Find(view, "I_BlackMask_00")) {
                     const uint8_t dark = static_cast<uint8_t>(255.f * P::menu_backdrop.load(std::memory_order_relaxed) * st.opened);

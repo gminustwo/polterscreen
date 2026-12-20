@@ -24,6 +24,7 @@
  * shaders. The 3D then runs on the CPU (pica_sw.c). */
 #include "gpu.h"
 #include "input.h"
+#include "motion.h"
 #include "lm/lm.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -1879,6 +1880,8 @@ static void pad_open(int idx) {
 #endif
                                        about, sizeof about);
             fprintf(stderr, "pwr: controller opened: %s (%s; %s)\n", SDL_GameControllerName(gcs[i]), t >= 0 && t < (int)(sizeof types / sizeof *types) ? types[t] : "?", about);
+            SDL_GameControllerSetSensorEnabled(gcs[i], SDL_SENSOR_GYRO, SDL_TRUE);   /* (motion.c: the game aims with the console's own) */
+            SDL_GameControllerSetSensorEnabled(gcs[i], SDL_SENSOR_ACCEL, SDL_TRUE);
             if (!gc) pad_used(gcs[i]);   /* the first one names the buttons until another is used */
             return;
         }
@@ -1893,6 +1896,15 @@ static void pad_open(int idx) {
         fprintf(stderr, "pwr: controller opened: %s (joystick, %d buttons, %d axes, %d hats; %s)\n", SDL_JoystickName(joy), SDL_JoystickNumButtons(joy),
                 SDL_JoystickNumAxes(joy), SDL_JoystickNumHats(joy), about);
     }
+}
+/* the controller in use turning and leaning: the 3DS's gyroscope and accelerometer (motion.c) */
+static void pad_motion(void) {
+    static int had; float v[3];
+    if (gc && SDL_GameControllerIsSensorEnabled(gc, SDL_SENSOR_GYRO) && !SDL_GameControllerGetSensorData(gc, SDL_SENSOR_GYRO, v, 3)) {
+        motion_pad_gyro(v); had = 1;
+        if (SDL_GameControllerIsSensorEnabled(gc, SDL_SENSOR_ACCEL) && !SDL_GameControllerGetSensorData(gc, SDL_SENSOR_ACCEL, v, 3)) motion_pad_accel(v);
+    } else if (had) { had = 0; motion_pad_gone(); }
+    lm_input_pad_gyro(had && lm_gyro_scale() > 0.f);
 }
 static void pad_axes(void) {
     int x, y, rx, ry;
@@ -2038,7 +2050,7 @@ static void mouse_frame(Rect rt) {
     const int play = lm_in_play() && !lm_overlay_visible() && lm_single();
     if (!play) { mouse.left = mouse.right = 0; mouse.dx = mouse.dy = mouse.ax = mouse.ay = 0; }
     /* counts a tick as a push: about 12 of them is all the way; eased, so a hand's jitter is not the light's */
-    const float full = 12.f * 60.f / (float)(target_fps > 0 ? target_fps : 60);
+    const float full = 12.f * 60.f / (float)(target_fps > 0 ? target_fps : 60) / lm_mouse_scale();
     const float px = mouse.dx / full, py = -mouse.dy / full;
     mouse.ax += (px - mouse.ax) * .5f; mouse.ay += (py - mouse.ay) * .5f;
     mouse.dx = mouse.dy = 0;
@@ -2535,6 +2547,7 @@ int video_frame(void) {
     stage_set(STAGE_MAIN, "reading the screens (the bottom screen's read-back)");
     if (opt_layout == L_AUTO) auto_update(now_s(), bottom_click);
     mouse_frame(rt);
+    pad_motion();
     ScreenSource top, bottom;
     gsp_screens(&top, &bottom);
     /* the top screen from guest memory only when the GPU presenter has no copy of it at the internal resolution to show

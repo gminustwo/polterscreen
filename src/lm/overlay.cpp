@@ -358,6 +358,8 @@ void PlayerSettings::Publish() const {
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
     P::zoom = s.camera_zoom;
+    P::gyro = gyro_aim ? gyro_sensitivity : 0.f;
+    P::mouse = mouse_sensitivity;
     P::show_hud = s.show_hud;
     P::hud_size = s.hud_size;
     P::hud_within_16_9 = s.hud_within_16_9;
@@ -995,7 +997,7 @@ int FaceDiamond(const std::array<int, 4>& face, const std::function<std::string(
     return pressed;
 }
 
-void Overlay::DrawControls(float scale, float label_width,
+bool Overlay::DrawControls(PlayerSettings& p, float scale, float label_width,
                            const std::function<void()>& default_focus) {
     ControlsSnapshot snapshot;
     {
@@ -1025,10 +1027,10 @@ void Overlay::DrawControls(float scale, float label_width,
         Section("FACE BUTTONS");
         const auto does = [&](int control) -> std::string {
             switch (control) {
-            case 0: return "A: flashlight, open, choose";
-            case 1: return "B: keep facing, back";
-            case 2: return "X: search";
-            case 3: return "Y: call";
+            case 0: return "A: flashlight, choose";
+            case 1: return "B: walk sideways, back";
+            case 2: return "X: open, shake, talk";
+            case 3: return "Y: search";
             case -1: return "Nothing";
             }
             for (const auto& row : snapshot.rows) if (row.id == control) return row.label;
@@ -1058,6 +1060,19 @@ void Overlay::DrawControls(float scale, float label_width,
                                 "game's menus follow it as play does. This settings menu always chooses with {MenuChoose} and goes "
                                 "back with {MenuBack}.").c_str());
         Section("OPTIONS");
+    }
+    bool changed = false;
+    if (native) {
+        Label("Gyro aiming", label_width);
+        changed |= OnOff("##gyro", &p.gyro_aim);
+        ImGui::BeginDisabled(!p.gyro_aim);
+        Label("Gyro sensitivity", label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::SliderFloat("##gyrospeed", &p.gyro_sensitivity, AimScaleMin, AimScaleMax, "%.2fx");
+        ImGui::EndDisabled();
+        Label("Mouse sensitivity", label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::SliderFloat("##mousespeed", &p.mouse_sensitivity, AimScaleMin, AimScaleMax, "%.2fx");
     }
     // the controller's rumble (the 3DS has none: lm/rumble.cpp)
     if (snapshot.rumble_option) {
@@ -1102,8 +1117,8 @@ void Overlay::DrawControls(float scale, float label_width,
     // The reference, at the page's end: Polterscreen names the keys or buttons of the device in use (ButtonGlyphs::Keys).
     const std::vector<std::string> reference = {
         ButtonGlyphs::Keys("Move: {Stick}        Aim: the right stick, the mouse or the controller's gyro"),
-        ButtonGlyphs::Keys("Poltergust: {R} draws in, {L} blows out        Flashlight: {A} or {ZR}"),
-        ButtonGlyphs::Keys("Search: {X} or {ZL}        Call: {Y}        Keep facing one way: hold {B}        Pause: {Start}"),
+        ButtonGlyphs::Keys("Poltergust: {R} draws in, {L} blows out        Flashlight off: hold {A}"),
+        ButtonGlyphs::Keys("Open, shake, talk: {X}        Search with the Game Boy Horror: {Y}        Walk sideways: hold {B}        Pause: {Start}"),
         ButtonGlyphs::Keys("The Game Boy Horror: {Gbh} opens it, {Tabs} change its page, {Gbh} or {B} puts it away"),
         ButtonGlyphs::Keys("Settings: {Close}        Fullscreen: F11"),
         "Fast-forward, held: the right stick's click, or G",
@@ -1140,6 +1155,7 @@ void Overlay::DrawControls(float scale, float label_width,
     for (const auto& line : reference) {
         Note(line.c_str());
     }
+    return changed;
 }
 
 ModsSnapshot Overlay::ModsCopy() {
@@ -2055,7 +2071,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             end_tab_item();
         }
         if (tab_item("Controls", 3)) {
-            DrawControls(scale, label_width, default_focus);
+            player_changed |= DrawControls(p, scale, label_width, default_focus);
             end_tab_item();
         }
         if (tab_item("Mods", 4)) {

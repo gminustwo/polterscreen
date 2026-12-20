@@ -33,6 +33,9 @@ void PlayerSettings::Load(const std::string& path) {
     fill_16_10 = fill_16_10 && widescreen;
     flag("aspect_4_3", aspect_4_3);
     within("camera_zoom", camera_zoom, CameraZoomMin, CameraZoomMax);
+    flag("gyro_aim", gyro_aim);
+    within("gyro_sensitivity", gyro_sensitivity, AimScaleMin, AimScaleMax);
+    within("mouse_sensitivity", mouse_sensitivity, AimScaleMin, AimScaleMax);
     flag("show_hud", show_hud);
     within("hud_size", hud_size, .5f, 1.25f);
     flag("hud_within_16_9", hud_within_16_9);
@@ -87,6 +90,9 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("fill_16_10", fill_16_10);
     flag("aspect_4_3", aspect_4_3);
     number("camera_zoom", camera_zoom);
+    flag("gyro_aim", gyro_aim);
+    number("gyro_sensitivity", gyro_sensitivity);
+    number("mouse_sensitivity", mouse_sensitivity);
     flag("show_hud", show_hud);
     number("hud_size", hud_size);
     flag("hud_within_16_9", hud_within_16_9);
@@ -228,3 +234,6 @@ extern "C" int lm_hdr(float* peak, float* paper) {
 extern "C" const char* lm_settings_file(void) {
     return settings_path.c_str();
 }
+
+extern "C" float lm_gyro_scale(void) { return LM::Presentation::gyro.load(std::memory_order_relaxed); }
+extern "C" float lm_mouse_scale(void) { return LM::Presentation::mouse.load(std::memory_order_relaxed); }

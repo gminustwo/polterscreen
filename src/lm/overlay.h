@@ -33,6 +33,9 @@ struct PlayerSettings {
     bool fill_16_10 = true;  ///< Never on without widescreen
     bool aspect_4_3 = false; ///< In place of widescreen while on
     float camera_zoom = 1.f; ///< CameraZoomMin..CameraZoomMax
+    bool gyro_aim = true;          ///< The controller's gyro aims, as the 3DS's own does (runtime/motion.c)
+    float gyro_sensitivity = 1.f;  ///< AimScaleMin..AimScaleMax, of the controller's turning
+    float mouse_sensitivity = 1.f; ///< ...and of the mouse's movement (runtime/video.c mouse_frame)
     // The interface
     bool show_hud = true;
     float hud_size = 1.f;    ///< .5 to 1.25
@@ -96,6 +99,9 @@ inline constexpr std::array<Language, 3> Languages{{
 }};
 
 /// Camera zoom range: the widest and the closest view in play (1 is the game's).
+/// Gyro and mouse sensitivity range.
+inline constexpr float AimScaleMin = .25f;
+inline constexpr float AimScaleMax = 4.f;
 inline constexpr float CameraZoomMin = .8f;
 inline constexpr float CameraZoomMax = 1.3f;
 
@@ -489,7 +495,8 @@ private:
                     const std::function<void()>& default_focus);
     /// polterscreen: the Save sync row (the launcher's Game tab and the game's), only while save sync is on.
     void DrawSaveSync(const LauncherSnapshot& launcher, float label_width);
-    void DrawControls(float scale, float label_width, const std::function<void()>& default_focus);
+    /// true: one of `p`'s changed
+    bool DrawControls(PlayerSettings& p, float scale, float label_width, const std::function<void()>& default_focus);
     void DrawGameMods(const std::function<void()>& default_focus);
     void DrawTexturePacks(float label_width, const std::function<void()>& default_focus);
     /// The rows of a mod list: enable each one, move it up or down. Returns how many there are.

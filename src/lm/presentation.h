@@ -34,6 +34,8 @@ inline constexpr float FourThreeAspect = 4.f / 3.f;
 inline std::atomic<float> view_aspect{NativeAspect};
 /// The camera's zoom in play: above 1 closer, below 1 further back (its field of view; lm/camera.cpp).
 inline std::atomic<float> zoom{1.f};
+/// The controller's gyro to the console's (0: not used; runtime/motion.c), the mouse's movement to the right stick's (video.c).
+inline std::atomic<float> gyro{1.f}, mouse{1.f};
 
 // ---- the interface (lm/ui.cpp) ---- (sizes: 1 is the 3DS's)
 inline std::atomic<bool> show_hud{true};          ///< Luigi's health, the elements, the Boo Radar, the money found
