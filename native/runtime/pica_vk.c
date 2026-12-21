@@ -1207,7 +1207,8 @@ static VkImageView tex_get_(int unit, int *full) {
         if (t->rep.img) img_retire(&t->rep);
         t->rep_extra = 0;
         t->find_pending = 0;
-        t->rep_key = lm_textures_active() ? lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending) : 0;
+        /* (not the sheets the port draws itself, lm/glyphs.cpp: its buttons over any pack's, the user's ask, 2026-12-21) */
+        t->rep_key = lm_textures_active() && !t->glyph_sheet ? lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending) : 0;
     } else if (t->find_pending)   /* a pack worker works out its hash: asked again (the game's texture shows meanwhile) */
         t->rep_key = lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending);
     if (!t->rep_key && !t->find_pending && t->glyph_sheet) t->rep_key = lm_glyph_key(t->glyph_sheet);   /* (no pack's: the port's own buttons, large) */

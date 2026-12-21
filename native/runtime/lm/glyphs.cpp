@@ -307,22 +307,21 @@ void DrawTextSheet(uint8_t* rgba, uint32_t w, uint32_t h) {
         Stick(cell(3, 2), "L"); Stick(cell(4, 2), "L");
     }
 }
-void DrawFloatingX(uint8_t* rgba, uint32_t w, uint32_t h) {   // (the game's: a metal disc lit from above, the letter sunk into it)
+// (the X that floats over Luigi by a thing to look at: as the text's buttons, the glyph in black on a white disc, the user's ask,
+// 2026-12-21; the game's was a metal disc, the letter sunk into it)
+void DrawFloatingX(uint8_t* rgba, uint32_t w, uint32_t h) {
     std::memset(rgba, 0, std::size_t{w} * h * 4);
     const Canvas c{rgba, w, h, static_cast<float>(w) / 32.f, 0.f, 0.f};
-    const auto metal = [](float, float y, float* o) {
-        const float t = std::clamp((y - 1.f) / 30.f, 0.f, 1.f), v = t < .12f ? .92f : .84f - .34f * t;
-        o[0] = v * .92f; o[1] = v * .97f; o[2] = v * .98f; o[3] = 1.f;
-    };
-    const float ink[4] = {.17f, .22f, .23f, 1.f};
+    const auto rim = [](float, float, float* o) { std::copy(kText.rim, kText.rim + 4, o); };
+    const auto fill = [](float, float, float* o) { std::copy(kText.fill, kText.fill + 4, o); };
     const Mark m = MarkOf(C_X);
     const float cx = 16.f, cy = 16.f;
     const bool wide = !m.disc && m.text.size() > 1;
     const auto shape = [&](float x, float y, float in) { return wide ? Box(x, y, cx, cy, 15.f - in, 10.5f - in, 5.f - in) : std::hypot(x - cx, y - cy) - 14.4f + in; };
-    c.Fill(32, 32, [&](float x, float y) { return shape(x, y, 0.f); }, [](float, float y, float* o) { const float v = .55f - .35f * y / 32.f; o[0] = v * .8f; o[1] = v; o[2] = v; o[3] = 1.f; });
-    c.Fill(32, 32, [&](float x, float y) { return shape(x, y, 1.1f); }, metal);
-    if (m.symbol != G::NoSymbol) { Symbol(c, 32, 32, cx, cy, 13.f, m.symbol, 1.35f, ink); return; }
-    float t; const auto l = Text(m.text, cx, cy, wide ? 22.f : 12.f, wide ? 11.f : 15.f, &t); Lines(c, 32, 32, l, std::min(t, 1.5f), ink);
+    c.Fill(32, 32, [&](float x, float y) { return shape(x, y, 0.f); }, rim);
+    c.Fill(32, 32, [&](float x, float y) { return shape(x, y, 2.f); }, fill);
+    if (m.symbol != G::NoSymbol) { Symbol(c, 32, 32, cx, cy, 12.4f, m.symbol, 1.25f, kText.ink); return; }
+    float t; const auto l = Text(m.text, cx, cy, wide ? 21.f : 11.f, wide ? 10.f : 14.f, &t); Lines(c, 32, 32, l, std::min(t, 1.4f), kText.ink);
 }
 
 std::atomic<bool> pad_gyro{false};

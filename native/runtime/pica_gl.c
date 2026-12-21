@@ -741,7 +741,8 @@ static GLuint tex_get(int unit, int *flush) {
         t->glyph_sheet = lm_glyph_sheet(g_mem + addr, w, h, fmt); t->glyph_ver = lm_glyph_version_of(t->glyph_sheet);
         tex_delete(&t->rep);
         t->rep_extra = 0; t->find_pending = 0;
-        t->rep_key = lm_textures_active() ? lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending) : 0;
+        /* (not the sheets the port draws itself, lm/glyphs.cpp: its buttons over any pack's, the user's ask, 2026-12-21) */
+        t->rep_key = lm_textures_active() && !t->glyph_sheet ? lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending) : 0;
         tex_upload(t);
     } else if (t->find_pending)   /* a pack worker works out its hash: asked again (the game's texture shows meanwhile) */
         t->rep_key = lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending);
