@@ -281,9 +281,25 @@ static int aff_same(const Aff *a, const Aff *b) {
     }
     return 1;
 }
+/* A camera's change turns and moves the view, nothing more: its turn's rows of length 1, each across the others. This
+   game's c3-c5 are not always the camera's rows: in the opening's forest they are vectors two of which are nearly the same,
+   and the "change" between frames worked out from them stretched the view twice over and sheared it; Luigi (drawn as in
+   N: his vertices are written anew each frame) was moved by it out of the view in the pictures between, gone for a few
+   at a time (2026-12-20, the user: "luigi is blinking like crazy"). Such a change is no vote. (PWR_FI_ANY_CAMERA=1: as before) */
+static int aff_rigid(const Aff *a) {
+    static int any = -1; if (any < 0) any = getenv("PWR_FI_ANY_CAMERA") != NULL;
+    if (any) return 1;
+    for (int r = 0; r < 3; r++) for (int s = r; s < 3; s++) {
+        double dot = 0; for (int c = 0; c < 3; c++) dot += a->m[r][c] * a->m[s][c];
+        if (!(fabs(dot - (r == s ? 1.0 : 0.0)) < 0.02)) return 0;
+    }
+    const double (*m)[4] = (const double (*)[4])a->m;
+    return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]) > 0;
+}
 static Aff cam; static int cam_ok;   /* N-1's view into N's */
 static int cam_smooth;               /* a camera that moves, not a cut */
 static int no_camera(void) { static int no = -1; if (no < 0) no = getenv("PWR_FI_NO_CAMERA") != NULL; return no; }
+static int camlog(void) { static int on_ = -1; if (on_ < 0) on_ = getenv("PWR_FI_CAMLOG") != NULL; return on_; }
 static double cam_axes[3][3];       /* N's camera rows' columns, each of length 1 (the meshes' scales taken out) */
 static unsigned st_cam, st_nocam;    /* frames with the camera's change found, without (fi_stats) */
 static void draw_kinds(FiFrame *f) {   /* each draw's key hashed, how many alike, whether any alike sets a place */
@@ -315,7 +331,12 @@ static void find_camera(FiFrame *n, const FiFrame *p) {
         for (int k = 0; k < p->ndraw; k++) {
             const FiDraw *e = &p->draws[k];
             if (e->khash != d->khash) continue;
-            if (e->alike == 1 && e->depth && aff_change(&d->cf[ROW_CAM], &e->cf[ROW_CAM], &votes[nv])) who[nv++] = i;
+            if (e->alike == 1 && e->depth && aff_change(&d->cf[ROW_CAM], &e->cf[ROW_CAM], &votes[nv])) {
+                {   static int cnt; if (camlog() && fi_trace(&cnt, 3000)) {   /* (PWR_FI_CAMLOG=1 with PWR_FI_TRACE: each vote, how far from a turn) */
+                    double dev = 0; for (int r = 0; r < 3; r++) for (int s = r; s < 3; s++) { double dot = 0; for (int c = 0; c < 3; c++) dot += votes[nv].m[r][c] * votes[nv].m[s][c]; dev = fmax(dev, fabs(dot - (r == s))); }
+                    fprintf(stderr, "fi vote: picture %u draw %d key %x %x %x %x %x off %.4g rigid %d move %.4g %.4g %.4g\n", g_fi_pictures, i, d->key[0], d->key[1], d->key[2], d->key[3], d->key[4], dev, aff_rigid(&votes[nv]), votes[nv].m[0][3], votes[nv].m[1][3], votes[nv].m[2][3]); } }
+                if (aff_rigid(&votes[nv])) who[nv++] = i;
+            }
             break;
         }
     }
@@ -741,6 +762,14 @@ static void camera_only(const FiFrame *n, int i) {
     V4 now[3];
     if (n->draws[i].cam_here) { memcpy(now, &saved_cf[ROW_CAM], sizeof now); camera_rows(n, now, &pica_vs_cf[ROW_CAM]); }
     if (n->draws[i].cam_second) { memcpy(now, &saved_cf[ROW_SECOND], sizeof now); camera_rows(n, now, &pica_vs_cf[ROW_SECOND]); }
+    {   static int cnt; if (camlog() && fi_trace(&cnt, 3000)) {   /* (PWR_FI_CAMLOG=1 with PWR_FI_TRACE: the rows it moved) */
+        fprintf(stderr, "fi cam: picture %u t %.3f draw %d here %d second %d back", g_fi_pictures, fi_t, i, n->draws[i].cam_here, n->draws[i].cam_second);
+        for (int r = 0; r < 3; r++) fprintf(stderr, " [%.4f %.4f %.4f %.4f]", n->back.m[r][0], n->back.m[r][1], n->back.m[r][2], n->back.m[r][3]);
+        for (int r = 0; r < 3; r++) fprintf(stderr, " c%d (%g %g %g %g)->(%g %g %g %g)", ROW_CAM + r, saved_cf[ROW_CAM + r].x, saved_cf[ROW_CAM + r].y, saved_cf[ROW_CAM + r].z, saved_cf[ROW_CAM + r].w,
+                                            pica_vs_cf[ROW_CAM + r].x, pica_vs_cf[ROW_CAM + r].y, pica_vs_cf[ROW_CAM + r].z, pica_vs_cf[ROW_CAM + r].w);
+        for (int r = 0; r < 3; r++) fprintf(stderr, " c%d (%g %g %g %g)->(%g %g %g %g)", ROW_SECOND + r, saved_cf[ROW_SECOND + r].x, saved_cf[ROW_SECOND + r].y, saved_cf[ROW_SECOND + r].z, saved_cf[ROW_SECOND + r].w,
+                                            pica_vs_cf[ROW_SECOND + r].x, pica_vs_cf[ROW_SECOND + r].y, pica_vs_cf[ROW_SECOND + r].z, pica_vs_cf[ROW_SECOND + r].w);
+        fputc('\n', stderr); } }
 }
 void fi_draw_pre(int indexed) {
     overridden = 0;
