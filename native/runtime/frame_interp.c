@@ -325,17 +325,31 @@ static int axes_of(const V4 *c, double ax[3][3]) {
     }
     return 1;
 }
+/* A draw's c3-c5 as a camera's rows times a mesh's place and scale: their three columns across each other. This game's
+   shaders often hold other vectors there (the lights' directions: (0, 0, -1), (0.87, 0, 0.5), ... in the Foyer's candle
+   flames and in Luigi), which change a little with the scene; draws sharing them "agreed" on a change of the camera that
+   was theirs, and the flames, drawn as in N and moved by it, were out of the view in most pictures between (2026-12-21,
+   the user: "a ton of flicker in the flames"). Only rows like a camera's vote, and so only those follow it. */
+static int camera_like(const V4 *c) {
+    double ax[3][3];
+    if (!axes_of(c, ax)) return 0;
+    for (int a = 0; a < 3; a++) for (int b = a + 1; b < 3; b++) {
+        double dot = 0; for (int r = 0; r < 3; r++) dot += ax[r][a] * ax[r][b];
+        if (!(fabs(dot) < 0.02)) return 0;
+    }
+    return 1;
+}
 static void find_camera(FiFrame *n, const FiFrame *p) {
     cam_ok = cam_smooth = 0; n->back_ok = 0;
     for (int i = 0; i < n->ndraw; i++) n->draws[i].cam_here = n->draws[i].cam_second = 0;
     Aff votes[48]; int who[48], nv = 0;
     for (int i = 0; i < n->ndraw && nv < 48; i++) {
         const FiDraw *d = &n->draws[i];
-        if (d->alike != 1 || !d->depth) continue;
+        if (d->alike != 1 || !d->depth || !camera_like(&d->cf[ROW_CAM])) continue;
         for (int k = 0; k < p->ndraw; k++) {
             const FiDraw *e = &p->draws[k];
             if (e->khash != d->khash) continue;
-            if (e->alike == 1 && e->depth && aff_change(&d->cf[ROW_CAM], &e->cf[ROW_CAM], &votes[nv])) {
+            if (e->alike == 1 && e->depth && camera_like(&e->cf[ROW_CAM]) && aff_change(&d->cf[ROW_CAM], &e->cf[ROW_CAM], &votes[nv])) {
                 {   static int cnt; if (camlog() && fi_trace(&cnt, 3000)) {   /* (PWR_FI_CAMLOG=1 with PWR_FI_TRACE: each vote, how far from a turn) */
                     double dev = 0; for (int r = 0; r < 3; r++) for (int s = r; s < 3; s++) { double dot = 0; for (int c = 0; c < 3; c++) dot += votes[nv].m[r][c] * votes[nv].m[s][c]; dev = fmax(dev, fabs(dot - (r == s))); }
                     fprintf(stderr, "fi vote: picture %u draw %d key %x %x %x %x %x off %.4g rigid %d move %.4g %.4g %.4g\n", g_fi_pictures, i, d->key[0], d->key[1], d->key[2], d->key[3], d->key[4], dev, aff_rigid(&votes[nv]), votes[nv].m[0][3], votes[nv].m[1][3], votes[nv].m[2][3]); } }
