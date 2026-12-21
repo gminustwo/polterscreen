@@ -30,3 +30,5 @@ evtrace.txt
 /Play/
 # save states and anything else a test run leaves at the root
 /states/
+# Claude Code settings of this PC (never published)
+/.claude/
