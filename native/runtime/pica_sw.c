@@ -800,7 +800,7 @@ static C4 oprgb(int op, C4 c) {
 static float comb(int op, float a, float b, float c) {
     switch (op) {
     case 0: return a; case 1: return a * b; case 2: return a + b; case 3: return a + b - 0.5f;
-    case 4: return a * c + b * (1 - c); case 5: return a - b; case 8: return a * b + c; case 9: return (a + b) * c;
+    case 4: return a * c + b * (1 - c); case 5: return a - b; case 8: return a * b + c; case 9: return fminf(a + b, 1.0f) * c;   /* (the sum clamped first: shaders/pica.frag) */
     default: return a;
     }
 }
