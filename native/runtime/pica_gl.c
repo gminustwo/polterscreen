@@ -746,7 +746,9 @@ static GLuint tex_get(int unit, int *flush) {
     } else if (t->find_pending)   /* a pack worker works out its hash: asked again (the game's texture shows meanwhile) */
         t->rep_key = lm_texture_find(g_mem + addr, w, h, fmt, t->hash, &t->find_pending);
     if (!t->rep_key && !t->find_pending && t->glyph_sheet) t->rep_key = lm_glyph_key(t->glyph_sheet);   /* (no pack's: the port's own buttons, large) */
-    if (g_lm_dump_gen && (need || t->dump_gen != g_lm_dump_gen)) {   /* "Dump game textures": offered once (lm/textures.cpp) */
+    /* "Dump game textures": offered once (lm/textures.cpp); not the sheets the port draws itself (lm/glyphs.cpp: the buttons, the aim
+       hint): a pack made from a dump took the 3DS's pictures back over the controller's */
+    if (g_lm_dump_gen && !t->glyph_sheet && (need || t->dump_gen != g_lm_dump_gen)) {
         t->dump_gen = g_lm_dump_gen; lm_texture_dump(g_mem + addr, w, h, fmt, t->hash);
     }
     if (t->rep_key && !t->rep) tex_replace(t);
