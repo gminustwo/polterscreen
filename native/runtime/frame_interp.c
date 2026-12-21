@@ -42,6 +42,7 @@ typedef struct {
     uint32_t ibh, vbh;           /* (PWR_FI_VBCHECK: its buffers' hashes as recorded) */
     uint32_t vbase, voff[12], ioff;   /* its buffers' copy (vtx_copy; 0 none), the loaders' and indices' offsets from it */
     uint32_t vlen, verts, vlayout;    /* the copy's bytes, its vertices (0 to the highest index), its layout's registers hashed */
+    uint32_t ihash;                   /* its indices' bytes hashed (the copy's; 0 none) */
     int zwrite;                       /* it writes depth (a mesh of the world, not an effect) */
     int vswap;                        /* paired with N-1's draw of the same mesh whose vertices were elsewhere: blended too */
 } FiDraw;
@@ -485,7 +486,9 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
             if (n->match[i] >= 0 || !d->vbase || !d->zwrite) continue;
             for (int k = 0; k < p->ndraw; k++) {
                 const FiDraw *e = &p->draws[k];
-                if (used[k] || !e->vbase || e->key[1] == d->key[1] || e->key[0] != d->key[0] || e->key[2] != d->key[2] || e->key[3] != d->key[3] ||
+                /* (its indices may move with its vertices, the Foyer's sheet over the mirror: then the same indices) */
+                if (used[k] || !e->vbase || e->key[1] == d->key[1] || e->key[0] != d->key[0] || e->key[3] != d->key[3] ||
+                    (e->key[2] != d->key[2] && (!d->ihash || e->ihash != d->ihash)) ||
                     e->key[4] != d->key[4] || e->key[5] != d->key[5] || e->vlen != d->vlen || e->verts != d->verts || e->vlayout != d->vlayout ||
                     e->ioff != d->ioff || memcmp(e->voff, d->voff, sizeof d->voff)) continue;
                 if (nc == capc) {
@@ -745,7 +748,7 @@ static int vtx_copy(FiFrame *f, int slot, FiDraw *d, int indexed) {
     if (off_) return 0;
     const uint32_t at = FI_VTX_PA + (uint32_t)slot * FI_VTX_AREA + f->vused;
     uint32_t used;
-    d->vlen = d->verts = d->vlayout = 0;
+    d->vlen = d->verts = d->vlayout = d->ihash = 0;
     if (!pica_buffers_copy(indexed, at, FI_VTX_AREA - f->vused, &used, d->voff, &d->ioff, &d->verts)) {
         if (used == 0 && f->vused > FI_VTX_AREA - 0x1000u) st_vfull++;
         return 0;
@@ -756,7 +759,13 @@ static int vtx_copy(FiFrame *f, int slot, FiDraw *d, int indexed) {
         uint32_t h = 2166136261u;
         h = (h ^ pica_regs[0x201]) * 16777619u; h = (h ^ pica_regs[0x202]) * 16777619u; h = (h ^ (uint32_t)indexed) * 16777619u;
         for (int l = 0; l < 12; l++) { h = (h ^ pica_regs[0x204 + 3 * l]) * 16777619u; h = (h ^ pica_regs[0x205 + 3 * l]) * 16777619u; }
-        d->vlayout = h; }
+        d->vlayout = h;
+        if (indexed) {   /* (the indices' bytes, for a mesh whose index buffer moves too: match_frames) */
+            const uint32_t ib = pica_regs[0x227], ilen = pica_regs[0x228] << (ib >> 31), iva = pa_to_va(at + d->ioff);
+            uint32_t ih = 2166136261u;
+            if (iva) for (uint32_t k = 0; k < ilen; k++) ih = (ih ^ g_mem[iva + k]) * 16777619u;
+            d->ihash = ih | 1u;
+        } }
     st_vcopy += used; st_vcopies++;
     return 1;
 }
