@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -288,6 +290,14 @@ std::deque<HashJob> dump_jobs;
 std::unordered_set<u64> dump_seen, dump_hashes;   // texture contents offered, hashes written (lock held)
 std::atomic<unsigned> dumped{0}, dump_failed{0};
 unsigned dump_generation = 0;
+// A texture whose bytes change again and again where it is, a picture the game draws or blends anew each frame (the Foyer's
+// 128x128 and 256x256 ones: 13,000 PNGs in a few minutes of a test, 2026-12-20; a fade; an animated portrait), is no
+// texture a pack replaces: of such a place only its first content is dumped, and the next once it has stood still a
+// second. A room's textures change their place's bytes once, as it loads.
+struct DumpSlot { u64 content; double changed; };
+std::unordered_map<std::uintptr_t, DumpSlot> dump_slots;   // by place in memory, size and format (lock held)
+unsigned dump_moving = 0;                                  // contents left out so (lock held)
+double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 bool DecodePng(const fs::path& path, Image& out) {
 #ifdef LM_HAVE_PNG
@@ -667,6 +677,20 @@ extern "C" void lm_texture_dump(const uint8_t* level0, uint32_t w, uint32_t h, i
     const u64 seen = content ^ (static_cast<u64>(w) << 40) ^ (static_cast<u64>(h) << 20) ^ static_cast<u64>(fmt);
     const std::size_t bytes = std::size_t{w} * h * FormatBits[fmt] / 8;
     std::lock_guard<std::mutex> guard(lock);
+    {   // (a picture changed again within a second where it is: left out, dump_slots)
+        const std::uintptr_t place = reinterpret_cast<std::uintptr_t>(level0) ^ (static_cast<std::uintptr_t>(w) << 48) ^
+                                     (static_cast<std::uintptr_t>(h) << 36) ^ (static_cast<std::uintptr_t>(fmt) << 32);
+        const double now = Seconds();
+        const auto [slot, fresh] = dump_slots.try_emplace(place, DumpSlot{content, now});
+        if (!fresh && slot->second.content != content) {
+            const bool moving = now - slot->second.changed < 1.0;
+            slot->second = {content, now};
+            if (moving) {
+                if (dump_moving++ == 0) std::fprintf(stderr, "lm: dumping: textures redrawn every moment are left out (the first: %ux%u, format %d)\n", w, h, fmt);
+                return;
+            }
+        }
+    }
     if (!dump_seen.insert(seen).second) return;
     dump_jobs.push_back({seen, w, h, fmt, std::vector<u8>(level0, level0 + bytes)});
     wake.notify_one();
