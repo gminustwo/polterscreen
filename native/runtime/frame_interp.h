@@ -10,6 +10,8 @@
 #define FI_VTX_PA  0x18C60000u   /* after the picture: the recorded frames' vertex and index buffers copied, 512 KB each of three
                                     (then pica.c's two for the touch screen's, 128 KB each) */
 #define FI_VTX_AREA 0x00080000u
+#define FI_BLEND_PA 0x18E20000u  /* then the vertices of the meshes skinned by the processor, blended for a picture (512 KB) */
+#define FI_BLEND_AREA 0x00080000u
 
 typedef struct { uint32_t w[8]; uint32_t off, size; } FiCmd;
 
@@ -22,7 +24,7 @@ void fi_note_cmd(const uint32_t w[8], const uint8_t *list);
 void fi_note_transfer(uint32_t out_dim, int eye);
 /* pica.c: around each draw; buffer address registers and GX addresses while running a frame again */
 void fi_draw_pre(int indexed);
-int  pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff);
+int  pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff, uint32_t *verts);
 void fi_draw_post(void);
 uint32_t fi_remap_reg(uint32_t id, uint32_t value);
 uint32_t fi_remap_va(uint32_t va);    /* a GX command's output */

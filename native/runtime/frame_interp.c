@@ -41,6 +41,9 @@ typedef struct {
     int cam_second;              /* so are its c90-c92 */
     uint32_t ibh, vbh;           /* (PWR_FI_VBCHECK: its buffers' hashes as recorded) */
     uint32_t vbase, voff[12], ioff;   /* its buffers' copy (vtx_copy; 0 none), the loaders' and indices' offsets from it */
+    uint32_t vlen, verts, vlayout;    /* the copy's bytes, its vertices (0 to the highest index), its layout's registers hashed */
+    int zwrite;                       /* it writes depth (a mesh of the world, not an effect) */
+    int vswap;                        /* paired with N-1's draw of the same mesh whose vertices were elsewhere: blended too */
 } FiDraw;
 typedef struct { uint32_t va, n, off; } FiJump;   /* a command buffer a list jumped to (0x23C/0x23D): its bytes in the arena */
 typedef struct { double m[3][4]; } Aff;
@@ -235,6 +238,7 @@ static float cf_distance_mask(const FiDraw *a, const FiDraw *b, const uint32_t m
 typedef struct { int i, k; float d; } FiCand;
 static unsigned g_fi_far_count;   /* draws paired far out of line, unpaired (the [perf] line) */
 static unsigned g_fi_part_count;  /* draws matched with another part of their mesh (the [perf] line) */
+static unsigned st_swapped, st_vblended;   /* draws paired with their mesh's whose vertices were elsewhere, and blended (fi_stats) */
 static int cand_order(const void *x, const void *y) {
     const FiCand *a = x, *b = y;
     return a->d < b->d ? -1 : a->d > b->d ? 1 : a->i != b->i ? a->i - b->i : a->k - b->k;
@@ -389,7 +393,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
     if (n->capm < n->ndraw) { int *m = realloc(n->match, (size_t)n->ndraw * sizeof *m); if (!m) { n->ndraw = 0; return; } n->match = m; n->capm = n->ndraw; }
     static unsigned char *used; static int capu;
     static FiCand *cand; static size_t capc;
-    for (int i = 0; i < n->ndraw; i++) n->match[i] = -1;
+    for (int i = 0; i < n->ndraw; i++) { n->match[i] = -1; n->draws[i].vswap = 0; }
     draw_kinds(n); cam_ok = 0;
     if (!p) return;
     find_camera(n, p);
@@ -452,6 +456,36 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
             qsort(cand, nc, sizeof *cand, cand_order);
             for (size_t c = 0; c < nc; c++)
                 if (n->match[cand[c].i] < 0 && !used[cand[c].k]) { n->match[cand[c].i] = cand[c].k; used[cand[c].k] = 1; g_fi_part_count++; }
+        }
+    }
+    /* A draw left without a match: one of N-1's of the same mesh (shader, indices, count, texture, target) whose vertices
+       were elsewhere. A mesh the game skins with the processor gets its vertices written each frame into one of two
+       buffers in turn: Luigi in the opening's forest was never paired, so he moved at the game's 30 while the scene moved
+       at 60 around him (2026-12-20, the user: "it's jittery"). Its vertices are blended as well (blend_vertices), so only
+       meshes of the world (depth written) whose two copies are laid out alike. (PWR_FI_MATCH_SWAP=0: not, as before) */
+    {
+        static int swap = -1; if (swap < 0) { const char *e = getenv("PWR_FI_MATCH_SWAP"); swap = !(e && *e == '0'); }
+        nc = 0;
+        for (int i = 0; i < n->ndraw && swap; i++) {
+            const FiDraw *d = &n->draws[i];
+            if (n->match[i] >= 0 || !d->vbase || !d->zwrite) continue;
+            for (int k = 0; k < p->ndraw; k++) {
+                const FiDraw *e = &p->draws[k];
+                if (used[k] || !e->vbase || e->key[1] == d->key[1] || e->key[0] != d->key[0] || e->key[2] != d->key[2] || e->key[3] != d->key[3] ||
+                    e->key[4] != d->key[4] || e->key[5] != d->key[5] || e->vlen != d->vlen || e->verts != d->verts || e->vlayout != d->vlayout ||
+                    e->ioff != d->ioff || memcmp(e->voff, d->voff, sizeof d->voff)) continue;
+                if (nc == capc) {
+                    size_t cap = capc ? capc * 2 : 4096;
+                    FiCand *c = realloc(cand, cap * sizeof *c); if (!c) { nc = 0; break; }
+                    cand = c; capc = cap;
+                }
+                cand[nc++] = (FiCand){ i, k, pair_distance(d, e) };
+            }
+        }
+        if (nc) {
+            qsort(cand, nc, sizeof *cand, cand_order);
+            for (size_t c = 0; c < nc; c++)
+                if (n->match[cand[c].i] < 0 && !used[cand[c].k]) { n->match[cand[c].i] = cand[c].k; used[cand[c].k] = 1; n->draws[cand[c].i].vswap = 1; st_swapped++; }
         }
     }
     /* A pair far out of line with the other pairs of its kind is none: A Link Between Worlds' castle braziers throw up
@@ -647,16 +681,19 @@ static uint32_t vb_hash(uint32_t *ibh) {
    loaders' and indices' offsets from at_pa in loff[] and *ioff (loaders it does not use keep theirs). The bytes taken in
    *used; 0 when there is nothing to copy, a buffer is elsewhere (VRAM), or it does not fit (over 256 KB: the course's own
    meshes, which do not change). frame_interp.c's runs again and pica.c's touch screen replays draw from such copies. */
-int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff) {
+int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff, uint32_t *verts) {
     extern uint32_t pica_regs[];
-    *used = 0;
+    *used = 0; *verts = 0;
     const uint32_t base = (pica_regs[0x200] & 0x1fffffffu) << 3, cnt = pica_regs[0x228], ib = pica_regs[0x227];
     if (!cnt || cnt > 65536) return 0;
     uint32_t top = 0, ilen = 0;
     if (indexed) {
         const uint32_t ipa = base + (ib & 0x0fffffffu), iva = pa_to_va(ipa);
         ilen = cnt << (ib >> 31);
-        if (!iva || ipa < 0x20000000u || ipa + ilen > 0x28000000u) return 0;
+        /* (indices in VRAM too: a mesh's, which do not change, with vertices the processor writes in the linear heap each
+           frame, Luigi's in the opening; copied alongside them) */
+        const int linear = ipa >= 0x20000000u && ipa + ilen <= 0x28000000u, vram = ipa >= 0x18000000u && ipa + ilen <= 0x18600000u;
+        if (!iva || !(linear || vram)) return 0;
         for (uint32_t k = 0; k < cnt; k++) { const uint32_t v = (ib >> 31) ? rd16(iva + 2 * k) : rd8(iva + k); if (v > top) top = v; }
     } else top = pica_regs[0x22A] + cnt - 1;
     uint32_t lpa[12], llen[12], total = (ilen + 15) & ~15u;
@@ -680,7 +717,7 @@ int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used
         memcpy(g_mem + at_va + pos, g_mem + pa_to_va(lpa[l]), llen[l]);
         loff[l] = pos; pos += (llen[l] + 15) & ~15u;
     }
-    *used = total;
+    *used = total; *verts = top + 1;
     return 1;
 }
 /* A draw's vertex and index buffers in the linear heap, copied into the frame's area (FI_VTX_PA): a run again draws from
@@ -694,12 +731,18 @@ static int vtx_copy(FiFrame *f, int slot, FiDraw *d, int indexed) {
     if (off_) return 0;
     const uint32_t at = FI_VTX_PA + (uint32_t)slot * FI_VTX_AREA + f->vused;
     uint32_t used;
-    if (!pica_buffers_copy(indexed, at, FI_VTX_AREA - f->vused, &used, d->voff, &d->ioff)) {
+    d->vlen = d->verts = d->vlayout = 0;
+    if (!pica_buffers_copy(indexed, at, FI_VTX_AREA - f->vused, &used, d->voff, &d->ioff, &d->verts)) {
         if (used == 0 && f->vused > FI_VTX_AREA - 0x1000u) st_vfull++;
         return 0;
     }
     f->vused += used;
-    d->vbase = at;
+    d->vbase = at; d->vlen = used;
+    {   extern uint32_t pica_regs[];
+        uint32_t h = 2166136261u;
+        h = (h ^ pica_regs[0x201]) * 16777619u; h = (h ^ pica_regs[0x202]) * 16777619u; h = (h ^ (uint32_t)indexed) * 16777619u;
+        for (int l = 0; l < 12; l++) { h = (h ^ pica_regs[0x204 + 3 * l]) * 16777619u; h = (h ^ pica_regs[0x205 + 3 * l]) * 16777619u; }
+        d->vlayout = h; }
     st_vcopy += used; st_vcopies++;
     return 1;
 }
@@ -771,6 +814,55 @@ static void camera_only(const FiFrame *n, int i) {
                                             pica_vs_cf[ROW_SECOND + r].x, pica_vs_cf[ROW_SECOND + r].y, pica_vs_cf[ROW_SECOND + r].z, pica_vs_cf[ROW_SECOND + r].w);
         fputc('\n', stderr); } }
 }
+/* A skinned mesh's vertices at moment t (a draw paired by its mesh, vswap): its copy of N's buffers into FI_BLEND_PA, each
+   attribute there moved from N's toward N-1's as the uniforms are; the draw's buffer registers (already on N's copy) then
+   on the blend. A move of more than 40% of the values' size (plus 1) between the frames is another place, a cut: N's. */
+static void blend_vertices(const FiFrame *n, const FiFrame *p, int i) {
+    extern uint32_t pica_regs[];
+    const FiDraw *d = &n->draws[i], *e = &p->draws[n->match[i]];
+    if (!d->vbase || !e->vbase || d->vlen != e->vlen || d->vlen > FI_BLEND_AREA) return;
+    static uint32_t ring;
+    if (ring + d->vlen > FI_BLEND_AREA) ring = 0;
+    const uint32_t at = FI_BLEND_PA + ring;
+    const uint32_t nva = pa_to_va(d->vbase), pva = pa_to_va(e->vbase), ova = pa_to_va(at);
+    if (!nva || !pva || !ova) return;
+    FetchOp op[48]; V4 def[16];
+    const int nop = pica_fetch_ops(op, def);
+    if (nop <= 0) return;
+    const float k = (float)(1.0 - fi_t);
+    float most = 0.f, moved = 0.f;   /* (the cut's test: over the float attributes) */
+    for (int o = 0; o < nop; o++) {
+        if (op[o].type != 3) continue;
+        const uint32_t rel = op[o].addr - nva;
+        if (op[o].addr < nva || rel + (d->verts - 1) * op[o].stride + op[o].n * 4u > d->vlen) return;
+        for (uint32_t v = 0; v < d->verts; v++) for (int c = 0; c < op[o].n; c++) {
+            const uint32_t at_ = rel + v * op[o].stride + (uint32_t)c * 4u;
+            float x, y; memcpy(&y, g_mem + nva + at_, 4); memcpy(&x, g_mem + pva + at_, 4);
+            if (!isfinite(x) || !isfinite(y)) return;
+            most = fmaxf(most, fmaxf(fabsf(x), fabsf(y))); moved = fmaxf(moved, fabsf(x - y));
+        }
+    }
+    if (moved > 0.4f * (most + 1.f)) return;
+    memcpy(g_mem + ova, g_mem + nva, d->vlen);
+    for (int o = 0; o < nop; o++) {
+        const uint32_t rel = op[o].addr - nva, sz = op[o].type == 3 ? 4u : op[o].type == 2 ? 2u : 1u;
+        if (op[o].addr < nva || rel + (d->verts - 1) * op[o].stride + op[o].n * sz > d->vlen) return;
+        for (uint32_t v = 0; v < d->verts; v++) for (int c = 0; c < op[o].n; c++) {
+            const uint32_t q = rel + v * op[o].stride + (uint32_t)c * sz;
+            const uint8_t *yb = g_mem + nva + q, *xb = g_mem + pva + q; uint8_t *ob = g_mem + ova + q;
+            switch (op[o].type) {
+            case 3: { float x, y; memcpy(&y, yb, 4); memcpy(&x, xb, 4); const float r = y + (x - y) * k; memcpy(ob, &r, 4); break; }
+            case 2: { int16_t x, y; memcpy(&y, yb, 2); memcpy(&x, xb, 2); const int16_t r = (int16_t)lrintf((float)y + (float)(x - y) * k); memcpy(ob, &r, 2); break; }
+            case 1: *ob = (uint8_t)lrintf((float)*yb + (float)((int)*xb - (int)*yb) * k); break;
+            default: *ob = (uint8_t)(int8_t)lrintf((float)(int8_t)*yb + (float)((int8_t)*xb - (int8_t)*yb) * k); break;
+            }
+        }
+    }
+    ring += (d->vlen + 15u) & ~15u;
+    { extern void rt_mem_written_own(uint32_t start, uint32_t end); rt_mem_written_own(ova, ova + d->vlen); }
+    pica_regs[0x200] = (pica_regs[0x200] & ~0x1fffffffu) | (at >> 3);
+    st_vblended++;
+}
 void fi_draw_pre(int indexed) {
     overridden = 0;
     if (vb_lo == -2) { const char *e = getenv("PWR_FI_VBCHECK"); vb_lo = -1; if (e) { vb_lo = atoi(e); const char *d = strchr(e, '-'); vb_hi = d ? atoi(d + 1) : vb_lo; } }
@@ -797,7 +889,8 @@ void fi_draw_pre(int indexed) {
             if (db) made_add(f, db, db + w * h * 4);
         }
         memcpy(d->cf, pica_vs_cf, sizeof d->cf);
-        { extern uint32_t pica_regs[]; d->depth = (int)(pica_regs[0x107] & 1); }
+        { extern uint32_t pica_regs[]; d->depth = (int)(pica_regs[0x107] & 1); d->zwrite = (int)(pica_regs[0x107] >> 12 & 1); }
+        d->vswap = 0;
         d->has_d = d->cam_row = 0;
         d->own[0] = d->own[1] = d->own[2] = ~0u;
         d->ibh = d->vbh = 0;
@@ -843,6 +936,7 @@ void fi_draw_pre(int indexed) {
         if (indexed) pica_regs[0x227] = (vsaved[1] & 0xf0000000u) | d->ioff;
         for (int l = 0; l < 12; l++) pica_regs[0x203 + 3 * l] = (vsaved[2 + l] & 0xf0000000u) | d->voff[l];
         vredirected = 1;
+        if (d->vswap && prev_i >= 0 && n->match[i] >= 0 && n->match[i] < frames[prev_i].ndraw) blend_vertices(n, &frames[prev_i], i);
     }
     if (vb_lo >= 0 && i >= vb_lo && i <= vb_hi && i < n->ndraw) {
         uint32_t ibh, vbh = vb_hash(&ibh);
@@ -1183,6 +1277,7 @@ void fi_stats(unsigned requests, unsigned missed, unsigned missed_begun, unsigne
     if (st_cam + st_nocam) { fprintf(stderr, "[perf] frame interpolation: the camera's move found in %u of %u frames\n", st_cam, st_cam + st_nocam); st_cam = st_nocam = 0; }
     if (g_fi_far_count) { fprintf(stderr, "[perf] frame interpolation: %u draws paired far out of line with their alike, drawn as in N\n", g_fi_far_count); g_fi_far_count = 0; }
     if (g_fi_part_count) { fprintf(stderr, "[perf] frame interpolation: %u draws matched with another part of their mesh in the frame before\n", g_fi_part_count); g_fi_part_count = 0; }
+    if (st_swapped) { fprintf(stderr, "[perf] frame interpolation: %u draws of meshes skinned by the processor paired across their two buffers, %u runs again with their vertices blended\n", st_swapped, st_vblended); st_swapped = st_vblended = 0; }
     st_jruns = st_jdiff = 0;
     st_pictures = st_draws = st_blended = st_jumps = st_batches = st_frames = st_repeats = st_shifted = 0; st_vcopy = st_vcopies = st_vfull = 0; st_ms = st_t = 0;
     pthread_mutex_unlock(&L);
