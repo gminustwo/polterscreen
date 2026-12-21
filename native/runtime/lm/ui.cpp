@@ -144,6 +144,7 @@ struct State {
     bool message = false;
     bool other_lower = false;    // another touch-screen view is up (a menu's)
     bool phone = false;          // a call's box
+    bool bright = false;         // the brightness screen (a new file's first, the options')
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
@@ -160,10 +161,12 @@ Panel panel_now{}, panel_shown{};
 struct Deck { std::string_view layout; float scale, y; };   // y: the middle, in the view's pixels up from its own
 constexpr Deck Decks[] = {
     {"Tl_Title_T", 1.f, 0.f}, {"Tl_FileSelect_T", .70f, 48.f}, {"Tl_Option_T", .56f, 56.f}, {"Cm_Save_T", .62f, 52.f}, {"Cm_Pose_T", .56f, 50.f},
+    {"Cm_OptionBright", .62f, 44.f},
 };
 // A pane of a layout moved (x, y up, in its parent's pixels) and scaled about its own middle; scale 0: not drawn. Under: the pane
-// above it, for a name the layout has more than once
-struct Part { std::string_view layout, pane; float x, y, scale; std::string_view under = {}; };
+// above it, for a name the layout has more than once. When: always, or only with the brightness screen up or only without it
+enum When { Always, Bright, NotBright };
+struct Part { std::string_view layout, pane; float x, y, scale; std::string_view under = {}; When when = Always; };
 constexpr Part Parts[] = {
     // the title: the logo as large and where the 3DS shows it (over the mansion's front), "Press A" below it on the steps, its
     // letters as tall as the whole line, from its capitals down to the tails of its "p" and "y" (its bubble keeps its size), and
@@ -172,7 +175,10 @@ constexpr Part Parts[] = {
     {"Tl_Title_B", "I_TitleB_00", 0, 0, 0}, {"Tl_Title_B", "P_TitleButton_00", 0, -88, .55f}, {"Tl_Title_B", "T_Start_00", 0, 0, 1.2f}, {"Tl_Title_B", "P_eManual_00", 0, 0, 0}, {"Tl_Title_B", "T_Home_00", 0, 0, 0},
     {"Cm_FileSelect_B", "P_MansionBG_00", 0, 0, 0}, {"Cm_FileSelect_B", "I_BG_01", 0, 0, 0}, {"Cm_FileSelect_B", "N_BGSmog_00", 0, 0, 0},
     {"Cm_FileSelect_B", "N_BGSmog_01", 0, 0, 0}, {"Cm_FileSelect_B", "P_MansionAdd_00", 0, 0, 0}, {"Cm_FileSelect_B", "P_MansionAdd_01", 0, 0, 0},
-    {"Cm_FileSelect_B", "N_Info_03", 0, -59, .45f}, {"Cm_FileSelect_B", "N_Description_00", -117 * .55f, -59 - 109 * .55f, .45f},
+    {"Cm_FileSelect_B", "N_Info_03", 0, -59, .45f}, {"Cm_FileSelect_B", "N_Description_00", -117 * .55f, -59 - 109 * .55f, .45f, {}, NotBright},
+    // the brightness screen (Decks: its picture smaller and up): what the touch screen said of it under its bar, above "B Back"
+    // and "A Confirm" (N_Description_00 at 117, 109; its window 117, 93 left and down of that; the pause menu's below)
+    {"Cm_FileSelect_B", "N_Description_00", -117 * .62f, -64.5f + 93 * .38f - 109, .38f, {}, Bright},
     {"Cm_FileSelect_B", "N_ButtonOp_00", 0, -6, .62f},
     // ("B Back" and "A Confirm" without the boxes behind them)
     {"Cm_FileSelect_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Cm_FileSelect_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
@@ -184,7 +190,8 @@ constexpr Part Parts[] = {
     {"Cm_Achievement_B", "W_BG_04_LT_06", 0, 0, 0}, {"Cm_Achievement_B", "W_BG_04_LT_07", 0, 0, 0},
     {"Cm_Pose_B", "I_BG_00", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_03", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_04", 0, 0, 0},
     {"Cm_Pose_B", "W_BG_04_LT_05", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_06", 0, 0, 0}, {"Cm_Pose_B", "P_eManual_00", 0, 0, 0},
-    {"Cm_Pose_B", "P_LaboAdd_00", 0, 0, 0}, {"Cm_Pose_B", "P_Description_00", 0, -68, .45f}, {"Cm_Pose_B", "N_Traning_00", -55, -59 - 28 * .55f, .45f},
+    {"Cm_Pose_B", "P_LaboAdd_00", 0, 0, 0}, {"Cm_Pose_B", "P_Description_00", 0, -68, .45f, {}, NotBright},
+    {"Cm_Pose_B", "P_Description_00", 0, -64.5f - 16, .38f, {}, Bright},   // (the brightness screen's note, as the file select's) {"Cm_Pose_B", "N_Traning_00", -55, -59 - 28 * .55f, .45f},
     {"Cm_Pose_B", "P_ButtonReturn_00", 83 * .38f, -7, .62f}, {"Cm_Pose_B", "P_ButtonDecade_00", -83 * .38f, -7, .62f},
     {"Lb_Labo_B", "P_LaboBG_00", 0, 0, 0}, {"Lb_Labo_B", "W_frame_00", 0, 0, 0}, {"Lb_Labo_B", "W_BodyFrame_00", 0, 0, 0},
     {"Lb_Labo_B", "W_AddEff_00", 0, 0, 0}, {"Lb_Labo_B", "I_Add_00", 0, 0, 0}, {"Lb_Labo_B", "N_ButtonOp_00", 0, -6, .62f},
@@ -269,7 +276,7 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
 
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
-        if (part.layout != name) continue;
+        if (part.layout != name || (part.when == Bright && !st.bright) || (part.when == NotBright && st.bright)) continue;
         int left = 2000;
         const uint32_t p = Find(part.under.empty() ? view + Root : Find(view, part.under), Hash(part.pane), left);
         if (!p) continue;
@@ -453,6 +460,7 @@ void Look() {   // the screens that are up
                 if (off) continue;
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
                 if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
+                if (name == "Cm_OptionBright") s.bright = true;
                 if (name == "Cm_Hud_T") s.hud = true;
                 else if (name.substr(0, 10) == "Cm_Message") s.message = true;
                 else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
