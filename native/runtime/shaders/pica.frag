@@ -246,18 +246,21 @@ float opa(uint op, vec4 c) {
     float v = mix(mix(mix(c.b, c.g, ch == 2u), c.r, ch == 1u), c.a, ch == 0u);
     return mix(v, 1.0 - v, (op & 1u) != 0u);
 }
+/* AddThenMultiply (9) clamps the sum to 1 before it multiplies, as the hardware does (Azahar's generator: min(a + b, 1) * c):
+   Luigi's eyes add 1 to the eye texture's mask and multiply; unclamped, the skin around each eye came out twice as bright,
+   a white patch over both eyes (2026-12-20, the user: "something wrong with luigis eyes") */
 vec3 comb3(uint op, vec3 a, vec3 b, vec3 c) {
     vec3 r = a;
     r = mix(r, a * b, bvec3(op == 1u)); r = mix(r, a + b, bvec3(op == 2u)); r = mix(r, a + b - 0.5, bvec3(op == 3u));
     r = mix(r, a * c + b * (1.0 - c), bvec3(op == 4u)); r = mix(r, a - b, bvec3(op == 5u));
-    r = mix(r, a * b + c, bvec3(op == 8u)); r = mix(r, (a + b) * c, bvec3(op == 9u));
+    r = mix(r, a * b + c, bvec3(op == 8u)); r = mix(r, min(a + b, vec3(1.0)) * c, bvec3(op == 9u));
     return r;
 }
 float comb1(uint op, float a, float b, float c) {
     float r = a;
     r = mix(r, a * b, op == 1u); r = mix(r, a + b, op == 2u); r = mix(r, a + b - 0.5, op == 3u);
     r = mix(r, a * c + b * (1.0 - c), op == 4u); r = mix(r, a - b, op == 5u);
-    r = mix(r, a * b + c, op == 8u); r = mix(r, (a + b) * c, op == 9u);
+    r = mix(r, a * b + c, op == 8u); r = mix(r, min(a + b, 1.0) * c, op == 9u);
     return r;
 }
 #else
@@ -287,12 +290,12 @@ float opa(uint op, vec4 c) {
 }
 vec3 comb3(uint op, vec3 a, vec3 b, vec3 c) {
     if (op == 0u) return a; if (op == 1u) return a * b; if (op == 2u) return a + b; if (op == 3u) return a + b - 0.5;
-    if (op == 4u) return a * c + b * (1.0 - c); if (op == 5u) return a - b; if (op == 8u) return a * b + c; if (op == 9u) return (a + b) * c;
+    if (op == 4u) return a * c + b * (1.0 - c); if (op == 5u) return a - b; if (op == 8u) return a * b + c; if (op == 9u) return min(a + b, vec3(1.0)) * c;
     return a;
 }
 float comb1(uint op, float a, float b, float c) {
     if (op == 0u) return a; if (op == 1u) return a * b; if (op == 2u) return a + b; if (op == 3u) return a + b - 0.5;
-    if (op == 4u) return a * c + b * (1.0 - c); if (op == 5u) return a - b; if (op == 8u) return a * b + c; if (op == 9u) return (a + b) * c;
+    if (op == 4u) return a * c + b * (1.0 - c); if (op == 5u) return a - b; if (op == 8u) return a * b + c; if (op == 9u) return min(a + b, 1.0) * c;
     return a;
 }
 #endif
