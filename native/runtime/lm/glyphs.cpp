@@ -326,7 +326,9 @@ void DrawFloatingX(uint8_t* rgba, uint32_t w, uint32_t h) {   // (the game's: a 
 }
 
 std::atomic<bool> pad_gyro{false};
-// the hint shown while the Poltergust aims (the game's: a 3DS tilted, with four arrows): what aims here, with the same arrows
+// the hint shown while the Poltergust aims (the game's: a 3DS tilted, with four arrows): what aims here, with the same arrows,
+// as far out as the game's (their tips 28 of the 64 from the middle: further, the game's place for it at the view's bottom left
+// put the lower arrow's tip past the view's edge, 2026-12-21)
 void DrawAimHint(uint8_t* rgba, uint32_t w, uint32_t h) {
     std::memset(rgba, 0, std::size_t{w} * h * 4);
     const Canvas c{rgba, w, h, static_cast<float>(w) / 64.f, 0.f, 0.f};
@@ -334,7 +336,7 @@ void DrawAimHint(uint8_t* rgba, uint32_t w, uint32_t h) {
     const auto solid = [](const float* v) { return [v](float, float, float* o) { std::copy(v, v + 4, o); }; };
     for (int i = 0; i < 4; i++) {   // the arrows
         const float dx = i == 0 ? 0.f : i == 1 ? 1.f : i == 2 ? 0.f : -1.f, dy = i == 0 ? -1.f : i == 1 ? 0.f : i == 2 ? 1.f : 0.f;
-        const float tx = 32 + dx * 29, ty = 32 + dy * 29;
+        const float tx = 32 + dx * 26.5f, ty = 32 + dy * 26.5f;   // (the tip, its outline 1.4 beyond)
         const auto arrow = [=](float x, float y) {   // (a triangle pointing out)
             const float along = (tx - x) * dx + (ty - y) * dy, across = std::fabs((x - tx) * dy + (y - ty) * dx);
             return std::max({-along, along - 5.f, (across - along) * .7071f});
