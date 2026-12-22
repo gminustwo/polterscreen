@@ -1152,7 +1152,7 @@ int main(int argc, char **argv) {
         if (fi_enabled() && !video_stereo() && !fast_forward) {   /* frame interpolation: the picture for this moment, made by the GX worker
                                                    (gsp.c); not with stereoscopic 3D (it makes the left eye's only) */
             stage_set(STAGE_MAIN, "waiting for frame interpolation's picture");
-            const double t = fi_moment();
+            const double t = fi_moment_at(next);   /* (from the tick's own time: frame_interp.c) */
             /* (waiting at most half a tick: a picture late is shown at the next, the game's VBlank never held up; one the
                GX worker has begun by then, up to 85% of the tick: a Steam Deck's take 6-7 ms, gsp.c) */
             const int wait_ms = (int)(500.0 / (fps > 0 ? fps : 60)) + 1, more_ms = (int)(850.0 / (fps > 0 ? fps : 60)) - wait_ms;
