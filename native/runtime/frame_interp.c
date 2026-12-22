@@ -41,7 +41,7 @@ typedef struct {
     int cam_second;              /* so are its c90-c92 */
     uint32_t ibh, vbh;           /* (PWR_FI_VBCHECK: its buffers' hashes as recorded) */
     uint32_t vbase, voff[12], ioff;   /* its buffers' copy (vtx_copy; 0 none), the loaders' and indices' offsets from it */
-    uint32_t vlen, verts, vlayout;    /* the copy's bytes, its vertices (0 to the highest index), its layout's registers hashed */
+    uint32_t vlen, verts, vlayout;    /* the copy's bytes, its vertices (its lowest index to its highest), its layout's registers hashed */
     uint32_t ihash;                   /* its indices' bytes hashed (the copy's; 0 none) */
     int zwrite;                       /* it writes depth (a mesh of the world, not an effect) */
     int vswap;                        /* paired with N-1's draw of the same mesh whose vertices were elsewhere: blended too */
@@ -697,13 +697,21 @@ static uint32_t vb_hash(uint32_t *ibh) {
 /* A draw's vertex and index buffers in the linear heap (what the CPU writes) copied to at_pa (room bytes there): its
    loaders' and indices' offsets from at_pa in loff[] and *ioff (loaders it does not use keep theirs). The bytes taken in
    *used; 0 when there is nothing to copy, a buffer is elsewhere (VRAM), or it does not fit (over 256 KB: the course's own
-   meshes, which do not change). frame_interp.c's runs again and pica.c's touch screen replays draw from such copies. */
+   meshes, which do not change). frame_interp.c's runs again and pica.c's touch screen replays draw from such copies.
+   An indexed draw's vertices only from its lowest index to its highest, its indices' copy counted from the lowest (the
+   draw is the same). Luigi is eight draws over one buffer the processor's skinning writes, each a part of him: copied from
+   the buffer's start, each took the parts before it too, and as the first ghost scares him in the Parlor the frame's
+   512 KB had 465 taken when his last part, his cap, came: not copied, never paired, it was drawn where it is in the next
+   frame while the rest of him was drawn between, the cap off his head in most pictures between (2026-12-21, the user:
+   "luigi's hat is once again going crazy"). Now 277 KB a frame there, 345 before. (PWR_FI_VCOPY_ALL=1: from vertex 0,
+   as before) */
 int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used, uint32_t loff[12], uint32_t *ioff, uint32_t *verts) {
     extern uint32_t pica_regs[];
     *used = 0; *verts = 0;
     const uint32_t base = (pica_regs[0x200] & 0x1fffffffu) << 3, cnt = pica_regs[0x228], ib = pica_regs[0x227];
     if (!cnt || cnt > 65536) return 0;
-    uint32_t top = 0, ilen = 0;
+    uint32_t top = 0, lo = 0, ilen = 0;
+    static int all = -1; if (all < 0) all = getenv("PWR_FI_VCOPY_ALL") != NULL;
     if (indexed) {
         const uint32_t ipa = base + (ib & 0x0fffffffu), iva = pa_to_va(ipa);
         ilen = cnt << (ib >> 31);
@@ -711,14 +719,16 @@ int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used
            frame, Luigi's in the opening; copied alongside them) */
         const int linear = ipa >= 0x20000000u && ipa + ilen <= 0x28000000u, vram = ipa >= 0x18000000u && ipa + ilen <= 0x18600000u;
         if (!iva || !(linear || vram)) return 0;
-        for (uint32_t k = 0; k < cnt; k++) { const uint32_t v = (ib >> 31) ? rd16(iva + 2 * k) : rd8(iva + k); if (v > top) top = v; }
+        lo = ~0u;
+        for (uint32_t k = 0; k < cnt; k++) { const uint32_t v = (ib >> 31) ? rd16(iva + 2 * k) : rd8(iva + k); if (v > top) top = v; if (v < lo) lo = v; }
+        if (all) lo = 0;
     } else top = pica_regs[0x22A] + cnt - 1;
     uint32_t lpa[12], llen[12], total = (ilen + 15) & ~15u;
     for (int l = 0; l < 12; l++) {
         const uint32_t ch = pica_regs[0x205 + 3 * l], stride = (ch >> 16) & 0xff;
         lpa[l] = llen[l] = 0;
         if (!(ch >> 28) || !stride) continue;
-        lpa[l] = base + (pica_regs[0x203 + 3 * l] & 0x0fffffffu); llen[l] = (top + 1) * stride;
+        lpa[l] = base + (pica_regs[0x203 + 3 * l] & 0x0fffffffu) + lo * stride; llen[l] = (top - lo + 1) * stride;
         if (lpa[l] < 0x20000000u || lpa[l] + llen[l] > 0x28000000u) return 0;
         total += (llen[l] + 15) & ~15u;
     }
@@ -727,14 +737,20 @@ int pica_buffers_copy(int indexed, uint32_t at_pa, uint32_t room, uint32_t *used
     if (!at_va) return 0;
     uint32_t pos = 0;
     *ioff = 0;
-    if (indexed) { memcpy(g_mem + at_va, g_mem + pa_to_va(base + (ib & 0x0fffffffu)), ilen); pos = (ilen + 15) & ~15u; }
+    if (indexed) {
+        const uint32_t iva = pa_to_va(base + (ib & 0x0fffffffu));
+        if (!lo) memcpy(g_mem + at_va, g_mem + iva, ilen);
+        else if (ib >> 31) for (uint32_t k = 0; k < cnt; k++) wr16(at_va + 2 * k, rd16(iva + 2 * k) - lo);
+        else for (uint32_t k = 0; k < cnt; k++) wr8(at_va + k, rd8(iva + k) - lo);
+        pos = (ilen + 15) & ~15u;
+    }
     for (int l = 0; l < 12; l++) {
         loff[l] = pica_regs[0x203 + 3 * l] & 0x0fffffffu;
         if (!llen[l]) continue;
         memcpy(g_mem + at_va + pos, g_mem + pa_to_va(lpa[l]), llen[l]);
         loff[l] = pos; pos += (llen[l] + 15) & ~15u;
     }
-    *used = total; *verts = top + 1;
+    *used = total; *verts = top - lo + 1;
     return 1;
 }
 /* A draw's vertex and index buffers in the linear heap, copied into the frame's area (FI_VTX_PA): a run again draws from
