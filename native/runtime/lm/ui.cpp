@@ -285,11 +285,18 @@ void Arrange(uint32_t view, std::string_view name) {
         Scale(p, part.scale, part.scale);
     }
     if (name == "Lb_Labo_B") {   // what the lab's chosen entry does, and the file's data: beside the list, as large as the room there
+        /* Only while the lab's menu takes a choice (its "A Confirm" up: flag 0x10 on, as the game shows it): before its list
+           comes, and in the lab's scenes (Lb_Event_B, E. Gadd talking), the touch screen kept its empty parchment, and it
+           stood over the scene beside Luigi (2026-12-21, the user: "the bottom screen is on screen in this scene and that
+           doesn't make sense"). (PWR_LM_LAB_PANEL_ALWAYS=1: always, as before) */
+        static const bool always = [] { const char* e = std::getenv("PWR_LM_LAB_PANEL_ALWAYS"); return e && *e == '1'; }();
+        const uint32_t ok = Find(view, "P_ButtonDecade_00");
+        const bool choosing = always || (ok && (rd16(ok + Flags) & 0x10));
         const float room = WideWidth() / 2 - 112.f, size = std::min(.6f, room / 292.f);
         for (const char* n : {"P_Description_00", "N_Data_00"}) {
             const uint32_t p = Find(view, n);
             if (!p) continue;
-            if (size < .3f) { Hide(p); continue; }
+            if (size < .3f || !choosing) { Hide(p); continue; }
             Set(p + X, Rf(p + X) + 112.f + room / 2); Set(p + Y, Rf(p + Y) * size - 30.f);
             Scale(p, size, size);
         }
