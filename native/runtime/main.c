@@ -239,7 +239,7 @@ static int set_frame_rate(int fps) {
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
 
 /* The display's refresh, when the frame rate is that refresh (144 FPS on a 143.86 Hz monitor): VBlank then follows the
-   monitor's own vblanks, 2 ms ahead of each, instead of the host clock's exact 144 Hz. With the latter the two drifted
+   monitor's own vblanks, just after the one before each (next_tick's lead), instead of the host clock's exact 144 Hz. With the latter the two drifted
    apart by a frame every few seconds, which a mailbox swapchain shows as a frame dropped or repeated (a hitch every ~7 s).
    Windows (DWM) gives the refresh period and the time of the last vblank. PWR_NO_DISPLAY_SYNC=1: the host clock. */
 #ifdef _WIN32
@@ -256,7 +256,7 @@ static int display_timing(double *period, double *vblank) {
 #else
 static int display_timing(double *period, double *vblank) { (void)period; (void)vblank; return 0; }
 #endif
-/* the next VBlank tick after one at `next`: the frame period on the host clock, or the display's next vblank less 2 ms.
+/* the next VBlank tick after one at `next`: the frame period on the host clock, or the display's next vblank less the lead.
    The display is followed when the frame period is a whole number of its refresh periods (60 FPS on a 120 or 240 Hz
    display too: on the host clock that drifted across a vblank every few seconds, frames then 1 or 3 vblanks apart, a
    judder that came and went, #49), and when DWM's clock is the window's display's: DWM times the desktop's composition,
@@ -275,7 +275,16 @@ static double next_tick(double next, int fps) {
     const double n = ok ? floor(step / period + 0.5) : 0;   /* vblanks a frame */
     if (off || !ok || n < 1 || fabs(n * period - step) > step * 0.015) return next + step;
     if (!logged) { logged = 1; fprintf(stderr, "native: VBlank follows the display (%.3f Hz%s)\n", 1.0 / period, n > 1 ? ", every other vblank or more" : ""); }
-    const double lead = 0.002, want = next + step + lead;   /* the display vblank nearest to one frame on, less the lead */
+    /* The lead: the tick comes just after the display's vblank before the one its picture is for, with a whole refresh
+       less 0.75 ms to make the picture and hand it over. It was 2 ms: the picture (frame interpolation's, made after
+       the game's own commands on every other tick) takes 1.5 to 3 ms, so at 60 FPS on a 120 Hz display some pictures
+       made their vblank and the next missed it, shown for one refresh and three instead of two each: 20 to 51 of every
+       120 for the first seconds after a load, sometimes throughout, and walking past the walls they shook (the
+       player's TV, 2026-12-21; measured with VK_KHR_present_wait). With this lead, 0 to 2 of 120. A picture that
+       missed its vblank before was shown a refresh later anyway, so this adds no latency. PWR_TICK_LEAD_MS=<ms>: that
+       lead (2: as before) */
+    static double lead_ms = -2; if (lead_ms == -2) { const char *e = getenv("PWR_TICK_LEAD_MS"); lead_ms = e ? atof(e) : -1; }
+    const double lead = lead_ms >= 0 ? lead_ms * 1e-3 : fmax(0.002, period - 0.00075), want = next + step + lead;   /* the display vblank nearest to one frame on, less the lead */
     double k = floor((want - vblank) / period + 0.5);
     double tick = vblank + k * period - lead;
     if (tick < next + step * 0.5) tick += period;   /* never two ticks within half a frame */
