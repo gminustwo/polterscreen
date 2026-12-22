@@ -335,6 +335,9 @@ void Arrange(uint32_t view, std::string_view name) {
         static const bool always = [] { const char* e = std::getenv("PWR_LM_LAB_PANEL_ALWAYS"); return e && *e == '1'; }();
         const uint32_t ok = Find(view, "P_ButtonDecade_00");
         const bool choosing = always || (ok && (rd16(ok + Flags) & 0x10));
+        /* its button bar too: in the lab's scenes the game leaves its two wooden plates up, empty, and they stood over the
+           bottom of the scene (2026-12-21, the user: "why are there bars on the bottom of the screen") */
+        if (!choosing) Hide(Find(view, "N_ButtonOp_00"));
         const float room = WideWidth() / 2 - 112.f, size = std::min(.6f, room / 292.f);
         for (const char* n : {"P_Description_00", "N_Data_00"}) {
             const uint32_t p = Find(view, n);
