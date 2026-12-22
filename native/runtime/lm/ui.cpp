@@ -145,7 +145,8 @@ struct State {
     bool other_lower = false;    // another touch-screen view is up (a menu's)
     bool phone = false;          // a call's box
     bool bright = false;         // the brightness screen (a new file's first, the options')
-    bool move_style = false;     // the movement style's choice (Tr_Traning_T's N_Move_00, with Cm_Pose_B under it)
+    bool move_style = false;     // a choice of the training's first (the movement style, the light: Tr_Traning_T's N_Info_00,
+                                 // with Cm_Pose_B under it)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
@@ -280,21 +281,30 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
 // the chosen one does on the touch screen. Stacked in one view, both stayed small on a wide one; there, the choice on the
 // left half and what it does on the right, each as large as its half allows, and "B Back" and "A Confirm" under them
 // without their wooden plates (2026-12-21, the user's luigi2.png: "move the pieces like i said and thus can make them
-// appear larger ... remove those wood colored backgrounds"). 16:9 too, sized by the styles and the note, E. Gadd's bubble
-// a little smaller where it would run past its half (the user, on a 16:9 TV: "you didn't move the objects here the way i
-// described"); narrower views (16:10, 4:3) keep the stack. (PWR_LM_MOVE_STACKED=1: always stacked, as before)
-constexpr float MoveW = 380.f, MoveTitleW = 405.f, MoveH = 214.f, MoveMid = -6.f;   // what the top screen shows of it (its
-                                                                 // pixels: the note's width, E. Gadd's bubble's; middle, y up)
+// appear larger ... remove those wood colored backgrounds"). 16:9 too (the user, on a 16:9 TV: "you didn't move the
+// objects here the way i described"), and the light's choice after it; narrower views (16:10, 4:3) keep the stack.
+// E. Gadd's banner stays at the top in the middle, and "B Back" and "A Confirm" a little above the bottom and larger
+// (the user: "keep the ... banner in the top center of the screen. and move up the Back and Confirm maybe 5-10% up from the
+// bottom and make them larger. we have the room"). (PWR_LM_MOVE_STACKED=1: always stacked, as before)
+constexpr float MoveW = 380.f, MoveH = 187.f, MoveMid = -27.5f;  // the styles and the note under them (the top screen's
+                                                                 // pixels: the note the widest; middle, y up)
+constexpr float MoveBannerH = 58.f;                               // E. Gadd's banner, as tall as it shows (its pixels)
 constexpr float MoveDescW = 300.f, MoveDescH = 194.f;           // the touch screen's P_Description_00
-constexpr float MoveUp = 10.f, MoveMargin = 12.f;               // both a little above the view's middle (the buttons
-                                                                 // below); the edges
+constexpr float MoveButtonsY = -93.f, MoveButtonsScale = .85f, MoveButtonsX = 51.5f * MoveButtonsScale / .62f;   // the
+                                                                 // buttons (the stack's: -111, .62, 51.5)
+constexpr float MoveMargin = 12.f;                               // from the edges
+float MoveBannerY(float s) { return 120.f - 6.f - MoveBannerH * s / 2.f; }   // its middle, y up from the view's
+float MoveTop(float s) { return MoveBannerY(s) - MoveBannerH * s / 2.f - 4.f; }   // the room between the banner and the
+float MoveBottom() { return MoveButtonsY + 39.f * MoveButtonsScale / 2.f + 4.f; } // buttons
+float MoveMidY(float s) { return (MoveTop(s) + MoveBottom()) / 2.f; }
 // the choice's share of the width: .6 at 16:9, .56 from 2:1 on
 float MoveSplit() { return std::clamp(.56f + (2.f - lm_view_aspect()) * .18f, .56f, .6f); }
 float MoveScale() {   // the choice's scale side by side, 0: stacked
     static const bool stacked = [] { const char* e = std::getenv("PWR_LM_MOVE_STACKED"); return e && *e == '1'; }();
     if (stacked) return 0.f;
     if (lm_view_aspect() < 1.76f) return 0.f;   // (16:10, 4:3: stacked, larger there)
-    return std::min({(WideWidth() * MoveSplit() - 2.f * MoveMargin) / MoveW, 182.f / MoveH, .85f});
+    const float by_height = (MoveTop(0.f) - MoveBottom()) / (MoveH + MoveBannerH);   // (the room's height with the banner's)
+    return std::min({(WideWidth() * MoveSplit() - 2.f * MoveMargin) / MoveW, by_height, .85f});
 }
 float MoveLeft() { return -WideWidth() / 2.f + WideWidth() * MoveSplit() / 2.f; }          // the choice's middle
 float MoveRight() { return WideWidth() / 2.f - WideWidth() * (1.f - MoveSplit()) / 2.f; }  // what it does: its middle
@@ -309,27 +319,33 @@ void Arrange(uint32_t view, std::string_view name) {
         Set(p + X, Rf(p + X) + part.x); Set(p + Y, Rf(p + Y) + part.y);
         Scale(p, part.scale, part.scale);
     }
-    if (name == "Tr_Traning_T" && st.move_style) {   // the choice to the left half (its root scaled by MoveScale: ViewHook)
-        if (const float s = MoveScale(); s > 0.f)
-            for (const char* n : {"P_MessegeNotes_00", "N_Info_00"}) {
-                const uint32_t p = Find(view, n);
-                if (!p) continue;
+    if (name == "Tr_Traning_T" && st.move_style) {   // (its root scaled by MoveScale: ViewHook)
+        if (const float s = MoveScale(); s > 0.f) {
+            if (const uint32_t p = Find(view, "N_Info_00")) {   // the styles and the note: the left part
                 Set(p + X, Rf(p + X) + MoveLeft() / s);
-                Set(p + Y, Rf(p + Y) + MoveUp / s - MoveMid);
-                const float room = WideWidth() * MoveSplit() - 2.f * MoveMargin;   // (the bubble: within the half)
-                if (n[2] == 'M' && MoveTitleW * s > room) Scale(p, room / (MoveTitleW * s), room / (MoveTitleW * s));
+                Set(p + Y, Rf(p + Y) + MoveMidY(s) / s - MoveMid);
             }
+            if (const uint32_t p = Find(view, "P_MessegeNotes_00")) Set(p + Y, MoveBannerY(s) / s);   // the banner: top, middle
+        }
     }
     if (name == "Cm_Pose_B" && st.move_style) {
         // (the buttons' wooden plates, as the file select's)
         for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})
             if (const uint32_t under = Find(view, b))
                 for (const char* n : {"W_Button_00", "W_OperationButton_01__00", "W_OperationButton_01__02"}) { int left = 200; Hide(Find(under, Hash(n), left)); }
-        if (const float s = MoveScale(); s > 0.f) if (const uint32_t p = Find(view, "P_Description_00")) {   // to the right half, as tall as the choice
-            const float d = std::min(MoveH * s / MoveDescH, (WideWidth() * (1.f - MoveSplit()) - 2.f * MoveMargin) / MoveDescW), was = Rf(p + ScaleX);
-            Set(p + X, MoveRight());
-            Set(p + Y, MoveUp - (MoveDescH / 2.f - 97.f) * d);
-            if (was > 0.f) Scale(p, d / was, d / was);
+        if (const float s = MoveScale(); s > 0.f) {
+            if (const uint32_t p = Find(view, "P_Description_00")) {   // to the right part, as tall as the room
+                const float d = std::min((MoveTop(s) - MoveBottom()) / MoveDescH, (WideWidth() * (1.f - MoveSplit()) - 2.f * MoveMargin) / MoveDescW), was = Rf(p + ScaleX);
+                Set(p + X, MoveRight());
+                Set(p + Y, MoveMidY(s));
+                if (was > 0.f) Scale(p, d / was, d / was);
+            }
+            for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})   // higher, larger (after Parts' place and .62)
+                if (const uint32_t p = Find(view, b)) {
+                    Set(p + X, b[8] == 'R' ? -MoveButtonsX : MoveButtonsX);
+                    Set(p + Y, MoveButtonsY);
+                    Scale(p, MoveButtonsScale / .62f, MoveButtonsScale / .62f);
+                }
         }
     }
     if (name == "Lb_Labo_B") {   // what the lab's chosen entry does, and the file's data: beside the list, as large as the room there
@@ -520,7 +536,10 @@ void Look() {   // the screens that are up
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
                 if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
-                if (name == "Tr_Traning_T") { int left = 2000; const uint32_t m = Find(v + Root, Hash("N_Move_00"), left); s.move_style = m && g_mem[m + WorldAlpha] != 0; }
+                /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
+                   stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
+                   menu it has the same problem") */
+                if (name == "Tr_Traning_T") { int left = 2000; const uint32_t m = Find(v + Root, Hash("N_Info_00"), left); s.move_style = m && g_mem[m + WorldAlpha] != 0; }
                 if (name == "Cm_Hud_T") s.hud = true;
                 else if (name.substr(0, 10) == "Cm_Message") s.message = true;
                 else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
