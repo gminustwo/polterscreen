@@ -219,7 +219,10 @@ constexpr std::string_view Never[] = {"Lb_Event_B", "Cm_Event_B", "Cm_BlackMask_
 bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B"; }
 
 
-constexpr float AchievementScale = .92f;   // the gallery's achievement list (its buttons' text clear of the view's bottom)
+// the gallery's achievement list: at the touch screen's own size. Smaller (.92), its rows stood off the cursor once the
+// list had scrolled, half a row and more (2026-12-22, the user: "the bar is not over any acheivement. it's floating in the
+// middle"; at .7 farther still): the game places its rows by sizes of its own that a scale does not reach
+constexpr float AchievementScale = 1.f;
 
 // the mansion's map in play: its middle in its view (N_Map_00, y down) and its size there
 constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f, MapScale = .42f;
