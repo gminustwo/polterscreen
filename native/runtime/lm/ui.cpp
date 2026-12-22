@@ -286,8 +286,12 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
 // E. Gadd's banner stays at the top in the middle, and "B Back" and "A Confirm" a little above the bottom and larger
 // (the user: "keep the ... banner in the top center of the screen. and move up the Back and Confirm maybe 5-10% up from the
 // bottom and make them larger. we have the room"). (PWR_LM_MOVE_STACKED=1: always stacked, as before)
-constexpr float MoveW = 380.f, MoveH = 187.f, MoveMid = -27.5f;  // the styles and the note under them (the top screen's
-                                                                 // pixels: the note the widest; middle, y up)
+// The note's box narrowed to the styles' width (its text as it is), and the width shared: the styles and what the chosen one
+// does at one scale where the width decides (16:9), the gaps even (the user: "make the text blocks on the right also
+// larger. we have the room")
+constexpr float MoveW = 310.f, MoveH = 187.f, MoveMid = -27.5f;  // the styles and the note under them (the top screen's
+                                                                 // pixels: the note's box narrowed to 310; middle, y up)
+constexpr float MoveNoteW = 310.f;                                // W_AnnotationBase_00 (380 as the game has it)
 constexpr float MoveBannerH = 58.f;                               // E. Gadd's banner, as tall as it shows (its pixels)
 constexpr float MoveDescW = 300.f, MoveDescH = 194.f;           // the touch screen's P_Description_00
 constexpr float MoveButtonsY = -93.f, MoveButtonsScale = .85f, MoveButtonsX = 51.5f * MoveButtonsScale / .62f;   // the
@@ -297,17 +301,22 @@ float MoveBannerY(float s) { return 120.f - 6.f - MoveBannerH * s / 2.f; }   // 
 float MoveTop(float s) { return MoveBannerY(s) - MoveBannerH * s / 2.f - 4.f; }   // the room between the banner and the
 float MoveBottom() { return MoveButtonsY + 39.f * MoveButtonsScale / 2.f + 4.f; } // buttons
 float MoveMidY(float s) { return (MoveTop(s) + MoveBottom()) / 2.f; }
-// the choice's share of the width: .6 at 16:9, .56 from 2:1 on
-float MoveSplit() { return std::clamp(.56f + (2.f - lm_view_aspect()) * .18f, .56f, .6f); }
 float MoveScale() {   // the choice's scale side by side, 0: stacked
     static const bool stacked = [] { const char* e = std::getenv("PWR_LM_MOVE_STACKED"); return e && *e == '1'; }();
     if (stacked) return 0.f;
     if (lm_view_aspect() < 1.76f) return 0.f;   // (16:10, 4:3: stacked, larger there)
     const float by_height = (MoveTop(0.f) - MoveBottom()) / (MoveH + MoveBannerH);   // (the room's height with the banner's)
-    return std::min({(WideWidth() * MoveSplit() - 2.f * MoveMargin) / MoveW, by_height, .85f});
+    return std::min({(WideWidth() - 3.f * MoveMargin) / (MoveW + MoveDescW), by_height, .85f});
 }
-float MoveLeft() { return -WideWidth() / 2.f + WideWidth() * MoveSplit() / 2.f; }          // the choice's middle
-float MoveRight() { return WideWidth() / 2.f - WideWidth() * (1.f - MoveSplit()) / 2.f; }  // what it does: its middle
+constexpr float MoveDescTextH = 130.f;                          // its text's (T_Description_00): three lines at most
+float MoveDescScale(float s) {   // what the chosen one does: the width the choice leaves; its box shorter where the room's
+                                 // height decides (21:9), down to its text's
+    return std::min({(WideWidth() - 3.f * MoveMargin - MoveW * s) / MoveDescW, (MoveTop(s) - MoveBottom()) / MoveDescTextH, 1.f});
+}
+float MoveDescBoxH(float s) { return std::min(MoveDescH, (MoveTop(s) - MoveBottom()) / MoveDescScale(s)); }   // (its pixels)
+float MoveGap(float s) { return (WideWidth() - MoveW * s - MoveDescW * MoveDescScale(s)) / 3.f; }   // the three gaps, even
+float MoveLeft() { const float s = MoveScale(); return -WideWidth() / 2.f + MoveGap(s) + MoveW * s / 2.f; }       // the choice's middle
+float MoveRight() { const float s = MoveScale(); return WideWidth() / 2.f - MoveGap(s) - MoveDescW * MoveDescScale(s) / 2.f; }   // what it does
 
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
@@ -325,6 +334,7 @@ void Arrange(uint32_t view, std::string_view name) {
                 Set(p + X, Rf(p + X) + MoveLeft() / s);
                 Set(p + Y, Rf(p + Y) + MoveMidY(s) / s - MoveMid);
             }
+            if (const uint32_t p = Find(view, "W_AnnotationBase_00")) Set(p + Width, MoveNoteW);   // (narrower, its text as it is)
             if (const uint32_t p = Find(view, "P_MessegeNotes_00")) Set(p + Y, MoveBannerY(s) / s);   // the banner: top, middle
         }
     }
@@ -335,10 +345,11 @@ void Arrange(uint32_t view, std::string_view name) {
                 for (const char* n : {"W_Button_00", "W_OperationButton_01__00", "W_OperationButton_01__02"}) { int left = 200; Hide(Find(under, Hash(n), left)); }
         if (const float s = MoveScale(); s > 0.f) {
             if (const uint32_t p = Find(view, "P_Description_00")) {   // to the right part, as tall as the room
-                const float d = std::min((MoveTop(s) - MoveBottom()) / MoveDescH, (WideWidth() * (1.f - MoveSplit()) - 2.f * MoveMargin) / MoveDescW), was = Rf(p + ScaleX);
+                const float d = MoveDescScale(s), was = Rf(p + ScaleX);
                 Set(p + X, MoveRight());
                 Set(p + Y, MoveMidY(s));
                 if (was > 0.f) Scale(p, d / was, d / was);
+                if (const float h = MoveDescBoxH(s); h < MoveDescH - .5f) if (const uint32_t w = Find(view, "W_Description_00")) Set(w + Height, Rf(w + Height) * h / MoveDescH);
             }
             for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})   // higher, larger (after Parts' place and .62)
                 if (const uint32_t p = Find(view, b)) {
