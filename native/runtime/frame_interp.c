@@ -45,6 +45,7 @@ typedef struct {
     uint32_t ihash;                   /* its indices' bytes hashed (the copy's; 0 none) */
     int zwrite;                       /* it writes depth (a mesh of the world, not an effect) */
     int vswap;                        /* paired with N-1's draw of the same mesh whose vertices were elsewhere: blended too */
+    int scroll;                       /* the interface's, moved with a list's scroll: blended whole (mark_scroll) */
 } FiDraw;
 typedef struct { uint32_t va, n, off; } FiJump;   /* a command buffer a list jumped to (0x23C/0x23D): its bytes in the arena */
 typedef struct { double m[3][4]; } Aff;
@@ -63,6 +64,7 @@ typedef struct {
     unsigned seq;   /* the game's frames shown when it was recorded (gsp.c g_gsp_top_frames) */
     uint32_t made[64][2]; int nmade;   /* VRAM the frame writes (its targets, its fills', copies' and transfers' outputs) */
     uint32_t vused;   /* its buffer copies' area (FI_VTX_PA): bytes taken */
+    int scroll_row[3], scroll_rows; float scroll_dw[3];   /* the rows of a list's scroll since N-1 and by how much (mark_scroll) */
 } FiFrame;
 
 static FiFrame frames[3];
@@ -439,11 +441,136 @@ static float pair_distance(const FiDraw *a, const FiDraw *b) {
     if (!cam_ok || !a->cam_here || !b->cam_here) return own;   /* (the effects keep their places elsewhere) */
     return world_distance(a, b) + fminf(own, 4000.f * WORLD) * 1e-3f;
 }
+/* A list's scroll in the interface: many of its draws moved by the same, their place alone. Luigi's Mansion's lists (the
+   gallery's achievements) move a row at a time, every draw of a row by its place's y (its matrix's w) alone, the row that
+   leaves the top taken for the one that comes in at the bottom. Their text tests depth (ALWAYS) and was blended, but only
+   where its place was far enough from the middle for the step not to count as a jump; their pieces test none and were
+   drawn as in N; and paired by order among alike, a row's pieces went with the row above's or the one taken for a new
+   one, a text of another length left all the letters alike without any: between two frames the text, its gauges and its
+   lines were apart, a gauge without its text, a text half a row off its line (2026-12-22, the user: "the list doesn't
+   appear to scroll smoothly"). The scroll is the move by which the interface's draws that changed are made from one of
+   N-1's alike, counting those with one such move alone (a row's text; its gauge is like the rows' above and below): four
+   or more, three times as many as any other move (a dialogue's letters, typed one by one, are each like the same letter
+   of the line above or below, as many either way), by no more than 64 (a page put elsewhere at once is not a scroll).
+   Then each of the interface's draws is paired with the one of N-1 it is exactly that moved from, and those are blended,
+   all of them, whatever the rules for the interface's draws one by one; what came in with it (none of N-1's the same
+   where it is) comes from where the scroll brought it. Anything else is as before. (PWR_FI_SCROLL_OLD=1: not, as before) */
+typedef struct { int nr, row[3], count; float dw[3]; } FiShift;
+/* d as a moved by s: the rows of s (its own or as the draws before it left them: a text's letters after its first) by s's
+   alone, every other vector of its own as it was */
+static int shifted_from(const FiDraw *d, const V4 *a, const FiShift *s) {
+    for (int c = 0; c < s->nr; c++) {
+        const int r = s->row[c];
+        if (a[r].x != d->cf[r].x || a[r].y != d->cf[r].y || a[r].z != d->cf[r].z || !(fabsf(d->cf[r].w - a[r].w - s->dw[c]) < .01f)) return 0;
+    }
+    for (int r = 0; r < 96; r++) {
+        if (!(d->own[r >> 5] >> (r & 31) & 1)) continue;
+        int c = 0; while (c < s->nr && s->row[c] != r) c++;
+        if (c == s->nr && memcmp(&a[r], &d->cf[r], sizeof a[r])) return 0;
+    }
+    return 1;
+}
+/* how d is a moved: its own vectors that differ, each by its place (w) alone, by no more than 64 (a step, not a page put
+   elsewhere at once); 0 when anything else of its own differs, or nothing does */
+static int moved_from(const FiDraw *d, const V4 *a, FiShift *s) {
+    s->nr = 0;
+    for (int r = 0; r < 96; r++) {
+        if (!(d->own[r >> 5] >> (r & 31) & 1) || !memcmp(&a[r], &d->cf[r], sizeof a[r])) continue;
+        if (a[r].x != d->cf[r].x || a[r].y != d->cf[r].y || a[r].z != d->cf[r].z || !(fabsf(d->cf[r].w - a[r].w) <= 64.f) || s->nr == 3) return 0;
+        s->row[s->nr] = r; s->dw[s->nr++] = d->cf[r].w - a[r].w;
+    }
+    return s->nr > 0;
+}
+static int same_shift(const FiShift *a, const FiShift *b) {
+    int same = a->nr == b->nr;
+    for (int c = 0; c < a->nr && same; c++) same = a->row[c] == b->row[c] && fabsf(a->dw[c] - b->dw[c]) < .01f;
+    return same;
+}
+static void mark_scroll(FiFrame *n, const FiFrame *p) {
+    static int old = -1; if (old < 0) old = getenv("PWR_FI_SCROLL_OLD") != NULL;
+    for (int i = 0; i < n->ndraw; i++) n->draws[i].scroll = 0;
+    n->scroll_rows = 0;
+    if (old || !p || always_world()) return;
+    /* the scroll: the move by which most of the interface's draws that changed are made from one of N-1's alike, those
+       with one such move alone (a row's text; its gauge, as the gauges of the rows above and below, could be any) */
+    enum { MAXG = 32 };
+    FiShift g[MAXG]; int ng = 0;
+    for (int i = 0; i < n->ndraw; i++) {
+        const FiDraw *d = &n->draws[i];
+        if (d->depth) continue;
+        if (n->match[i] >= 0) {   /* (as it was: not moved) */
+            const V4 *a = p->draws[n->match[i]].cf; int same = 1;
+            for (int r = 0; r < 96 && same; r++) if ((d->own[r >> 5] >> (r & 31) & 1) && memcmp(&a[r], &d->cf[r], sizeof a[r])) same = 0;
+            if (same) continue;
+        }
+        FiShift one = {0}, s; int ways = 0;
+        for (int k = 0; k < p->ndraw && ways < 2; k++) {
+            if (memcmp(d->key, p->draws[k].key, sizeof d->key) || !moved_from(d, p->draws[k].cf, &s)) continue;
+            if (!ways) { one = s; ways = 1; } else if (!same_shift(&one, &s)) ways = 2;
+        }
+        if (ways != 1) continue;
+        int k = 0;
+        while (k < ng && !same_shift(&g[k], &one)) k++;
+        if (k == ng) { if (ng == MAXG) continue; one.count = 0; g[ng++] = one; }
+        g[k].count++;
+    }
+    int best = -1;
+    for (int k = 0; k < ng; k++) if (g[k].count >= 4 && (best < 0 || g[k].count > g[best].count)) best = k;
+    /* (and well ahead of any other: a dialogue's letters typed one by one are each like the same letter of the line above
+       or below, by its spacing either way, about as many) */
+    for (int k = 0; k < ng && best >= 0; k++) if (k != best && g[k].count * 3 > g[best].count) best = -1;
+    if (best < 0) return;
+    const FiShift *s = &g[best];
+    for (int r = 0; r < s->nr; r++) { n->scroll_row[r] = s->row[r]; n->scroll_dw[r] = s->dw[r]; }
+    n->scroll_rows = s->nr;
+    /* each of the interface's draws with the one of N-1 it is moved from: paired by order among alike, a row taken for a
+       new one gave its pieces another's, and a text whose letters were fewer or more than before had none */
+    static int *owner; static unsigned char *taken; static int capo;
+    if (capo < p->ndraw) {
+        int *o = realloc(owner, (size_t)p->ndraw * sizeof *o); if (!o) return; owner = o;
+        unsigned char *t = realloc(taken, (size_t)p->ndraw); if (!t) return; taken = t; capo = p->ndraw;
+    }
+    for (int k = 0; k < p->ndraw; k++) { owner[k] = -1; taken[k] = 0; }
+    for (int i = 0; i < n->ndraw; i++) if (n->match[i] >= 0) owner[n->match[i]] = i;
+    for (int i = 0; i < n->ndraw; i++)
+        if (n->match[i] >= 0 && !n->draws[i].depth && shifted_from(&n->draws[i], p->draws[n->match[i]].cf, s)) { n->draws[i].scroll = 1; taken[n->match[i]] = 1; }
+    for (int i = 0; i < n->ndraw; i++) {
+        FiDraw *d = &n->draws[i];
+        if (d->scroll || d->depth) continue;
+        for (int k = 0; k < p->ndraw; k++) {
+            if (taken[k] || memcmp(d->key, p->draws[k].key, sizeof d->key) || !shifted_from(d, p->draws[k].cf, s)) continue;
+            if (owner[k] >= 0 && owner[k] != i) { n->match[owner[k]] = -1; n->draws[owner[k]].has_d = 0; }   /* (its pair by order: none now) */
+            if (n->match[i] >= 0 && owner[n->match[i]] == i) owner[n->match[i]] = -1;
+            n->match[i] = k; owner[k] = i; taken[k] = 1; d->scroll = 1; d->has_d = 1;
+            for (int r = 0; r < 96; r++) {
+                d->dcf[r].x = d->cf[r].x - p->draws[k].cf[r].x; d->dcf[r].y = d->cf[r].y - p->draws[k].cf[r].y;
+                d->dcf[r].z = d->cf[r].z - p->draws[k].cf[r].z; d->dcf[r].w = d->cf[r].w - p->draws[k].cf[r].w;
+            }
+            break;
+        }
+    }
+    /* what came in with the scroll (a row's pieces and text new since N-1, none of N-1's the same where it is): from where
+       the scroll brought it, as the rest; drawn where it ends up, the text that comes in stood over the one going out for a
+       picture or two. (Left: what was there as it is, as the list's heading when its letters were more or fewer.) */
+    for (int i = 0; i < n->ndraw; i++) {
+        FiDraw *d = &n->draws[i];
+        if (d->scroll || d->depth || n->match[i] >= 0) continue;
+        int there = 0;
+        for (int k = 0; k < p->ndraw && !there; k++) {
+            if (taken[k] || memcmp(d->key, p->draws[k].key, sizeof d->key)) continue;   /* (not one the scroll moved: an alike row's) */
+            there = 1;
+            for (int c = 0; c < s->nr && there; c++) there = !memcmp(&p->draws[k].cf[s->row[c]], &d->cf[s->row[c]], sizeof d->cf[0]);
+            for (int r = 0; r < 96 && there; r++) if ((d->own[r >> 5] >> (r & 31) & 1) && memcmp(&p->draws[k].cf[r], &d->cf[r], sizeof d->cf[r])) there = 0;
+        }
+        if (!there) d->scroll = 2;
+    }
+}
+
 static void match_frames(FiFrame *n, const FiFrame *p) {
     if (n->capm < n->ndraw) { int *m = realloc(n->match, (size_t)n->ndraw * sizeof *m); if (!m) { n->ndraw = 0; return; } n->match = m; n->capm = n->ndraw; }
     static unsigned char *used; static int capu;
     static FiCand *cand; static size_t capc;
-    for (int i = 0; i < n->ndraw; i++) { n->match[i] = -1; n->draws[i].vswap = 0; }
+    for (int i = 0; i < n->ndraw; i++) { n->match[i] = -1; n->draws[i].vswap = 0; n->draws[i].scroll = 0; }
     draw_kinds(n); cam_ok = 0;
     if (!p) return;
     find_camera(n, p);
@@ -617,6 +744,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
             }
         }
     }
+    mark_scroll(n, p);
     {   /* PWR_FI_DRAWLOG=<first>-<last> (with PWR_FI_TRACE=<s>): those draws' matches in N-1, the others alike there and
            their distances, and the uniforms that changed (a test) */
         static int lo = -2, hi, cnt;
@@ -978,7 +1106,7 @@ void fi_draw_pre(int indexed) {
         }
         memcpy(d->cf, pica_vs_cf, sizeof d->cf);
         { extern uint32_t pica_regs[]; d->depth = world_depth(pica_regs[0x107]); d->zwrite = (int)(pica_regs[0x107] >> 12 & 1); }
-        d->vswap = 0;
+        d->vswap = 0; d->scroll = 0;
         d->has_d = d->cam_row = 0;
         d->own[0] = d->own[1] = d->own[2] = ~0u;
         d->ibh = d->vbh = 0;
@@ -1053,6 +1181,18 @@ void fi_draw_pre(int indexed) {
         static int hs = -1; static uint32_t hsh[8]; static int nhs;   /* PWR_FI_HOLD_SHADER=<hex>,...: by shader (a test) */
         if (hs < 0) { hs = 0; const char *e = getenv("PWR_FI_HOLD_SHADER"); while (e && *e && nhs < 8) { hsh[nhs++] = (uint32_t)strtoul(e, (char **)&e, 16); if (*e == ',') e++; else break; } hs = nhs > 0; }
         if (hs && i < n->ndraw) for (int k = 0; k < nhs; k++) if (n->draws[i].key[0] == hsh[k]) return;
+    }
+    if (i < n->ndraw && n->draws[i].scroll) {   /* a list's scroll (mark_scroll): its place blended, whatever the interface's rules below */
+        const float k = (float)(1.0 - fi_t);
+        memcpy(saved_cf, pica_vs_cf, sizeof saved_cf);
+        for (int c = 0; c < n->scroll_rows; c++) {   /* (its place's rows, its own or as the draws before it left them) */
+            V4 *o = &pica_vs_cf[n->scroll_row[c]];
+            o->w -= n->scroll_dw[c] * k;   /* (N-1's: by the scroll's move less, paired or come in with it) */
+        }
+        st_draws++; st_blended++; rp_draws++; rp_blended++;
+        fi_why(n, p, i, n->draws[i].scroll == 2 ? "come in with a list's scroll" : "a list's scroll, blended");
+        overridden = 1;
+        return;
     }
     if (i >= n->ndraw || n->match[i] < 0 || n->match[i] >= p->ndraw) {
         if (i < n->ndraw && !rp_unmatched++) memcpy(rp_key, n->draws[i].key, sizeof rp_key);   /* (PWR_FI_TRACE) */
