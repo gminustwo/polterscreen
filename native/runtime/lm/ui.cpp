@@ -280,21 +280,24 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
 // the chosen one does on the touch screen. Stacked in one view, both stayed small on a wide one; there, the choice on the
 // left half and what it does on the right, each as large as its half allows, and "B Back" and "A Confirm" under them
 // without their wooden plates (2026-12-21, the user's luigi2.png: "move the pieces like i said and thus can make them
-// appear larger ... remove those wood colored backgrounds"). Narrower views (16:9) keep the stack. (PWR_LM_MOVE_STACKED=1:
-// always stacked, as before)
-constexpr float MoveW = 414.f, MoveH = 214.f, MoveMid = -6.f;   // what the top screen shows of it (its pixels: E. Gadd's bubble
-                                                                 // the widest; middle, y up)
+// appear larger ... remove those wood colored backgrounds"). 16:9 too, sized by the styles and the note, E. Gadd's bubble
+// a little smaller where it would run past its half (the user, on a 16:9 TV: "you didn't move the objects here the way i
+// described"); narrower views (16:10, 4:3) keep the stack. (PWR_LM_MOVE_STACKED=1: always stacked, as before)
+constexpr float MoveW = 380.f, MoveTitleW = 405.f, MoveH = 214.f, MoveMid = -6.f;   // what the top screen shows of it (its
+                                                                 // pixels: the note's width, E. Gadd's bubble's; middle, y up)
 constexpr float MoveDescW = 300.f, MoveDescH = 194.f;           // the touch screen's P_Description_00
-constexpr float MoveUp = 10.f, MoveSplit = .56f, MoveMargin = 12.f;   // both a little above the view's middle (the buttons
-                                                                 // below); the choice's share of the width, the edges
+constexpr float MoveUp = 10.f, MoveMargin = 12.f;               // both a little above the view's middle (the buttons
+                                                                 // below); the edges
+// the choice's share of the width: .6 at 16:9, .56 from 2:1 on
+float MoveSplit() { return std::clamp(.56f + (2.f - lm_view_aspect()) * .18f, .56f, .6f); }
 float MoveScale() {   // the choice's scale side by side, 0: stacked
     static const bool stacked = [] { const char* e = std::getenv("PWR_LM_MOVE_STACKED"); return e && *e == '1'; }();
     if (stacked) return 0.f;
-    const float s = std::min({(WideWidth() * MoveSplit - 2.f * MoveMargin) / MoveW, 182.f / MoveH, .85f});
-    return s > .54f + .05f ? s : 0.f;   // (the stack's own is .54)
+    if (lm_view_aspect() < 1.76f) return 0.f;   // (16:10, 4:3: stacked, larger there)
+    return std::min({(WideWidth() * MoveSplit() - 2.f * MoveMargin) / MoveW, 182.f / MoveH, .85f});
 }
-float MoveLeft() { return -WideWidth() / 2.f + WideWidth() * MoveSplit / 2.f; }          // the choice's middle
-float MoveRight() { return WideWidth() / 2.f - WideWidth() * (1.f - MoveSplit) / 2.f; }  // what it does: its middle
+float MoveLeft() { return -WideWidth() / 2.f + WideWidth() * MoveSplit() / 2.f; }          // the choice's middle
+float MoveRight() { return WideWidth() / 2.f - WideWidth() * (1.f - MoveSplit()) / 2.f; }  // what it does: its middle
 
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
@@ -313,6 +316,8 @@ void Arrange(uint32_t view, std::string_view name) {
                 if (!p) continue;
                 Set(p + X, Rf(p + X) + MoveLeft() / s);
                 Set(p + Y, Rf(p + Y) + MoveUp / s - MoveMid);
+                const float room = WideWidth() * MoveSplit() - 2.f * MoveMargin;   // (the bubble: within the half)
+                if (n[2] == 'M' && MoveTitleW * s > room) Scale(p, room / (MoveTitleW * s), room / (MoveTitleW * s));
             }
     }
     if (name == "Cm_Pose_B" && st.move_style) {
@@ -321,7 +326,7 @@ void Arrange(uint32_t view, std::string_view name) {
             if (const uint32_t under = Find(view, b))
                 for (const char* n : {"W_Button_00", "W_OperationButton_01__00", "W_OperationButton_01__02"}) { int left = 200; Hide(Find(under, Hash(n), left)); }
         if (const float s = MoveScale(); s > 0.f) if (const uint32_t p = Find(view, "P_Description_00")) {   // to the right half, as tall as the choice
-            const float d = std::min(MoveH * s / MoveDescH, (WideWidth() * (1.f - MoveSplit) - 2.f * MoveMargin) / MoveDescW), was = Rf(p + ScaleX);
+            const float d = std::min(MoveH * s / MoveDescH, (WideWidth() * (1.f - MoveSplit()) - 2.f * MoveMargin) / MoveDescW), was = Rf(p + ScaleX);
             Set(p + X, MoveRight());
             Set(p + Y, MoveUp - (MoveDescH / 2.f - 97.f) * d);
             if (was > 0.f) Scale(p, d / was, d / was);
