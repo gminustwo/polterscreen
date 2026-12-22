@@ -456,9 +456,35 @@ static float pair_distance(const FiDraw *a, const FiDraw *b) {
    all of them, whatever the rules for the interface's draws one by one; what came in with it (none of N-1's the same
    where it is) comes from where the scroll brought it. Anything else is as before. (PWR_FI_SCROLL_OLD=1: not, as before) */
 typedef struct { int nr, row[3], count; float dw[3]; } FiShift;
+/* The same letter: E. Gadd's letters are a shadow (its place, color and cell of the font's sheet) and the letter (its
+   place and color, the cell the shadow's). When a message was all typed and when it faded for the choices after it, the
+   game laid it out again, and some of its letters were "moved" from letters of the line above at the same place across,
+   by the line's height, and others by that and their fading (the color's last value taken for a place): a scroll, each
+   letter paired with another, and in the picture between an "r" stood halfway up to the line above, a "questions" in
+   pieces (2026-12-22, the user: "the text still is doing weird jumps like we've seen before"). A cell of a sheet beside
+   what a draw sets (two or fewer away, set by the draw before it) is the same in both, and a vector of values from 0 to 1
+   alone (a color, a cell) is no place. (PWR_FI_SCROLL_ANY_CELL=1: as before) */
+static int cell_like(const V4 *v) {   /* (exact 1024ths from 0 to 1, not all 0 or 1) */
+    int frac = 0;
+    for (int c = 0; c < 4; c++) { const float x = (&v->x)[c]; if (!(x >= 0.f && x <= 1.f) || x * 1024.f != rintf(x * 1024.f)) return 0; frac |= x != 0.f && x != 1.f; }
+    return frac;
+}
+static int any_cell(void) { static int any = -1; if (any < 0) any = getenv("PWR_FI_SCROLL_ANY_CELL") != NULL; return any; }
+static int same_cells_near(const FiDraw *d, const V4 *a) {
+    if (any_cell()) return 1;
+#define OWN(r) ((r) >= 0 && (r) < 96 && (d->own[(r) >> 5] >> ((r) & 31) & 1))
+    for (int r = 0; r < 96; r++) {
+        if (OWN(r) || !(OWN(r - 1) || OWN(r - 2) || OWN(r + 1) || OWN(r + 2))) continue;
+        if ((cell_like(&a[r]) || cell_like(&d->cf[r])) && memcmp(&a[r], &d->cf[r], sizeof a[r])) return 0;
+    }
+#undef OWN
+    return 1;
+}
+static int unit_values(const V4 *v) { return v->x >= 0.f && v->x <= 1.f && v->y >= 0.f && v->y <= 1.f && v->z >= 0.f && v->z <= 1.f && v->w >= 0.f && v->w <= 1.f; }
 /* d as a moved by s: the rows of s (its own or as the draws before it left them: a text's letters after its first) by s's
    alone, every other vector of its own as it was */
 static int shifted_from(const FiDraw *d, const V4 *a, const FiShift *s) {
+    if (!same_cells_near(d, a)) return 0;
     for (int c = 0; c < s->nr; c++) {
         const int r = s->row[c];
         if (a[r].x != d->cf[r].x || a[r].y != d->cf[r].y || a[r].z != d->cf[r].z || !(fabsf(d->cf[r].w - a[r].w - s->dw[c]) < .01f)) return 0;
@@ -477,9 +503,10 @@ static int moved_from(const FiDraw *d, const V4 *a, FiShift *s) {
     for (int r = 0; r < 96; r++) {
         if (!(d->own[r >> 5] >> (r & 31) & 1) || !memcmp(&a[r], &d->cf[r], sizeof a[r])) continue;
         if (a[r].x != d->cf[r].x || a[r].y != d->cf[r].y || a[r].z != d->cf[r].z || !(fabsf(d->cf[r].w - a[r].w) <= 64.f) || s->nr == 3) return 0;
+        if (!any_cell() && unit_values(&a[r]) && unit_values(&d->cf[r])) return 0;   /* (a color, a cell: no place) */
         s->row[s->nr] = r; s->dw[s->nr++] = d->cf[r].w - a[r].w;
     }
-    return s->nr > 0;
+    return s->nr > 0 && same_cells_near(d, a);
 }
 static int same_shift(const FiShift *a, const FiShift *b) {
     int same = a->nr == b->nr;
