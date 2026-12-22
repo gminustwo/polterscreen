@@ -1236,8 +1236,21 @@ void fi_draw_pre(int indexed) {
                sheet, a tenth of it each: going from 390 to 389, the pictures between drew the last digit rolling from the
                0 to the 9 through the edges of both (2026-12-13). (PWR_FI_BLEND_STEPS=1: blended) */
             if (!steps && !steps_blend && x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && (x[0] == 1.f || x[1] == 1.f || x[2] == 1.f) && x[0] + x[1] + x[2] == 1.f) {
+                /* (not a row of an object's place: the gallery's picture frames are placed by rows (1 0 0 x), (0 1 0 y),
+                   (0 0 1 z), x the frame's place across the view, and as a frame crossed the middle (x under 16) while
+                   the camera slowed or turned, its row was taken for a texture's and kept: the frame stood still for a
+                   few pictures while the wall moved on, then caught up (2026-12-22, the player: "look at the picture
+                   frames"). A row beside it of the same kind far from 0 (the frame's height 87, depth -2831) is a
+                   place; a texture's rows are all small. PWR_FI_PLACE_STEPS=1: as before) */
+                static int place_steps = -1; if (place_steps < 0) place_steps = getenv("PWR_FI_PLACE_STEPS") != NULL;
+                int place = 0;
+                for (int q = r - 2; q <= r + 2 && !place_steps && !place; q++) {
+                    if (q == r || q < 0 || q >= 96) continue;
+                    const float *z = &b[q].x;
+                    place = (z[0] == 1.f || z[1] == 1.f || z[2] == 1.f) && z[0] + z[1] + z[2] == 1.f && fabsf(z[3]) >= 16.f;
+                }
                 const float moved = y[3] - x[3], before = dp ? dp[r].w : 0.f;
-                steps = fabsf(y[3]) < 16.f && fabsf(moved) > .03f && fabsf(moved - before) > .01f;
+                steps = !place && fabsf(y[3]) < 16.f && fabsf(moved) > .03f && fabsf(moved - before) > .01f;
             }
             /* the interface's: a piece's part of its picture (two corners, exact 256ths): the digits, one sheet */
             if (!steps && !steps_blend && !n->draws[i].depth) {
