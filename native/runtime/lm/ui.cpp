@@ -202,6 +202,12 @@ constexpr Part Parts[] = {
     {"Cm_Pose_B", "P_ButtonReturn_00", 83 * .38f, -7, .62f}, {"Cm_Pose_B", "P_ButtonDecade_00", -83 * .38f, -7, .62f},
     {"Lb_Labo_B", "P_LaboBG_00", 0, 0, 0}, {"Lb_Labo_B", "W_frame_00", 0, 0, 0}, {"Lb_Labo_B", "W_BodyFrame_00", 0, 0, 0},
     {"Lb_Labo_B", "W_AddEff_00", 0, 0, 0}, {"Lb_Labo_B", "I_Add_00", 0, 0, 0}, {"Lb_Labo_B", "N_ButtonOp_00", 0, -6, .62f},
+    // the gallery's achievement list: "B Back" and "A Confirm" without their wooden plates (the user: "again get rid of the
+    // background from the cancel and confirm buttons"), nor the touch screen's background under them (as the lab menu's)
+    {"Lb_GalleryAchievement_B", "P_LaboBG_00", 0, 0, 0}, {"Lb_GalleryAchievement_B", "P_LaboAdd_00", 0, 0, 0},
+    {"Lb_GalleryAchievement_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryAchievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
+    {"Lb_GalleryAchievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryAchievement_B", "W_Button_00", 0, 0, 0, "P_ButtonDecide_00"},
+    {"Lb_GalleryAchievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonDecide_00"}, {"Lb_GalleryAchievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonDecide_00"},
     {"Cm_GBHPhone_B", "I_GBHBG_00", 0, 0, 0}, {"Cm_GBHPhone_B", "I_GBHBG_01", 0, 0, 0}, {"Cm_GBHPhone_B", "I_GBHMask_00", 0, 0, 0},
     {"Cm_GBHPhone_B", "W_Eff_00", 0, 0, 0},
 };
@@ -213,6 +219,8 @@ constexpr std::string_view Never[] = {"Lb_Event_B", "Cm_Event_B", "Cm_BlackMask_
 bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B"; }
 
 
+constexpr float AchievementScale = .92f;   // the gallery's achievement list (its buttons' text clear of the view's bottom)
+
 // the mansion's map in play: its middle in its view (N_Map_00, y down) and its size there
 constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f, MapScale = .42f;
 
@@ -221,6 +229,9 @@ PlaceOf Place(uint32_t view, std::string_view name) {
     for (const std::string_view n : Never) if (name == n) return {false, 0.f, 0.f, 1.f, 1.f, false};
     if (name == "Cm_GBHPhone_B") return {true, 0.f, 78.f, .6f, 1.f, false};
     if (!IsGbh(name)) {
+        /* the gallery's achievement list: over the middle of the view, large (2026-12-22, the user: "the achievement list
+           should appear over the main screen"; it was the corner's, as the gallery's notes on what is looked at) */
+        if (name == "Lb_GalleryAchievement_B") return {true, 0.f, 0.f, AchievementScale, 1.f, false};
         if (name.substr(0, 10) == "Lb_Gallery") {   // what the gallery says of what is looked at: beside it, in the corner
             const float s = .55f;
             return {true, std::min(WideWidth(), 240.f * 2.4f) / 2 - 160.f * s - 6.f, 120.f - 120.f * s - 6.f, s, 1.f, false};
