@@ -310,28 +310,14 @@ static int cam_smooth;               /* a camera that moves, not a cut */
    pictures now and then (2026-12-21, the user's clip: "the text is jumpy in a few places"; none at 30 FPS). As the
    interface's now: paired by their order among their alike when as many (match_frames), never with another part
    of their mesh, and a cell of a sheet (exact 1024ths within 0 to 1, as the 256ths before) never blended; when not as
-   many, only with one of the same cells (the same letter: same_cells), so the scroll of a message's lines (one vector)
-   is still blended as letters come and go. (PWR_FI_ALWAYS_WORLD=1: as before) */
+   many, with none: drawn as in N, the message as the game has it. Paired with the same letter alone then, a message's
+   first letters, new, went with the same letters of the one before, elsewhere, and drawn on their way from there were
+   gone for two pictures, then off their line; with the same letter near its place, as the game moves its letters a
+   little when a message is all typed, some went and some not ("Gh ost") (2026-12-21, the user's clip at 11.15 s: "there
+   is still some text wobble happening it seems in the first few letters from egadd"). A line's scroll (as many) is still
+   blended. (PWR_FI_ALWAYS_WORLD=1: as before) */
 static int always_world(void) { static int old = -1; if (old < 0) old = getenv("PWR_FI_ALWAYS_WORLD") != NULL; return old; }
 static int world_depth(uint32_t r107) { return (r107 & 1) && (always_world() || ((r107 >> 4) & 7) != 1 || (r107 & 0x1000)); }
-/* a vector that is a cell of a sheet up to 1024 wide: four values within 0 to 1, each an exact 1024th */
-static int cell_like(const V4 *v) {
-    const float *f = &v->x;
-    for (int c = 0; c < 4; c++) { const float q = f[c] * 1024.f; if (!(f[c] >= 0.f && f[c] <= 1.f) || q != rintf(q)) return 0; }
-    return 1;
-}
-/* the same cells of their sheet in the vectors either sets itself (the same letter): the interface's alike, as many or not */
-static int same_cells(const FiDraw *a, const FiDraw *b) {
-    int any = 0;
-    for (int r = 0; r < 96; r++) {
-        if (!(((a->own[r >> 5] | b->own[r >> 5]) >> (r & 31)) & 1)) continue;
-        const int ca = cell_like(&a->cf[r]), cb = cell_like(&b->cf[r]);
-        if (!ca && !cb) continue;
-        if (!ca || !cb || memcmp(&a->cf[r], &b->cf[r], sizeof a->cf[r])) return 0;
-        any = 1;
-    }
-    return any;
-}
 static int no_camera(void) { static int no = -1; if (no < 0) no = getenv("PWR_FI_NO_CAMERA") != NULL; return no; }
 static int camlog(void) { static int on_ = -1; if (on_ < 0) on_ = getenv("PWR_FI_CAMLOG") != NULL; return on_; }
 static double cam_axes[3][3];       /* N's camera rows' columns, each of length 1 (the meshes' scales taken out) */
@@ -459,7 +445,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
                place, and the pictures between drew it on its way from there (2026-12-13). (PWR_FI_2D_NEAREST=1: as before) */
             static int near2d = -1; if (near2d < 0) near2d = getenv("PWR_FI_2D_NEAREST") != NULL;
             if (!near2d && !n->draws[i].depth && n->draws[i].alike == p->draws[k].alike && n->draws[i].nth != p->draws[k].nth) continue;
-            if (!near2d && !n->draws[i].depth && !p->draws[k].depth && n->draws[i].alike != p->draws[k].alike && !always_world() && !same_cells(&n->draws[i], &p->draws[k])) continue;   /* (world_depth) */
+            if (!near2d && !n->draws[i].depth && !p->draws[k].depth && n->draws[i].alike != p->draws[k].alike && !always_world()) continue;   /* (world_depth) */
             const float d = pair_distance(&n->draws[i], &p->draws[k]);
             if (nc == capc) {
                 size_t cap = capc ? capc * 2 : 4096;
