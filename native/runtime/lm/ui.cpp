@@ -478,6 +478,20 @@ void Arrange(uint32_t view, std::string_view name) {
     }
 }
 
+// The Game Boy Horror held up to look around (the search, Cm_Search_T): its layout darkens the room beside it with two strips,
+// I_BlackMask_01 from the 3DS screen's left edge (38 wide) and I_BlackMask_02 under it to the right edge (34 wide). On a wider
+// view the room past the 3DS screen's edges stayed bright (2026-12-22, the user: "the darkened outer bars only fit the 3ds
+// scale. reset it for 16:9, 16:10 and ultra wide"): both run on to the view's edges. (Their middles are their places, a
+// pane's place is from its parent's. After FullWidth: past 3:1 the left one, 200 wide, was taken for a background and
+// widened again, and the right one went off the view.)
+void SearchMask(uint32_t view) {
+    const float more = WideWidth() / 2.f - 200.f + 4.f;
+    const uint32_t l = Find(view, "I_BlackMask_01"), r = Find(view, "I_BlackMask_02");
+    if (more <= 0.f || !l || !r || rd32(r + Parent) != l || g_mem[l + AnchorX] != 1 || g_mem[r + AnchorX] != 1) return;
+    Set(l + Width, Rf(l + Width) + more); Set(l + X, Rf(l + X) - more / 2.f);
+    Set(r + Width, Rf(r + Width) + more); Set(r + X, Rf(r + X) + more);
+}
+
 // A clip rectangle is the pane's own size in the screen's pixels, whatever the panes above scale it by
 void Clips(uint32_t pane, float sx, float sy, int& left) {
     if (!Mapped(pane) || left-- <= 0) return;
@@ -559,6 +573,7 @@ void ViewHook(CPU* c) {
             Scale(root, k * scale, scale);
             Set(root + Y, Rf(root + Y) - up);
         }
+        if (name == "Cm_Search_T") SearchMask(view);
         { int left = 4000; Texts(root, 1.f, 1.f, left); }
         Dirty(root);
         inside = true; Run(c); inside = false;
