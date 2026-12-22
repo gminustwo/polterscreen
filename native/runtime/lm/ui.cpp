@@ -32,6 +32,7 @@ extern "C" {
 uint32_t k_region_state(uint32_t addr);   // kernel.c: 0 outside the game's memory
 int lm_overlay_visible(void);
 double lm_test_clock(double t0);
+extern volatile float g_pica_world_shift;   // pica_vk.c: the world moved sideways on the screen
 }
 
 namespace P = LM::Presentation;
@@ -148,6 +149,7 @@ struct State {
     bool move_style = false;     // a choice of the training's first (the movement style, the light: Tr_Traning_T's N_Info_00,
                                  // with Cm_Pose_B under it)
     bool pause = false;          // the pause menu (Cm_Pose_T, its options' page too, with Cm_Pose_B under it)
+    bool picture = false;        // the gallery's portrait looked at (Lb_GalleryPicture_B)
     float pause_bottom = 0.f;    // ...the bottom of its menu's box (its pixels, y up from the screen's middle)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
@@ -208,6 +210,10 @@ constexpr Part Parts[] = {
     {"Lb_GalleryAchievement_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryAchievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
     {"Lb_GalleryAchievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryAchievement_B", "W_Button_00", 0, 0, 0, "P_ButtonDecide_00"},
     {"Lb_GalleryAchievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonDecide_00"}, {"Lb_GalleryAchievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonDecide_00"},
+    // the gallery's portrait: "Back" and "Portrait Battle" without their wooden plates
+    {"Lb_GalleryPicture_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryPicture_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
+    {"Lb_GalleryPicture_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryPicture_B", "W_Button_00", 0, 0, 0, "P_ButtonRetry_00"},
+    {"Lb_GalleryPicture_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonRetry_00"}, {"Lb_GalleryPicture_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonRetry_00"},
     {"Cm_GBHPhone_B", "I_GBHBG_00", 0, 0, 0}, {"Cm_GBHPhone_B", "I_GBHBG_01", 0, 0, 0}, {"Cm_GBHPhone_B", "I_GBHMask_00", 0, 0, 0},
     {"Cm_GBHPhone_B", "W_Eff_00", 0, 0, 0},
 };
@@ -224,6 +230,25 @@ bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name
 // middle"; at .7 farther still): the game places its rows by sizes of its own that a scale does not reach
 constexpr float AchievementScale = 1.f;
 
+// ---- the gallery's portrait looked at, on a wide view: the two screens side by side ----
+// The 3DS shows the portrait on the top screen and what it is (its frames, its name, what it says, "Back" and "Portrait
+// Battle") on the touch screen; in one view that panel stood small in a corner over the portrait. On views 16:9 and wider
+// the portrait (the world, moved sideways: g_pica_world_shift) is in the middle of a part as wide as it on the left, and
+// the panel fills the rest, the touch screen's own background behind it from top to bottom (the gallery's wall ends a
+// little beyond a 21:9 view: moved, its end is behind the panel), "Back" and "Portrait Battle" without their wooden plates
+// (2026-12-22, the user: "there's another screen that needs to be reformatted"). Narrower views keep the corner.
+// (PWR_LM_PICTURE_CORNER=1: the corner, as before)
+constexpr float PicPortrait = 212.f;                 // the portrait's part: its frame (188 wide in the view) and a margin
+constexpr float PicPanelW = 332.f, PicPanelH = 244.f;  // the panel's content (its description's box; top to the buttons)
+constexpr float PicMargin = 12.f;
+bool PictureSide() {
+    static const bool corner = [] { const char* e = std::getenv("PWR_LM_PICTURE_CORNER"); return e && *e == '1'; }();
+    return !corner && lm_view_aspect() >= 1.76f;
+}
+float PictureSideW() { return WideWidth() - PicPortrait; }   // the panel's part
+float PictureScale() { return std::min({.85f, (PictureSideW() - 2.f * PicMargin) / PicPanelW, (240.f - PicMargin) / PicPanelH}); }
+float PictureShift() { return (WideWidth() - PicPortrait) / WideWidth(); }   // the world to the left, of the half width
+
 // the mansion's map in play: its middle in its view (N_Map_00, y down) and its size there
 constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f, MapScale = .42f;
 
@@ -235,6 +260,7 @@ PlaceOf Place(uint32_t view, std::string_view name) {
         /* the gallery's achievement list: over the middle of the view, large (2026-12-22, the user: "the achievement list
            should appear over the main screen"; it was the corner's, as the gallery's notes on what is looked at) */
         if (name == "Lb_GalleryAchievement_B") return {true, 0.f, 0.f, AchievementScale, 1.f, false};
+        if (name == "Lb_GalleryPicture_B" && PictureSide()) return {true, WideWidth() / 2 - PictureSideW() / 2, 0.f, PictureScale(), 1.f, false};
         if (name.substr(0, 10) == "Lb_Gallery") {   // what the gallery says of what is looked at: beside it, in the corner
             const float s = .55f;
             return {true, std::min(WideWidth(), 240.f * 2.4f) / 2 - 160.f * s - 6.f, 120.f - 120.f * s - 6.f, s, 1.f, false};
@@ -425,6 +451,11 @@ void Arrange(uint32_t view, std::string_view name) {
         } else if (const float s = MoveScale(); s > 0.f)   // to the right part, as tall as the room
             SideBySideLower(view, MoveRight(), MoveMidY(s), MoveDescScale(s), MoveDescBoxH(s));
     }
+    if (name == "Lb_GalleryPicture_B" && PictureSide()) {   // (the root at PictureScale, in the middle of its part: Place)
+        const float s = PictureScale();
+        if (const uint32_t p = Find(view, "P_LaboBG_00")) Scale(p, PictureSideW() / s / 320.f, 240.f / s / 240.f);   // its part, top to bottom
+        Hide(Find(view, "P_LaboAdd_00"));   // (its glows, the touch screen's size)
+    }
     if (name == "Lb_Labo_B") {   // what the lab's chosen entry does, and the file's data: beside the list, as large as the room there
         /* Only while the lab's menu takes a choice (its "A Confirm" up: flag 0x10 on, as the game shows it): before its list
            comes, and in the lab's scenes (Lb_Event_B, E. Gadd talking), the touch screen kept its empty parchment, and it
@@ -614,6 +645,7 @@ void Look() {   // the screens that are up
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
                 if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
+                if (name == "Lb_GalleryPicture_B") s.picture = true;
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
                    stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
                    menu it has the same problem") */
@@ -660,6 +692,13 @@ void CollectHook(CPU* c) {
     } else P::prompt.store(P::PromptNone);
     gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
     in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
+    {   /* the world beside the gallery's portrait panel (see PictureSide), eased in and out over about a fifth of a second */
+        static float shift;
+        const float want = st.picture && lm_single() && PictureSide() ? PictureShift() : 0.f;
+        shift += (want - shift) * .4f;
+        if (std::fabs(want - shift) < .002f) shift = want;
+        g_pica_world_shift = shift;
+    }
     if (!lm_single()) return;
     panel_now.on = false;
     inside = true;

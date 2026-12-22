@@ -2040,6 +2040,7 @@ typedef struct {
 } DrawRec;
 static DrawRec *recs; static uint32_t nrec, caprec, seg = 1;
 extern int lm_view_wide(void);   /* (lm/screen.cpp: the game's camera sees more than the 3DS's) */
+volatile float g_pica_world_shift;   /* (see its use: lm/ui.cpp sets it) */
 
 static void replay(const DrawRec *r, VkPipeline *bound) {
     static unsigned dn; const int dbg = vk_dbg;   /* (GPU-cost tests: vk_dbg, above) */
@@ -2823,6 +2824,13 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
             for (int i = 0; i < 7; i++) w[12 + i] = R(0x050 + i);
             w[19] = 0;
             float *xf = (float *)(vsu + 125 * 16); xf[0] = xf[1] = 1.f; xf[2] = xf[3] = 0.f;   /* clip-space scale and offset: the game's own */
+            {   /* the world moved sideways on the screen (lm/ui.cpp: the gallery's portrait beside its panel): a draw that
+                   tests depth (not ALWAYS) or writes it, by g_pica_world_shift of the screen's half width, to the left (the
+                   picture's x is the clip's y) */
+                extern volatile float g_pica_world_shift;
+                const uint32_t z = R(0x107);
+                if (g_pica_world_shift != 0.f && (z & 1) && (((z >> 4) & 7) != 1 || (z & 0x1000))) xf[3] = g_pica_world_shift;
+            }
         }
         {   /* per-draw uniforms: raw registers 0x040-0x1DF + decoded light parameters */
             memcpy(fsu, &pica_regs[0x040], 104 * 16);
