@@ -147,6 +147,8 @@ struct State {
     bool bright = false;         // the brightness screen (a new file's first, the options')
     bool move_style = false;     // a choice of the training's first (the movement style, the light: Tr_Traning_T's N_Info_00,
                                  // with Cm_Pose_B under it)
+    bool pause = false;          // the pause menu (Cm_Pose_T, its options' page too, with Cm_Pose_B under it)
+    float pause_bottom = 0.f;    // ...the bottom of its menu's box (its pixels, y up from the screen's middle)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
@@ -193,7 +195,10 @@ constexpr Part Parts[] = {
     {"Cm_Pose_B", "I_BG_00", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_03", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_04", 0, 0, 0},
     {"Cm_Pose_B", "W_BG_04_LT_05", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_06", 0, 0, 0}, {"Cm_Pose_B", "P_eManual_00", 0, 0, 0},
     {"Cm_Pose_B", "P_LaboAdd_00", 0, 0, 0}, {"Cm_Pose_B", "P_Description_00", 0, -68, .45f, {}, NotBright},
-    {"Cm_Pose_B", "P_Description_00", 0, -64.5f - 16, .38f, {}, Bright},   // (the brightness screen's note, as the file select's) {"Cm_Pose_B", "N_Traning_00", -55, -59 - 28 * .55f, .45f},
+    {"Cm_Pose_B", "P_Description_00", 0, -64.5f - 16, .38f, {}, Bright},   // (the brightness screen's note, as the file select's)
+    // (the pause menu's options: what the chosen one does, a text and a picture in the description's box, moved and sized
+    // with it; a comment had taken this line out since 2026-12-20, and they stood over the options at the touch screen's size)
+    {"Cm_Pose_B", "N_Traning_00", -55, -59 - 28 * .55f, .45f},
     {"Cm_Pose_B", "P_ButtonReturn_00", 83 * .38f, -7, .62f}, {"Cm_Pose_B", "P_ButtonDecade_00", -83 * .38f, -7, .62f},
     {"Lb_Labo_B", "P_LaboBG_00", 0, 0, 0}, {"Lb_Labo_B", "W_frame_00", 0, 0, 0}, {"Lb_Labo_B", "W_BodyFrame_00", 0, 0, 0},
     {"Lb_Labo_B", "W_AddEff_00", 0, 0, 0}, {"Lb_Labo_B", "I_Add_00", 0, 0, 0}, {"Lb_Labo_B", "N_ButtonOp_00", 0, -6, .62f},
@@ -318,6 +323,55 @@ float MoveGap(float s) { return (WideWidth() - MoveW * s - MoveDescW * MoveDescS
 float MoveLeft() { const float s = MoveScale(); return -WideWidth() / 2.f + MoveGap(s) + MoveW * s / 2.f; }       // the choice's middle
 float MoveRight() { const float s = MoveScale(); return WideWidth() / 2.f - MoveGap(s) - MoveDescW * MoveDescScale(s) / 2.f; }   // what it does
 
+// ---- the pause menu on a wide view: side by side too ----
+// As the movement style's choice (2026-12-22, the user: "its the pause menu. please redo this in the same way we did the
+// menu where you select the movement style ... you have helper text on the pause menu"): the top screen's part (the photos
+// and the menu, or the options' page over them) on the left, what the chosen entry does (the touch screen's box, with the
+// options' picture in it) on the right, at one scale where the width decides, "B Return to Game" and "A Confirm" under them
+// without their wooden plates, higher and larger. No banner: the room goes up to the view's top. (PWR_LM_PAUSE_STACKED=1:
+// stacked, as before)
+constexpr float PauseW = 300.f, PauseTop = 120.f, PauseBottom = -96.f;   // the top screen's part (its pixels, y up): the
+                                // photos to the screen's top, down to the options' page's box (235 high at -2, its frame
+                                // 24 clear a side); the menu's own box (126 at -40) is inside that
+constexpr float PauseRoomTop = 120.f - 6.f;
+float PauseBlockBottom() { return std::min(PauseBottom, st.pause_bottom); }   // (a box with more entries: lower)
+float PauseMidY() { return (PauseRoomTop + MoveBottom()) / 2.f; }
+float PauseScale() {   // the top part's scale side by side, 0: stacked
+    static const bool stacked = [] { const char* e = std::getenv("PWR_LM_PAUSE_STACKED"); return e && *e == '1'; }();
+    if (stacked || lm_view_aspect() < 1.76f) return 0.f;   // (16:10, 4:3: stacked)
+    return std::min({(WideWidth() - 3.f * MoveMargin) / (PauseW + MoveDescW), (PauseRoomTop - MoveBottom()) / (PauseTop - PauseBlockBottom()), .85f});
+}
+float PauseDescScale(float s) {   // the box: the width the top part leaves, as tall as the room (its picture fills it)
+    return std::min({(WideWidth() - 3.f * MoveMargin - PauseW * s) / MoveDescW, (PauseRoomTop - MoveBottom()) / MoveDescH, 1.f});
+}
+float PauseGap(float s) { return (WideWidth() - PauseW * s - MoveDescW * PauseDescScale(s)) / 3.f; }
+float PauseLeft() { const float s = PauseScale(); return -WideWidth() / 2.f + PauseGap(s) + PauseW * s / 2.f; }
+float PauseRight() { const float s = PauseScale(); return WideWidth() / 2.f - PauseGap(s) - MoveDescW * PauseDescScale(s) / 2.f; }
+
+// The touch screen's description box to (x, y) in the view at scale d, and the options' picture and text in it with it.
+// The buttons higher and larger, as the movement style's.
+void SideBySideLower(uint32_t view, float x, float y, float d, float box_h) {
+    const uint32_t p = Find(view, "P_Description_00");
+    if (!p) return;
+    const float px = Rf(p + X), py = Rf(p + Y), was = Rf(p + ScaleX);
+    if (was <= 0.f) return;
+    if (const uint32_t t = Find(view, "N_Traning_00")) {   // (where Parts put it beside the box, by as much)
+        Set(t + X, x + (Rf(t + X) - px) * d / was);
+        Set(t + Y, y + (Rf(t + Y) - py) * d / was);
+        Scale(t, d / was, d / was);
+    }
+    Set(p + X, x);
+    Set(p + Y, y);
+    Scale(p, d / was, d / was);
+    if (box_h < MoveDescH - .5f) if (const uint32_t w = Find(view, "W_Description_00")) Set(w + Height, Rf(w + Height) * box_h / MoveDescH);
+    for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})   // higher, larger (after Parts' place and .62)
+        if (const uint32_t q = Find(view, b)) {
+            Set(q + X, b[8] == 'R' ? -MoveButtonsX : MoveButtonsX);
+            Set(q + Y, MoveButtonsY);
+            Scale(q, MoveButtonsScale / .62f, MoveButtonsScale / .62f);
+        }
+}
+
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
         if (part.layout != name || (part.when == Bright && !st.bright) || (part.when == NotBright && st.bright)) continue;
@@ -338,26 +392,24 @@ void Arrange(uint32_t view, std::string_view name) {
             if (const uint32_t p = Find(view, "P_MessegeNotes_00")) Set(p + Y, MoveBannerY(s) / s);   // the banner: top, middle
         }
     }
-    if (name == "Cm_Pose_B" && st.move_style) {
+    if (name == "Cm_Pose_T" && st.pause && !st.bright) {   // (its root scaled by PauseScale: ViewHook)
+        if (const float s = PauseScale(); s > 0.f)
+            for (const char* n : {"N_Photo_00", "N_PoseMenu_00"})   // the photos and the menu: the left part
+                if (const uint32_t p = Find(view, n)) {
+                    Set(p + X, Rf(p + X) + PauseLeft() / s);
+                    Set(p + Y, Rf(p + Y) + PauseMidY() / s - (PauseTop + PauseBlockBottom()) / 2.f);
+                }
+    }
+    const bool pause = st.pause && !st.bright;
+    if (name == "Cm_Pose_B" && (st.move_style || pause)) {
         // (the buttons' wooden plates, as the file select's)
         for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})
             if (const uint32_t under = Find(view, b))
                 for (const char* n : {"W_Button_00", "W_OperationButton_01__00", "W_OperationButton_01__02"}) { int left = 200; Hide(Find(under, Hash(n), left)); }
-        if (const float s = MoveScale(); s > 0.f) {
-            if (const uint32_t p = Find(view, "P_Description_00")) {   // to the right part, as tall as the room
-                const float d = MoveDescScale(s), was = Rf(p + ScaleX);
-                Set(p + X, MoveRight());
-                Set(p + Y, MoveMidY(s));
-                if (was > 0.f) Scale(p, d / was, d / was);
-                if (const float h = MoveDescBoxH(s); h < MoveDescH - .5f) if (const uint32_t w = Find(view, "W_Description_00")) Set(w + Height, Rf(w + Height) * h / MoveDescH);
-            }
-            for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})   // higher, larger (after Parts' place and .62)
-                if (const uint32_t p = Find(view, b)) {
-                    Set(p + X, b[8] == 'R' ? -MoveButtonsX : MoveButtonsX);
-                    Set(p + Y, MoveButtonsY);
-                    Scale(p, MoveButtonsScale / .62f, MoveButtonsScale / .62f);
-                }
-        }
+        if (pause) {
+            if (const float s = PauseScale(); s > 0.f) SideBySideLower(view, PauseRight(), PauseMidY(), PauseDescScale(s), MoveDescH);
+        } else if (const float s = MoveScale(); s > 0.f)   // to the right part, as tall as the room
+            SideBySideLower(view, MoveRight(), MoveMidY(s), MoveDescScale(s), MoveDescBoxH(s));
     }
     if (name == "Lb_Labo_B") {   // what the lab's chosen entry does, and the file's data: beside the list, as large as the room there
         /* Only while the lab's menu takes a choice (its "A Confirm" up: flag 0x10 on, as the game shows it): before its list
@@ -455,6 +507,7 @@ void ViewHook(CPU* c) {
         for (const Deck& d : Decks) if (d.layout == name) { scale = d.scale; up = d.y; listed = true; }
         if (!listed && Paired(view)) { scale = .54f; up = 54.f; }
         if (name == "Tr_Traning_T" && st.move_style) if (const float s = MoveScale(); s > 0.f) { scale = s; up = 0.f; }   // (side by side: Arrange)
+        if (name == "Cm_Pose_T" && st.pause && !st.bright) if (const float s = PauseScale(); s > 0.f) { scale = s; up = 0.f; }
         if (scale != 1.f || std::fabs(k - 1.f) > 1e-4f) {
             int left = 2000;
             FullWidth(root, 1.f / (k * scale), 1.f / scale, up / scale, 400.f, left);
@@ -551,6 +604,11 @@ void Look() {   // the screens that are up
                    stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
                    menu it has the same problem") */
                 if (name == "Tr_Traning_T") { int left = 2000; const uint32_t m = Find(v + Root, Hash("N_Info_00"), left); s.move_style = m && g_mem[m + WorldAlpha] != 0; }
+                if (name == "Cm_Pose_T") {   // (its menu's box: its frame 24 clear a side)
+                    s.pause = true;
+                    const uint32_t m = Find(v, "N_PoseMenu_00"), b = Find(v, "W_PoseSelect_00");
+                    s.pause_bottom = m && b ? Rf(m + Y) + Rf(b + Y) - Rf(b + Height) * std::fabs(Rf(b + ScaleY)) / 2.f + 24.f : 0.f;
+                }
                 if (name == "Cm_Hud_T") s.hud = true;
                 else if (name.substr(0, 10) == "Cm_Message") s.message = true;
                 else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
