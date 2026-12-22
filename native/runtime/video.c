@@ -1984,6 +1984,17 @@ static void begin_pass_a(const Img *att, VkAttachmentLoadOp load, float clear_al
 static void begin_pass(const Img *att, VkAttachmentLoadOp load) { begin_pass_a(att, load, 1); }
 
 /* FSR: EASU upscale of a screen into fsr_tmp[i] at the output size (integer rectangle), before the main pass */
+/* RCAS's sharpening (stops: 0 the most) for a screen FSR scales from src into r: the setting's from 1.5x up, less toward 1:1,
+   a light touch (3 stops) from there down. At 9x on a 2160-line display FSR scales 1:1 and only sharpened, and the texture
+   packs' detail crawled as the camera moved: twice the change picture to picture of the linear filter's, panned out
+   (2026-12-21, the user: "as i walk around the room the textures on the walls, paintings, doors, etc jitter around").
+   PWR_FSR_FULL_SHARP=1: the setting's at any scale, as before. */
+static float fsr_stops(const Img *src, Rect r) {
+    static int full = -1; if (full < 0) full = getenv("PWR_FSR_FULL_SHARP") != NULL;
+    if (full || !src || !src->h || r.h <= 0) return opt_sharp;
+    const float ratio = r.h / (float)src->h, k = ratio >= 1.5f ? 0.f : ratio <= 1.f ? 1.f : (1.5f - ratio) / .5f;
+    return opt_sharp + (3.f - opt_sharp) * k;
+}
 static void fsr_upscale(int i, const Img *src, Rect *r) {
     if (!r->on) return;
     r->x = floorf(r->x + 0.5f); r->y = floorf(r->y + 0.5f); r->w = floorf(r->w + 0.5f); r->h = floorf(r->h + 0.5f);
@@ -2790,7 +2801,7 @@ int video_frame(void) {
             vk_mark(cmdbuf, VKM_SCREENS, frame_mark);
             begin_pass(dst, VK_ATTACHMENT_LOAD_OP_CLEAR);
             if (fsr) {
-                float et[4] = { opt_sharp, 0, r_top.x, r_top.y }, eb[4] = { opt_sharp, 0, rb.x, rb.y };
+                float et[4] = { fsr_stops(s_top, r_top), 0, r_top.x, r_top.y }, eb[4] = { fsr_stops(sb, rb), 0, rb.x, rb.y };
                 if (r_top.on) gpu_quad(pipe_rcas, &fsr_tmp[eye ? 2 : 0], r_top, W, H, 0, 0, et);
                 if (rb.on) gpu_quad(pipe_rcas, &fsr_tmp[1], rb, W, H, 0, 0, eb);
             } else {
