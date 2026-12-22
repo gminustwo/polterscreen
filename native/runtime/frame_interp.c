@@ -1295,12 +1295,39 @@ void fi_draw_pre(int indexed) {
     const float k = (float)(1.0 - fi_t);
     int blended = 0, jumped = 0;
     memcpy(saved_cf, pica_vs_cf, sizeof saved_cf);
+    /* In the world a run is judged apart from the vectors beside it that neither draw sets (left by the draws before
+       them, in each frame by another): the door's wing sets its place (c20-c22) and the 27 vectors after it are what the
+       draw before it left, and as the door went from see-through to solid (the camera starting toward it), the wing was
+       paired with one whose draw before was another; those 27 "jumped", outvoted its place, which was kept as in N while
+       the camera's zoom (c70-c72) was blended: the wing stood off by the rest of the zoom for a picture (2026-12-22, the
+       user: "the left door jitters when you open it"). A gap of two or fewer such vectors between set ones stays with
+       them (a matrix's middle row, set by one of the two alone). (PWR_FI_RUN_WHOLE=1: judged whole, as before) */
+    static int run_whole = -1; if (run_whole < 0) run_whole = getenv("PWR_FI_RUN_WHOLE") != NULL;
+    const uint32_t *own_n = n->draws[i].own, *own_p = p->draws[n->match[i]].own;
+    extern uint32_t pica_regs[];
+    const int split = !run_whole && n->draws[i].depth && (pica_regs[0x107] & 1);
+#define OWN_EITHER(r) (((own_n[(r) >> 5] | own_p[(r) >> 5]) >> ((r) & 31)) & 1)
     for (int r0 = 0; r0 < 96;) {
         float d0 = 0.f;
         for (int c = 0; c < 4; c++) d0 = fmaxf(d0, fabsf((&a[r0].x)[c] - (&b[r0].x)[c]));
         if (d0 == 0.f) { r0++; continue; }
+        int lim = 96;   /* (where this run's part ends: the set vectors' or the left ones') */
+        if (split) {
+            int end = r0;
+            while (end < 96) { float dd = 0.f; for (int c = 0; c < 4; c++) dd = fmaxf(dd, fabsf((&a[end].x)[c] - (&b[end].x)[c])); if (dd == 0.f) break; end++; }
+            int r = r0 + 1;
+            if (OWN_EITHER(r0)) {
+                while (r < end) {
+                    if (OWN_EITHER(r)) { r++; continue; }
+                    int g = r; while (g < end && !OWN_EITHER(g)) g++;
+                    if (g < end && g - r <= 2) { r = g; continue; }
+                    break;
+                }
+            } else while (r < end && !OWN_EITHER(r)) r++;
+            lim = r;
+        }
         int r1 = r0, jumps = 0, broken = 0;   /* the run [r0, r1): changed vectors side by side */
-        for (; r1 < 96; r1++) {
+        for (; r1 < lim; r1++) {
             const float *x = &a[r1].x, *y = &b[r1].x;
             float d = 0.f, m = 0.f, e = 0.f, pd = 0.f;   /* e: how far its change is from the change the frame before (pd) */
             for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
@@ -1408,6 +1435,7 @@ void fi_draw_pre(int indexed) {
         }
         r0 = r1;
     }
+#undef OWN_EITHER
     st_draws++;
     if (jumped) st_jumps++;
     if (blended) st_blended++;
