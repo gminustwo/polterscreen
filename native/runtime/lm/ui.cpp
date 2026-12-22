@@ -145,6 +145,7 @@ struct State {
     bool other_lower = false;    // another touch-screen view is up (a menu's)
     bool phone = false;          // a call's box
     bool bright = false;         // the brightness screen (a new file's first, the options')
+    bool move_style = false;     // the movement style's choice (Tr_Traning_T's N_Move_00, with Cm_Pose_B under it)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
@@ -274,6 +275,27 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
     for (uint32_t i = 0; i < n; i++) FullWidth(rd32(p + 4 * i), by, high, up, screen, left);
 }
 
+// ---- the movement style's choice (a new file's training) on a wide view: side by side ----
+// The 3DS shows the choice on the top screen (E. Gadd's bubble, the two styles, "This can be changed in Options.") and what
+// the chosen one does on the touch screen. Stacked in one view, both stayed small on a wide one; there, the choice on the
+// left half and what it does on the right, each as large as its half allows, and "B Back" and "A Confirm" under them
+// without their wooden plates (2026-12-21, the user's luigi2.png: "move the pieces like i said and thus can make them
+// appear larger ... remove those wood colored backgrounds"). Narrower views (16:9) keep the stack. (PWR_LM_MOVE_STACKED=1:
+// always stacked, as before)
+constexpr float MoveW = 414.f, MoveH = 214.f, MoveMid = -6.f;   // what the top screen shows of it (its pixels: E. Gadd's bubble
+                                                                 // the widest; middle, y up)
+constexpr float MoveDescW = 300.f, MoveDescH = 194.f;           // the touch screen's P_Description_00
+constexpr float MoveUp = 10.f, MoveSplit = .56f, MoveMargin = 12.f;   // both a little above the view's middle (the buttons
+                                                                 // below); the choice's share of the width, the edges
+float MoveScale() {   // the choice's scale side by side, 0: stacked
+    static const bool stacked = [] { const char* e = std::getenv("PWR_LM_MOVE_STACKED"); return e && *e == '1'; }();
+    if (stacked) return 0.f;
+    const float s = std::min({(WideWidth() * MoveSplit - 2.f * MoveMargin) / MoveW, 182.f / MoveH, .85f});
+    return s > .54f + .05f ? s : 0.f;   // (the stack's own is .54)
+}
+float MoveLeft() { return -WideWidth() / 2.f + WideWidth() * MoveSplit / 2.f; }          // the choice's middle
+float MoveRight() { return WideWidth() / 2.f - WideWidth() * (1.f - MoveSplit) / 2.f; }  // what it does: its middle
+
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
         if (part.layout != name || (part.when == Bright && !st.bright) || (part.when == NotBright && st.bright)) continue;
@@ -283,6 +305,27 @@ void Arrange(uint32_t view, std::string_view name) {
         if (part.scale == 0.f) { Hide(p); continue; }
         Set(p + X, Rf(p + X) + part.x); Set(p + Y, Rf(p + Y) + part.y);
         Scale(p, part.scale, part.scale);
+    }
+    if (name == "Tr_Traning_T" && st.move_style) {   // the choice to the left half (its root scaled by MoveScale: ViewHook)
+        if (const float s = MoveScale(); s > 0.f)
+            for (const char* n : {"P_MessegeNotes_00", "N_Info_00"}) {
+                const uint32_t p = Find(view, n);
+                if (!p) continue;
+                Set(p + X, Rf(p + X) + MoveLeft() / s);
+                Set(p + Y, Rf(p + Y) + MoveUp / s - MoveMid);
+            }
+    }
+    if (name == "Cm_Pose_B" && st.move_style) {
+        // (the buttons' wooden plates, as the file select's)
+        for (const char* b : {"P_ButtonReturn_00", "P_ButtonDecade_00"})
+            if (const uint32_t under = Find(view, b))
+                for (const char* n : {"W_Button_00", "W_OperationButton_01__00", "W_OperationButton_01__02"}) { int left = 200; Hide(Find(under, Hash(n), left)); }
+        if (const float s = MoveScale(); s > 0.f) if (const uint32_t p = Find(view, "P_Description_00")) {   // to the right half, as tall as the choice
+            const float d = std::min(MoveH * s / MoveDescH, (WideWidth() * (1.f - MoveSplit) - 2.f * MoveMargin) / MoveDescW), was = Rf(p + ScaleX);
+            Set(p + X, MoveRight());
+            Set(p + Y, MoveUp - (MoveDescH / 2.f - 97.f) * d);
+            if (was > 0.f) Scale(p, d / was, d / was);
+        }
     }
     if (name == "Lb_Labo_B") {   // what the lab's chosen entry does, and the file's data: beside the list, as large as the room there
         /* Only while the lab's menu takes a choice (its "A Confirm" up: flag 0x10 on, as the game shows it): before its list
@@ -376,6 +419,7 @@ void ViewHook(CPU* c) {
         bool listed = false;
         for (const Deck& d : Decks) if (d.layout == name) { scale = d.scale; up = d.y; listed = true; }
         if (!listed && Paired(view)) { scale = .54f; up = 54.f; }
+        if (name == "Tr_Traning_T" && st.move_style) if (const float s = MoveScale(); s > 0.f) { scale = s; up = 0.f; }   // (side by side: Arrange)
         if (scale != 1.f || std::fabs(k - 1.f) > 1e-4f) {
             int left = 2000;
             FullWidth(root, 1.f / (k * scale), 1.f / scale, up / scale, 400.f, left);
@@ -468,6 +512,7 @@ void Look() {   // the screens that are up
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
                 if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
+                if (name == "Tr_Traning_T") { int left = 2000; const uint32_t m = Find(v + Root, Hash("N_Move_00"), left); s.move_style = m && g_mem[m + WorldAlpha] != 0; }
                 if (name == "Cm_Hud_T") s.hud = true;
                 else if (name.substr(0, 10) == "Cm_Message") s.message = true;
                 else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
