@@ -1049,14 +1049,22 @@ void fi_draw_pre(int indexed) {
            matrix a quad): A Link Between Worlds' sparkles, whose table of matrices moves along as they come and go and
            whose sheet frames step. Blended, the pictures between drew sparkles where neither frame had one, a picture each
            (the flicker over Lorule Castle's crystals at 120 FPS, 2026-12-09). As in N: the game's 60 a second, as on the
-           3DS. Characters write depth and are blended as before. (PWR_FI_BLEND_EFFECTS=1: blended) */
+           3DS. Characters write depth and are blended as before. (PWR_FI_BLEND_EFFECTS=1: blended)
+           Counted over the vectors the draw set itself, in N or N-1 (FiDraw.own): the panes of the Parlor's glass cabinet
+           (four and eight quads, no depth writes) set three, their place; the rest, left by the skeletons drawn before
+           them, changed as those moved, 35 in all: taken for effects, the panes were drawn where they are in N while the
+           cabinet was drawn between, off their frames in about half the pictures as the camera panned (2026-12-21, the
+           user: "the glass on the cabinet blinks like crazy"). The Foyer's candle flames were taken for effects the same
+           way and are blended now too, shown as often as at 30 FPS. (PWR_FI_EFF_ALL=1: all, as before) */
         static int eff_blend = -1; if (eff_blend < 0) eff_blend = getenv("PWR_FI_BLEND_EFFECTS") != NULL;
+        static int eff_all = -1; if (eff_all < 0) eff_all = getenv("PWR_FI_EFF_ALL") != NULL;
         extern uint32_t pica_regs[];
         const uint32_t cnt = n->draws[i].key[3], quads = cnt % 6 == 0 ? cnt / 6 : 0;
         if (!eff_blend && quads >= 2 && quads <= 64 && !(pica_regs[0x107] & (1u << 12)) && !(pica_regs[0x105] & 1)) {   /* (not with a stencil) */
             const V4 *a0 = p->draws[n->match[i]].cf;
+            const uint32_t *own = n->draws[i].own, *own_p = p->draws[n->match[i]].own;
             uint32_t changed = 0;
-            for (int r = 0; r < 96; r++) changed += memcmp(&a0[r], &pica_vs_cf[r], sizeof a0[r]) != 0;
+            for (int r = 0; r < 96; r++) changed += memcmp(&a0[r], &pica_vs_cf[r], sizeof a0[r]) != 0 && (eff_all || ((own[r >> 5] | own_p[r >> 5]) >> (r & 31) & 1));
             if (changed >= 3 * quads + 8) {   /* (a table of them: a surface of a few quads, water, its camera and scroll changed, is blended) */
                 static int bl = -1, cnt_l; if (bl < 0) bl = getenv("PWR_FI_BATCHLOG") != NULL;
                 if (bl && fi_trace(&cnt_l, 3000)) fprintf(stderr, "fi effect: draw %d (%u quads, %u vectors changed), key %x %x %x %x %x\n", i, quads, changed,
