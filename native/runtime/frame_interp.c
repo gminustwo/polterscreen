@@ -237,13 +237,21 @@ static float cf_distance_mask(const FiDraw *a, const FiDraw *b, const uint32_t m
    (the first ahead was taken before: alike draws in another order were blended into each other; then each draw in
    order took the nearest left: a bird the game drew again after skipping it (beside its 3DS view, the title's) took
    the other bird's place in N-1 when it came first, and was drawn between the two, 2026-12-05) */
-typedef struct { int i, k; float d; } FiCand;
+/* a pair that could be: draw i of N, k of N-1, their distance by what either sets (d), and over all their vectors (t): the
+   tie-break. The gallery's picture frames are two draws each, the second setting nothing that tells one frame from
+   another (its place comes from the first): every frame's second draw was as near to all as to its own, so they were
+   paired in their order, and when the game's list began a frame later (one more or less in view), each was paired
+   with the frame beside it, 230 units away, and drawn halfway between them in the pictures between: a row of frames
+   hanging over the railing every other picture while walking in the gallery (2026-12-21, the player's clip). Now
+   among pairs equally near by d, the nearer by all their vectors first. (PWR_FI_TIE_ORDER=1: in their order, as before) */
+typedef struct { int i, k; float d, t; } FiCand;
+static int tie_order(void) { static int old = -1; if (old < 0) old = getenv("PWR_FI_TIE_ORDER") != NULL; return old; }
 static unsigned g_fi_far_count;   /* draws paired far out of line, unpaired (the [perf] line) */
 static unsigned g_fi_part_count;  /* draws matched with another part of their mesh (the [perf] line) */
 static unsigned st_swapped, st_vblended;   /* draws paired with their mesh's whose vertices were elsewhere, and blended (fi_stats) */
 static int cand_order(const void *x, const void *y) {
     const FiCand *a = x, *b = y;
-    return a->d < b->d ? -1 : a->d > b->d ? 1 : a->i != b->i ? a->i - b->i : a->k - b->k;
+    return a->d < b->d ? -1 : a->d > b->d ? 1 : a->t < b->t ? -1 : a->t > b->t ? 1 : a->i != b->i ? a->i - b->i : a->k - b->k;
 }
 /* ---- the camera between two frames ----
    A world draw carries the camera in c3-c5 (its rows, the mesh's scale and corner in them) or in c90-c92, and its place in
@@ -415,8 +423,19 @@ static float world_distance(const FiDraw *a, const FiDraw *b) {
 }
 /* how far apart two draws alike are: in the world when both are in it and the camera's change is known (their other
    values told apart only where the places are the same), else over the vectors they set */
-static float pair_distance(const FiDraw *a, const FiDraw *b) {
+/* By what either sets, with a fiftieth of the whole: in the gallery a picture frame sets its place along the wall alone,
+   its height and depth being the wall's (set once by a draw before), and a frame on the facing wall at almost the same
+   place along it (0.15 apart against 14.85 for its own as the camera moved) was the nearer by what they set: paired
+   with it, the frame was drawn halfway between the two walls in the pictures between, hanging over the railing every
+   other picture (2026-12-21, the player's clip). The whole tells them apart (1548 against 294); a fiftieth of it decides
+   only where what they set is about as near. (PWR_FI_PAIR_OWN=1: by what they set alone, as before) */
+static float pair_own(const FiDraw *a, const FiDraw *b) {
+    static int own_only = -1; if (own_only < 0) own_only = getenv("PWR_FI_PAIR_OWN") != NULL;
     const float own = cf_distance_own(a, b);
+    return own_only ? own : own + 0.02f * fminf(cf_distance(a->cf, b->cf), 1e7f);
+}
+static float pair_distance(const FiDraw *a, const FiDraw *b) {
+    const float own = pair_own(a, b);
     if (!cam_ok || !a->cam_here || !b->cam_here) return own;   /* (the effects keep their places elsewhere) */
     return world_distance(a, b) + fminf(own, 4000.f * WORLD) * 1e-3f;
 }
@@ -438,7 +457,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
     size_t nc = 0;
     int j = 0;
     for (int i = 0; i < n->ndraw; i++) {   /* each draw's candidates (the window follows the nearest's place) */
-        int best = -1; float best_d = 0.f;
+        int best = -1; float best_d = 0.f, best_t = 0.f;
         for (int k = j > 32 ? j - 32 : 0; k < p->ndraw && k < j + 64; k++) {
             if (memcmp(n->draws[i].key, p->draws[k].key, sizeof n->draws[i].key)) continue;
             /* the interface's draws alike (no depth test), as many as in N-1: each with the one at its place among them. By
@@ -453,8 +472,9 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
                 FiCand *c = realloc(cand, cap * sizeof *c); if (!c) return;
                 cand = c; capc = cap;
             }
-            cand[nc++] = (FiCand){ i, k, d };
-            if (best < 0 || d < best_d) { best = k; best_d = d; if (d == 0.f) break; }
+            const float t = tie_order() ? 0.f : cf_distance(n->draws[i].cf, p->draws[k].cf);
+            cand[nc++] = (FiCand){ i, k, d, t };
+            if (best < 0 || d < best_d || (d == best_d && t < best_t)) { best = k; best_d = d; best_t = t; if (d == 0.f && t == 0.f) break; }
         }
         if (best >= j) j = best + 1;
     }
@@ -481,7 +501,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
                     FiCand *c = realloc(cand, cap * sizeof *c); if (!c) { nc = 0; break; }
                     cand = c; capc = cap;
                 }
-                cand[nc++] = (FiCand){ i, k, pair_distance(&n->draws[i], &p->draws[k]) };
+                cand[nc++] = (FiCand){ i, k, pair_distance(&n->draws[i], &p->draws[k]), tie_order() ? 0.f : cf_distance(n->draws[i].cf, p->draws[k].cf) };
             }
         }
         if (nc) {
@@ -513,7 +533,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
                     FiCand *c = realloc(cand, cap * sizeof *c); if (!c) { nc = 0; break; }
                     cand = c; capc = cap;
                 }
-                cand[nc++] = (FiCand){ i, k, pair_distance(d, e) };
+                cand[nc++] = (FiCand){ i, k, pair_distance(d, e), tie_order() ? 0.f : cf_distance(d->cf, e->cf) };
             }
         }
         if (nc) {
@@ -1309,7 +1329,15 @@ void fi_replay_end(void) {
    frame's place on the steady timeline; its own time when that is still ahead): 0..1, -1 none.
    PWR_FI_RAW_TIMES=1: from the frame's own time (as before, a test) */
 static int behind(void);
-double fi_moment(void) {
+static double moment(double at_tick);
+double fi_moment(void) { return moment(-1); }
+/* From the loop's tick, not the time it asked: the picture is shown at the display's vblank after the tick, whenever
+   the loop got to asking for it. Counted from when it asked, a picture asked late was drawn further on than the time it
+   was shown: on the ticks that give the game its frame (its thread woken by that VBlank) the loop asked later than on
+   the others, and in the player's clip the first picture of every other game frame was a seventh of a frame ahead,
+   the pictures' steps long, long, short, short in turn (5.0, 4.9, 3.9, 3.6 pixels at 1080p, 2026-12-21; 0.5 ms here). */
+double fi_moment_at(double tick) { static int old = -1; if (old < 0) old = getenv("PWR_FI_MOMENT_NOW") != NULL; return moment(old ? -1 : tick); }   /* (PWR_FI_MOMENT_NOW=1: from the time it asked, as before) */
+static double moment(double at_tick) {
     static int raw = -1; if (raw < 0) raw = getenv("PWR_FI_RAW_TIMES") != NULL;
     pthread_mutex_lock(&L);
     const int ok = cur_i >= 0 && frames[cur_i].ok;
@@ -1317,7 +1345,7 @@ double fi_moment(void) {
     const unsigned seq = ok ? frames[cur_i].seq : 0;
     pthread_mutex_unlock(&L);
     if (own < 0) return -1;
-    const double at = now_s();
+    const double now = now_s(), at = at_tick > 0 && at_tick <= now && now - at_tick < 0.1 ? at_tick : now;
     const double done = raw || anchor > at ? own : anchor;
     const double t = (at - done) / period;
     {   /* PWR_FI_TRACE=1: each moment asked, the frame's age and the period (the first 400) */
