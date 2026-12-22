@@ -94,7 +94,8 @@ int fi_trace(int *count, int cap) {
 static pthread_mutex_t L = PTHREAD_MUTEX_INITIALIZER;
 volatile unsigned g_fi_pictures;                 /* pictures made (video.c presents each) */
 static double last_picture_t = -1;
-static double period = 1.0 / 60;   /* the time between the game's frames (fi_note_transfer) */
+static double period = 1.0 / 60;   /* the time between the game's frames (fi_note_transfer): whole VBlanks */
+static double period_seen = 1.0 / 60;   /* the time between their ends, smoothed */
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
 
@@ -658,17 +659,29 @@ void fi_note_transfer(uint32_t out_dim, int eye) {
         { extern unsigned g_gsp_top_frames; f->seq = g_gsp_top_frames; }
         f->done = now_s();
         f->anchor = f->done;
-        if (cur_i >= 0 && frames[cur_i].ok) {   /* the time between the game's frames, smoothed (1/60 s in play) */
+        if (cur_i >= 0 && frames[cur_i].ok) {   /* the time between the game's frames (1/30 s in play) */
             const double gap = f->done - frames[cur_i].done;
-            if (gap > 1.0 / 400 && gap < 0.1) period = period * 0.9 + gap * 0.1;
+            if (gap > 1.0 / 400 && gap < 0.1) period_seen = period_seen * 0.9 + gap * 0.1;
             /* A frame is done when the GPU has drawn it, a millisecond or two later or sooner with its work: the moments
                counted from that moved each frame, the pictures' steps uneven (a pan's 10.3 px came as 9.9 to 11.1 in a
                rhythm, 2026-12-06, the user's clip). They count from a steady timeline instead: one period after the frame
-               before's place, drawn a tenth of the way toward the frame's own time, half the way when the frame came
-               late (else the pictures reached its end before the next and repeated it); a frame a half period off
-               starts the timeline again (a pause, a load) */
+               before's place, drawn a tenth of the way toward the frame's own time; a frame a half period off starts
+               the timeline again (a pause, a load).
+               The period is whole VBlanks of the game's (1/60 s), as its frames start on them: smoothed from the frames'
+               ends alone, it was 30.9 ms for a second after a state was loaded and stayed a little short after, so every
+               frame came after its place on the timeline, and one 3.3 ms after was drawn half the way to it: the
+               timeline jumped, and with the frames' ends uneven (a busy GX worker: alternate frames 10 ms later) it
+               jumped every other frame. Walking through a room, the walls, paintings and doors went a long step and a
+               short one in turn, two of each (11.1, 11.1, 9.6, 8.5 pixels in the player's 1080p clip, 2026-12-21). Now
+               half the way only for a frame a quarter period after its place (a lasting change: the pictures would run
+               past its end before the next came). PWR_FI_OLD_TIMELINE=1: as before (A/B) */
+            static int old = -1; if (old < 0) old = getenv("PWR_FI_OLD_TIMELINE") != NULL;
+            const double vb = 1.0 / 60;
+            if (old) period = period_seen;
+            else { const double k = floor(period_seen / vb + 0.5); period = (k < 1 ? 1 : k) * vb; }
             const double pred = frames[cur_i].anchor + period, err = f->done - pred;
-            f->anchor = fabs(err) < period * 0.5 ? pred + err * (err > period * 0.1 ? 0.5 : 0.1) : f->done;
+            if (old) f->anchor = fabs(err) < period * 0.5 ? pred + err * (err > period * 0.1 ? 0.5 : 0.1) : f->done;
+            else f->anchor = fabs(err) < period * 0.5 ? pred + err * (err > period * 0.25 ? 0.5 : 0.1) : f->done;
         }
         match_frames(f, cur_i >= 0 && frames[cur_i].ok ? &frames[cur_i] : NULL);
         const int old_prev = prev_i;
