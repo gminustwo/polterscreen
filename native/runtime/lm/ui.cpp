@@ -440,13 +440,13 @@ void SideBySideLower(uint32_t view, float x, float y, float d, float box_h) {
         }
 }
 
-// A touch screen's "B ..." and "A Confirm" (N_ButtonOp_00, after Parts' place and size) where the pause menu's are: higher
-// and larger
-void ButtonsUp(uint32_t view) {
+// A touch screen's "B ..." and "A Confirm" (N_ButtonOp_00, after Parts' place and size) as large as the pause menu's, their
+// middle at y (the view's pixels, up from its middle): by default where the pause menu's are, higher than the stack's
+void ButtonsUp(uint32_t view, float y = MoveButtonsY) {
     const uint32_t b = Find(view, "N_ButtonOp_00"), q = Find(view, "P_ButtonReturn_00");
     if (!b || !q || Rf(b + ScaleX) <= 0.f) return;
     const float was = Rf(b + ScaleX);
-    Set(b + Y, MoveButtonsY - Rf(q + Y) * MoveButtonsScale);
+    Set(b + Y, y - Rf(q + Y) * MoveButtonsScale);
     Scale(b, MoveButtonsScale / was, MoveButtonsScale / was);
 }
 
@@ -525,7 +525,10 @@ void Arrange(uint32_t view, std::string_view name) {
         /* its button bar too: in the lab's scenes the game leaves its two wooden plates up, empty, and they stood over the
            bottom of the scene (2026-12-21, the user: "why are there bars on the bottom of the screen") */
         if (!choosing) Hide(Find(view, "N_ButtonOp_00"));
-        else ButtonsUp(view);   // (below the view's foot at the stack's place)
+        /* (at the stack's place they ran past the view's foot) below the list's green box (Cm_Message's W_Mes_00: down to
+           -100 with its six entries), above the view's foot (-120): they are 11 tall (2026-12-22, the user: "move the title
+           screen and confirm buttons down so theyre below the green box"; at the pause menu's -93 they stood over its foot) */
+        else ButtonsUp(view, -110.f);
         /* What the chosen entry does and the file's data (the touch screen's box) not shown: they stood beside the list
            (2026-12-22, the user: "you can remove the lower screen box on the right"). (PWR_LM_LAB_BOX=1: beside the list,
            as large as the room there, as before) */
