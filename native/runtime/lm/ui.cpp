@@ -234,7 +234,10 @@ constexpr Part Parts[] = {
 
 // the touch screen's pictures with nothing to read or press: the wall behind a cutscene, black, the lower half of a big Game Boy
 // Horror, the intro's map
-constexpr std::string_view Never[] = {"Lb_Event_B", "Cm_Event_B", "Cm_BlackMask_B", "Lb_GBHBlackMask", "Cm_Search_B", "In_Intro_B", "Ed_Ending_B", "Ed_StaffRoll_B", "Rs_AreaResultBG_B"};
+constexpr std::string_view Never[] = {"Lb_Event_B", "Cm_Event_B", "Cm_BlackMask_B", "Lb_GBHBlackMask", "Cm_Search_B", "In_Intro_B", "Ed_Ending_B", "Ed_StaffRoll_B", "Rs_AreaResultBG_B",
+                                         /* an area's results: the top screen's alone, at its size (2026-12-23, the user: "after
+                                            that the bottom screen appears. we don't need it to be there at all for this section") */
+                                         "Rs_AreaResultGhost_B", "Rs_AreaResultTreasure_B"};
 
 bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B"; }
 
@@ -362,6 +365,17 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
     const uint32_t n = std::min<uint32_t>(rd32(pane + Children), 400), p = rd32(pane + ChildList);
     if (n && !Mapped(p)) return;
     for (uint32_t i = 0; i < n; i++) FullWidth(rd32(p + 4 * i), by, high, up, screen, left);
+}
+
+/* The wipe into an area's results: an iris (I_Wipe_00, round as it closes) and four black panels closing in around it, made for
+   the 3DS's screen. On a wide view the panels at the sides go out to its edges and the black that covers it all is as wide as it;
+   the iris stays as it is (FullWidth widened it as a picture as wide as the screen, out of step with the panels: 2026-12-23, the
+   user: "the screen effect that's happening is all off. still seems to be stuck mapping it to the 3ds screen"). by: the root's
+   squeeze across (its children's units then the view's, times scale) */
+void Wipe(uint32_t view, float by, float scale) {
+    if (const uint32_t p = Find(view, "I_MatWhite_00")) { Set(p + ScaleX, Rf(p + ScaleX) / by); Dirty(p); }
+    for (const char* n : {"I_MatWhite_01", "I_MatWhite_02"})   // (the right one's left edge is its place, the left one's right edge)
+        if (const uint32_t p = Find(view, n)) { Set(p + Width, Rf(p + Width) + WideWidth() / scale); Dirty(p); }
 }
 
 // ---- the movement style's choice (a new file's training) on a wide view: side by side ----
@@ -675,7 +689,8 @@ void ViewHook(CPU* c) {
         if (name == "Cm_Save_T" && st.save) if (const float s = SaveScale(); s > 0.f) { scale = s; up = 0.f; }
         if (scale != 1.f || std::fabs(k - 1.f) > 1e-4f) {
             int left = 2000;
-            FullWidth(root, 1.f / (k * scale), 1.f / scale, up / scale, 400.f, left);
+            if (name == "Rs_Wipe_T") Wipe(view, k * scale, scale);
+            else FullWidth(root, 1.f / (k * scale), 1.f / scale, up / scale, 400.f, left);
             Scale(root, k * scale, scale);
             Set(root + Y, Rf(root + Y) - up);
         }
@@ -702,10 +717,6 @@ void ViewHook(CPU* c) {
     Arrange(view, name);
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
     if (at.map) MapPanel(view, at);
-    /* the ghosts caught after an area: its parchment backdrop alone, a box in the view while E. Gadd talks before the list
-       comes in (the Game Boy Horror then covers it), not drawn (2026-12-23, the user: "the bottom screen is appearing where
-       it probably should not") */
-    if (name == "Rs_AreaResultGhost_B") Hide(Find(view, "I_BG_00"));
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
     if (!at.map && IsGbh(name)) {   // (its lines run on past the touch screen's edges)
         if (!(rd16(root + Flags) & FlagClip)) { Keep(root + Flags); wr16(root + Flags, rd16(root + Flags) | FlagClip); }
