@@ -152,12 +152,19 @@ struct State {
     bool pause = false;          // the pause menu (Cm_Pose_T, its options' page too, with Cm_Pose_B under it)
     bool picture = false;        // the gallery's portrait looked at (Lb_GalleryPicture_B)
     bool save = false;           // the save screen (Cm_Save_T, with Cm_FileSelect_B under it)
+    bool amiibo = false;         // the lab's amiibo screen (Lb_Amiibo_B, asking for one on the NFC reader, with Cm_Dialog)
     float pause_bottom = 0.f;    // ...the bottom of its menu's box (its pixels, y up from the screen's middle)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
 std::atomic<bool> want_open{false};
 std::atomic<bool> phone_up{false}, dialog_up{false}, zoomed{false};
+/* The lab's amiibo entry: the port's switches in place of the game's screen asking for an amiibo (overlay.cpp DrawAmiiboMenu).
+   0 none; 1 the switches up (the game scanning behind them, its screen not drawn); 2 they closed: the game's Back pressed for it
+   until its screen is gone */
+std::atomic<int> amiibo_menu{0};
+std::atomic<bool> amiibo_screen{false};   // (st.amiibo, for the input's thread)
+bool PWR_NFC_TEST() { static const bool on = std::getenv("PWR_NFC_AMIIBO") != nullptr; return on; }   // (services.c's test reader)
 std::atomic<int> gbh_page{-1};     // the Game Boy Horror's page: 0 the map, 1 the items, 2 the ghosts, 3 the gallery's; -1 none
 // the touch-screen views drawn this frame, where (for the mouse): the last one's place
 struct Panel { float x, y, scale; bool on; };
@@ -688,6 +695,9 @@ void ViewHook(CPU* c) {
     const std::string_view name = Name(view);
     const float k = Squeeze();
     kept.clear(); scaled.clear();
+    /* the game's amiibo screen: the port's switches are shown in its place (its box on the top screen, the Game Boy Horror under),
+       it drawn unseen (not left out: then the game took its Back now and then only, its screen not having come in) */
+    const bool unseen = st.amiibo && !PWR_NFC_TEST() && (name == "Cm_Dialog" || name == "Lb_Amiibo_B" || name == "Cm_GBH_B" || name == "Cm_GBHFrame_B");
     if (g_mem[view + Screen] == 0) {
         if (name == "Cm_Hud_T") {
             if (!P::show_hud.load(std::memory_order_relaxed) || st.open)
@@ -724,6 +734,7 @@ void ViewHook(CPU* c) {
         if (name == "Cm_SystemHUD" || name == "Cm_Search_T") Hide(Find(view, "P_Gyro_00"));
         { int left = 4000; Texts(root, 1.f, 1.f, left); }
         Dirty(root);
+        if (unseen) { Hide(root); Dirty(root); }
         inside = true; Run(c); inside = false;
         PutBack();
         if (name == "Cm_Hud_T" && !st.open) { const uint32_t p = Find(view, "N_HUD_00"); st.hud_shown = p ? g_mem[p + (P::show_hud.load(std::memory_order_relaxed) ? WorldAlpha : Alpha)] / 255.f : 0.f; }
@@ -758,6 +769,7 @@ void ViewHook(CPU* c) {
     Dirty(root);
     const uint8_t screen = g_mem[context + 0x1018];
     g_mem[context + 0x1018] = 0;
+    if (unseen) { Hide(root); Dirty(root); }
     inside = true; Run(c); inside = false;
     g_mem[context + 0x1018] = screen;
     PutBack();
@@ -809,6 +821,7 @@ void Look() {   // the screens that are up
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
                 if (name == "Cm_GBHPhone_B") { s.phone = true; const uint32_t r = Find(v, "N_Phone_00"); s.call = r && g_mem[r + WorldAlpha] == 0; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
+                if (name == "Lb_Amiibo_B") s.amiibo = true;
                 if (name == "Lb_GalleryPicture_B") s.picture = true;
                 if (name == "Cm_Save_T") s.save = true;
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
@@ -851,6 +864,8 @@ void CollectHook(CPU* c) {
             g_mem[st.gbh_body + GbhPageAsked] = 0;
     }
     phone_up.store(st.phone, std::memory_order_relaxed);
+    amiibo_screen.store(st.amiibo, std::memory_order_relaxed);
+    if (int none = 0; st.amiibo && !PWR_NFC_TEST() && amiibo_menu.compare_exchange_strong(none, 1)) lm_amiibo_menu_start();   // (the test reader: its own)
     P::call_up.store(st.call && !st.open, std::memory_order_relaxed);
     gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
     in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
@@ -962,8 +977,18 @@ const Target* Next(const std::vector<Target>& all, const Target* from, int dx, i
 }
 }  // namespace
 
+// overlay_host.cpp: the switches closed (confirmed or not): the game goes back from its screen
+extern "C" void lm_amiibo_menu_closed(void) { amiibo_menu.store(2); }
+
 extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) {
     static uint32_t was; static int repeat;
+    if (amiibo_menu.load() == 1) { *buttons = 0; *cx = *cy = 0; was = 0; return 0; }   // (the switches up: nothing of the controller's to the game)
+    if (amiibo_menu.load() == 2) {   // the game's Back, held 6 VBlanks, again each 2 s while its amiibo screen stays (5 s at most)
+        static int calls;
+        if (!amiibo_screen.load() && calls > 6) { amiibo_menu.store(0); calls = 0; }
+        else if (++calls > 300) { amiibo_menu.store(0); calls = 0; }
+        else { *buttons = calls % 120 < 6 ? B : 0; *cx = *cy = 0; was = *buttons; return 0; }
+    }
     const bool flat = std::abs(*cx) < 90 && std::abs(*cy) < 90;
     const uint32_t stick = flat ? 0 : std::abs(*cx) > std::abs(*cy) ? (*cx > 0 ? Right : Left) : (*cy > 0 ? Up : Down);
     const uint32_t now = *buttons | (gbh_page.load() == 0 ? 0 : stick);

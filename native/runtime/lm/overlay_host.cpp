@@ -603,6 +603,10 @@ extern "C" int lm_overlay_launcher_mode(void) {
 extern "C" void lm_name_prompt_start(const char* initial, int max_length) {
     O().StartNamePrompt(initial ? initial : "", max_length);
 }
+// ui.cpp: the game's amiibo screen came up (the lab's entry): its four functions as switches over the game (overlay.cpp)
+extern "C" void lm_amiibo_menu_start(void) {
+    O().StartAmiiboMenu();
+}
 extern "C" int lm_overlay_typing(void) {
     return O().Typing();
 }
@@ -761,6 +765,10 @@ extern "C" void lm_overlay_frame(void) {
     {   // the name box's answer to the game's software keyboard (services.c)
         std::string name;
         if (const int r = O().NamePromptResult(&name)) apt_swkbd_finish(name.c_str(), r == 1);
+    }
+    if (const int r = O().AmiiboMenuResult()) {   // the amiibo switches closed: the game back from its amiibo screen (ui.cpp)
+        std::fprintf(stderr, "[settings] amiibo: %s\n", r == 1 ? "confirmed" : "canceled");
+        lm_amiibo_menu_closed();
     }
 #ifdef LM_DRM_LEASE
     // Linux: the compositor's answer (lm_overlay_start): a panel offered brings the Bottom screen on the second display row

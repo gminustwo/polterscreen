@@ -29,6 +29,8 @@ int lm_smooth_packs(void);                   /* texture packs' textures filtered
 int lm_grade(float *v);                      /* brightness, contrast, saturation into v[0..2] (#25); 0 when all are 1 */
 float lm_gyro_scale(void);                   /* the controller's gyro to the console's (0: off) */
 int lm_amiibo_placed(unsigned char id[8]);  /* lm/amiibo.cpp: the amiibo on the NFC reader (its id), 1; none: 0 */
+void lm_amiibo_menu_closed(void);    /* lm/ui.cpp: the port's amiibo switches closed: the game's Back pressed until its screen is gone */
+void lm_amiibo_menu_start(void);     /* overlay_host.cpp: the switches over the game (its amiibo screen up: ui.cpp) */
 float lm_mouse_scale(void);                  /* the mouse's movement to the right stick's */
 float lm_bloom(void);                        /* the player's Bloom setting, 1 = the game's glow as drawn */
 int lm_hdr(float *peak, float *paper);       /* HDR on; its brightness in nits (0 = the display's) */

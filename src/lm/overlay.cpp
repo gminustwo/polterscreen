@@ -578,6 +578,135 @@ void Overlay::DrawNamePrompt(float scale, bool appearing) {
     }
 }
 
+void Overlay::StartAmiiboMenu() {
+    {
+        std::scoped_lock lock{mutex};
+        amiibo_pick = {player.amiibo_luigi, player.amiibo_boo, player.amiibo_toad, player.amiibo_mario};
+    }
+    amiibo_row = 0;
+    amiibo_state = 1;
+    SetVisible(true);
+}
+
+int Overlay::AmiiboMenuResult() {
+    int state = amiibo_state.load();
+    if (state == 1 && !visible.load()) state = 3;   // (closed another way: F1, Back + Start)
+    if (state < 2) return 0;
+    amiibo_state = 0;
+    return state == 2 ? 1 : 2;
+}
+
+/* The lab's amiibo entry: on the 3DS the game asks for an amiibo on the NFC reader, which a PC has none of. Here the game's four
+   amiibo functions as switches (what reading a Luigi, Boo, Toad or Mario amiibo there does; lm/amiibo.cpp), in the menu's look:
+   up and down choose one, left and right (or a click) turn it off and on, Confirm keeps them (the settings, as the launcher's
+   AMIIBO rows), Cancel leaves them as they were; either goes back to the lab (2026-12-23, the user: "when you select the amiibo
+   have it pull up a menu that lists the 4 amiibo behaviors as switches on/off in game. with the bottom have a cross/A for
+   confirm and circle/B for backing out of the menu/Cancel") */
+void Overlay::DrawAmiiboMenu(float scale, bool appearing) {
+    static constexpr const char* names[4] = {"Luigi", "Boo", "Toad", "Mario"};
+    static constexpr const char* does[4] = {
+        "A chance to revive once when Luigi's Health reaches zero, and the furniture a Speedy Spirit hides in lights up.",
+        "The map shows where up to three Boos that escaped capture are.",
+        "Talk to Toad to have Luigi's Health restored.",
+        "The mansion's Poison Mushrooms become Super Mushrooms, which restore Health."};
+    (void)appearing;
+    const auto key = [](std::initializer_list<ImGuiKey> keys) {
+        for (const ImGuiKey k : keys) if (ImGui::IsKeyPressed(k, true)) return true;
+        return false;
+    };
+    if (key({ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow})) amiibo_row = (amiibo_row + 3) % 4;
+    if (key({ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow})) amiibo_row = (amiibo_row + 1) % 4;
+    if (key({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow})) amiibo_pick[amiibo_row] = false;
+    if (key({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow})) amiibo_pick[amiibo_row] = true;
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) amiibo_pick[amiibo_row] = !amiibo_pick[amiibo_row];
+    // (the menu's choose and back: ImGui's right and bottom face buttons, overlay_host.cpp's PadKey)
+    bool ok = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+    bool cancel = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+
+    ImGuiIO& io = ImGui::GetIO();
+    const float pad = 26.f * scale, width = std::min(io.DisplaySize.x - 40.f * scale, 760.f * scale);
+    ImGui::SetNextWindowPos({io.DisplaySize.x * .5f, io.DisplaySize.y * .5f}, ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({width, 0.f}, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad, pad * .8f});
+    ImGui::Begin("##amiibomenu", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
+                 ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    {
+        const ImVec2 a = ImGui::GetWindowPos(), b{a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight()};
+        draw->PushClipRectFullScreen();
+        draw->ChannelsSplit(2);
+        draw->ChannelsSetCurrent(0);
+        Theme::Panel(draw, a, b, 22.f * scale, Theme::PanelTop, Theme::PanelBottom, Theme::Fade(Theme::Accent, .75f), 1.5f * scale);
+        draw->ChannelsSetCurrent(1);
+        draw->PopClipRect();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Accent);
+    ImGui::SetWindowFontScale(1.25f);
+    ImGui::TextUnformatted("amiibo");
+    ImGui::SetWindowFontScale(1.f);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    const float inner = ImGui::GetContentRegionAvail().x, gap = 8.f * scale;
+    for (int i = 0; i < 4; ++i) {
+        ImGui::PushID(i);
+        const ImVec2 top = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetFrameHeight(), switch_w = h * 1.75f;
+        // the row: its name, what it does under it, its switch at the right
+        ImGui::BeginGroup();
+        ImGui::PushStyleColor(ImGuiCol_Text, i == amiibo_row ? Theme::Chosen : IM_COL32(255, 255, 255, 255));
+        ImGui::TextUnformatted(names[i]);
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim);
+        ImGui::PushTextWrapPos(top.x + inner - switch_w - gap * 2.f - ImGui::GetWindowPos().x);
+        ImGui::SetWindowFontScale(.82f);
+        ImGui::TextWrapped("%s", does[i]);
+        ImGui::SetWindowFontScale(1.f);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        ImGui::EndGroup();
+        const float bottom = ImGui::GetItemRectMax().y;
+        // a click on the row turns it off or on (its switch's own click does the same)
+        ImGui::SetCursorScreenPos({top.x + inner - switch_w, top.y + (bottom - top.y - h) * .5f});
+        if (OnOff("##on", &amiibo_pick[i])) amiibo_row = i;
+        ImGui::SetCursorScreenPos(top);
+        ImGui::SetNextItemAllowOverlap();
+        if (ImGui::InvisibleButton("##row", {inner - switch_w - gap, bottom - top.y})) { amiibo_row = i; amiibo_pick[i] = !amiibo_pick[i]; }
+        if (i == amiibo_row) {   // (the chosen row: a light band behind it, as the game's menus mark theirs)
+            draw->ChannelsSetCurrent(0);
+            draw->AddRectFilled({top.x - gap, top.y - gap * .5f}, {top.x + inner + gap, bottom + gap * .5f}, Theme::Fade(Theme::Accent, .16f), 10.f * scale);
+            draw->ChannelsSetCurrent(1);
+        }
+        ImGui::SetCursorScreenPos({top.x, bottom + gap * 1.5f});
+        ImGui::PopID();
+    }
+    {   // the foot: a fading rule, then Confirm and Cancel with the buttons that do them
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        Theme::Rule(draw, at.x, at.x + inner, at.y, Theme::Fade(Theme::Accent, .45f));
+        ImGui::Dummy({0.f, gap});
+        const std::string yes = ButtonGlyphs::Keys("{MenuChoose} Confirm"), no = ButtonGlyphs::Keys("{MenuBack} Cancel");
+        const float yes_w = ImGui::CalcTextSize(yes.c_str()).x, no_w = ImGui::CalcTextSize(no.c_str()).x, space = 40.f * scale;
+        ImGui::SetCursorScreenPos({at.x + (inner - yes_w - no_w - space) * .5f, ImGui::GetCursorScreenPos().y});
+        if (ImGui::Selectable(no.c_str(), false, 0, {no_w, 0.f})) cancel = true;
+        ImGui::SameLine(0.f, space);
+        if (ImGui::Selectable(yes.c_str(), false, 0, {yes_w, 0.f})) ok = true;
+    }
+    draw->ChannelsMerge();
+    ImGui::End();
+    ImGui::PopStyleVar();
+    if (ok || cancel) {
+        if (ok) {
+            std::scoped_lock lock{mutex};
+            player.amiibo_luigi = amiibo_pick[0]; player.amiibo_boo = amiibo_pick[1];
+            player.amiibo_toad = amiibo_pick[2]; player.amiibo_mario = amiibo_pick[3];
+            player.Publish();
+        }
+        amiibo_state = ok ? 2 : 3;
+        SetVisible(false);   // (the settings saved: Act(Player))
+    }
+}
+
 void Overlay::SetEmulatorSettings(const EmulatorSettings& settings) {
     std::scoped_lock lock{mutex};
     emulator = settings;
@@ -892,6 +1021,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
             ImGui::SetNextWindowFocus();
         }
         if (name_state.load() == 1) DrawNamePrompt(scale, !was_visible);
+        else if (amiibo_state.load() == 1) DrawAmiiboMenu(scale, !was_visible);
         else DrawMenu(scale, !was_visible);
     }
     was_visible = show;

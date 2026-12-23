@@ -356,10 +356,14 @@ static void hid_handle(KThread *t, uint32_t *cmd, KObject *s) {
     unhandled("hid:USER", cmd);
 }
 
-/* replies with an event handle (made once per command id and service) */
-static void event_reply(uint32_t *cmd, uint32_t *cache) {
-    if (!*cache) { KObject *e = k_alloc(KO_EVENT); *cache = k_new_handle(e); }
-    cmd[0] = HDR(cmd[0] >> 16, 1, 2); cmd[1] = RES_OK; cmd[2] = 0; cmd[3] = *cache;
+/* a service's event for the game: one event, and a handle of the game's own to it in each reply, as the 3DS copies a handle
+   (cache: the service's own, which a save state keeps). The game closes the handle it had before as it takes the next: nfc:u
+   gave the same one each time, which the game then closed; its amiibo screen's ClearEvent on it a few seconds in was a fatal
+   error and the game stopped, on each amiibo screen after the first and from a save state (2026-12-23) */
+static void event_reply(uint32_t *cmd, uint32_t *cache, KObject **made) {
+    if (!*made) { KObject *o = *cache ? k_obj(*cache) : NULL; *made = o && o->type == KO_EVENT ? o : k_alloc(KO_EVENT); }
+    if (!*cache || k_obj(*cache) != *made) *cache = k_new_handle(*made);
+    cmd[0] = HDR(cmd[0] >> 16, 1, 2); cmd[1] = RES_OK; cmd[2] = 0; cmd[3] = k_new_handle(*made);
 }
 
 /* ir:USER: the Circle Pad Pro, which is always connected (ir.c) */
@@ -373,6 +377,7 @@ void ir_user_handle(KThread *t, uint32_t *cmd, KObject *s);
    As 3dbrew's NFC Services and Azahar's nfc: GetTagState 0 not initialized, 1 not scanning, 2 scanning, 3 in range,
    4 out of range, 5 its data loaded; CommunicationGetStatus 2 once communication started. ---- */
 static uint32_t nfc_ev[2];
+static KObject *nfc_ev_made[2];   /* (the events: a save state keeps nfc_ev, the service's own handles to them) */
 static uint8_t nfc_tag, nfc_comm, nfc_id[8];
 static int nfc_placed(void) {
     const char *e = getenv("PWR_NFC_AMIIBO");
@@ -384,7 +389,7 @@ static int nfc_placed(void) {
     return lm_amiibo_placed(nfc_id);
 }
 static void nfc_signal(int which) {
-    KObject *o = nfc_ev[which] ? k_obj(nfc_ev[which]) : NULL;
+    KObject *o = nfc_ev_made[which] ? nfc_ev_made[which] : nfc_ev[which] ? k_obj(nfc_ev[which]) : NULL;
     if (o) k_signal(o);
 }
 static void nfc_handle(KThread *t, uint32_t *cmd, KObject *s) {
@@ -406,7 +411,7 @@ static void nfc_handle(KThread *t, uint32_t *cmd, KObject *s) {
     case 0x06: if (nfc_tag) nfc_tag = 1; break;                        /* StopTagScanning */
     case 0x07: if (nfc_tag == 3) nfc_tag = 5; break;                   /* LoadAmiiboData */
     case 0x08: if (nfc_tag >= 3) nfc_tag = 3; break;                   /* ResetTagScanState */
-    case 0x0B: case 0x0C: event_reply(cmd, &ev[id - 0x0B]); return;   /* GetTagInRangeEvent / GetTagOutOfRangeEvent */
+    case 0x0B: case 0x0C: event_reply(cmd, &ev[id - 0x0B], &nfc_ev_made[id - 0x0B]); return;   /* GetTagInRangeEvent / GetTagOutOfRangeEvent */
     case 0x0D: cmd[0] = HDR(0xD, 2, 0); cmd[1] = RES_OK; cmd[2] = nfc_tag; return;    /* GetTagState */
     case 0x0F: cmd[0] = HDR(0xF, 2, 0); cmd[1] = RES_OK; cmd[2] = nfc_comm; return;   /* CommunicationGetStatus */
     case 0x11: {                                                       /* GetTagInfo: a 7-byte UID */
