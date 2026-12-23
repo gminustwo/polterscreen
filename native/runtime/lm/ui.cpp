@@ -367,15 +367,38 @@ void FullWidth(uint32_t pane, float by, float high, float up, float screen, int&
     for (uint32_t i = 0; i < n; i++) FullWidth(rd32(p + 4 * i), by, high, up, screen, left);
 }
 
-/* The wipe into an area's results: an iris (I_Wipe_00, round as it closes) and four black panels closing in around it, made for
-   the 3DS's screen. On a wide view the panels at the sides go out to its edges and the black that covers it all is as wide as it;
-   the iris stays as it is (FullWidth widened it as a picture as wide as the screen, out of step with the panels: 2026-12-23, the
-   user: "the screen effect that's happening is all off. still seems to be stuck mapping it to the 3ds screen"). by: the root's
-   squeeze across (its children's units then the view's, times scale) */
+/* The wipe into an area's results: a circle (I_Wipe_00, black outside it) closing on a point left of the middle, and four black
+   panels closing in faster as a box, made for the 3DS's screen. On a wide view the panels at the sides jumped in at the 3DS's edges
+   (2026-12-23, the user: "those black bars make the transition no longer appear smooth. i think that was helpful for the 3ds. it
+   appears jarring here"): here the circle alone. The panels only cover what lies outside the circle's square; the circle starts
+   past the view's corners and shrinks faster at first, to meet the game's at half its first size and at its speed. The black that
+   covers it all at the end is as wide as the view; FullWidth is not used (it widened and moved the circle while large, not the
+   panels). by: the root's squeeze across (its children's units then the view's, times scale) */
+void PlaceRect(uint32_t p, float l, float r, float b, float t) {   // (y up; its anchor: 0 its left, top; 1 its middle; 2 its right, bottom)
+    Set(p + Width, r - l); Set(p + Height, t - b);
+    Set(p + X, l + (r - l) * g_mem[p + AnchorX] / 2.f); Set(p + Y, t - (t - b) * g_mem[p + AnchorY] / 2.f);
+    Dirty(p);
+}
 void Wipe(uint32_t view, float by, float scale) {
     if (const uint32_t p = Find(view, "I_MatWhite_00")) { Set(p + ScaleX, Rf(p + ScaleX) / by); Dirty(p); }
-    for (const char* n : {"I_MatWhite_01", "I_MatWhite_02"})   // (the right one's left edge is its place, the left one's right edge)
-        if (const uint32_t p = Find(view, n)) { Set(p + Width, Rf(p + Width) + WideWidth() / scale); Dirty(p); }
+    const uint32_t iris = Find(view, "I_Wipe_00");
+    if (!iris) return;
+    constexpr float Start = 4.f, Meet = 2.f;   // (the game's circle: 4 at first, .267 less each 30th of a second)
+    const float ix = Rf(iris + X), iy = Rf(iris + Y), game = std::fabs(Rf(iris + ScaleX));
+    const float radius = Rf(iris + Width) / 2.f;   // (the circle touches its square's sides)
+    const float reach = std::hypot(WideWidth() / 2.f / scale + std::fabs(ix), 120.f / scale + std::fabs(iy)) * 1.04f / std::max(radius, 1.f);
+    if (game > Meet && reach > Start) {
+        const float u = std::min(1.f, (game - Meet) / (Start - Meet)), by_more = (game + (reach - Start) * u * u) / game;
+        Set(iris + ScaleX, Rf(iris + ScaleX) * by_more); Set(iris + ScaleY, Rf(iris + ScaleY) * by_more); Dirty(iris);
+    }
+    const float hw = Rf(iris + Width) * std::fabs(Rf(iris + ScaleX)) / 2.f, hh = Rf(iris + Height) * std::fabs(Rf(iris + ScaleY)) / 2.f;
+    const float l = ix - hw, r = ix + hw, b = iy - hh, t = iy + hh, far = 4000.f, in = .5f;   // (its square; the panels a little over it)
+    if (const uint32_t p = Find(view, "I_MatWhite_02")) PlaceRect(p, -far, l + in, -far, far);   // left
+    if (const uint32_t p = Find(view, "I_MatWhite_01")) PlaceRect(p, r - in, far, -far, far);    // right
+    if (const uint32_t p = Find(view, "I_MatWhite_03")) PlaceRect(p, l, r, t - in, far);         // above
+    if (const uint32_t p = Find(view, "I_MatWhite_04")) PlaceRect(p, l, r, -far, b + in);        // below
+    static const bool trace = std::getenv("PWR_LM_WIPE_TRACE") != nullptr;
+    if (trace) std::fprintf(stderr, "wipe: the game's circle %g at %g %g -> %g, its alpha %d\n", game, ix, iy, Rf(iris + ScaleX), g_mem[iris + Alpha]);
 }
 
 // ---- the movement style's choice (a new file's training) on a wide view: side by side ----
