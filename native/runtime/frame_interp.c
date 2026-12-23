@@ -65,6 +65,9 @@ typedef struct {
     uint32_t made[64][2]; int nmade;   /* VRAM the frame writes (its targets, its fills', copies' and transfers' outputs) */
     uint32_t vused;   /* its buffer copies' area (FI_VTX_PA): bytes taken */
     int scroll_row[3], scroll_rows; float scroll_dw[3];   /* the rows of a list's scroll since N-1 and by how much (mark_scroll) */
+    double view[3][4]; int view_ok;   /* its camera (c70-c72, most of its world's draws'; find_cut) */
+    double vturn, vmove; int vchange_ok;   /* ...turned (degrees) and moved since N-1's */
+    int cut;                          /* a cut since N-1 (find_cut): its world as in N in the pictures between */
 } FiFrame;
 
 static FiFrame frames[3];
@@ -593,12 +596,49 @@ static void mark_scroll(FiFrame *n, const FiFrame *p) {
     }
 }
 
+/* A camera cut: the camera turned or moved at once, far more than the frame before. The game says nothing of its cuts,
+   and a vector jumps only by 40% of its size: at the lab's cut to Gooigi (18 degrees and 1020 of the world's units in
+   a frame, after none) the camera's places, some 3400 from the world's middle, changed by 6 to 19%, and the picture
+   between was drawn half way from one shot to the other (2026-12-22, the user: "the camera cut halfway picture, what
+   is that?"). Measured: the cutscenes' cuts 18 to 155 degrees and 370 to 3300 units in a frame; the camera following
+   Luigi, panning in the cutscenes, zooming to a door at most 2.6 degrees and 37 units. A cut: 8 degrees or more, or
+   200 units or more, and well beyond the frame before's. Then the world is drawn as in N in the pictures between,
+   as at 30 FPS. (PWR_FI_CUT_OLD=1: not, as before; PWR_FI_CUTLOG=1: each frame's change) */
+#define ROW_VIEW 70   /* this game's camera: c70-c72, the view's rows, the same in all the world's draws of a frame */
+static void find_cut(FiFrame *n, const FiFrame *p) {
+    n->view_ok = n->vchange_ok = n->cut = 0;
+    int best = -1, best_n = 0;
+    for (int i = 0; i < n->ndraw; i++) {
+        const FiDraw *d = &n->draws[i];
+        if (!d->depth || (best >= 0 && !memcmp(&n->draws[best].cf[ROW_VIEW], &d->cf[ROW_VIEW], 3 * sizeof(V4))) || !camera_like(&d->cf[ROW_VIEW])) continue;
+        int c = 0;
+        for (int k = i; k < n->ndraw; k++) c += n->draws[k].depth && !memcmp(&n->draws[k].cf[ROW_VIEW], &d->cf[ROW_VIEW], 3 * sizeof(V4));
+        if (c > best_n) { best_n = c; best = i; }
+    }
+    if (best < 0 || best_n < 3) return;
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) n->view[r][c] = (&n->draws[best].cf[ROW_VIEW + r].x)[c];
+    n->view_ok = 1;
+    if (!p || !p->view_ok) return;
+    double tr = 0, pn[3], pp[3];
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) tr += n->view[r][c] * p->view[r][c];
+    for (int c = 0; c < 3; c++) { pn[c] = pp[c] = 0; for (int r = 0; r < 3; r++) { pn[c] -= n->view[r][c] * n->view[r][3]; pp[c] -= p->view[r][c] * p->view[r][3]; } }
+    n->vturn = acos(fmax(-1.0, fmin(1.0, (tr - 1.0) * .5))) * 180.0 / M_PI;
+    n->vmove = sqrt((pn[0] - pp[0]) * (pn[0] - pp[0]) + (pn[1] - pp[1]) * (pn[1] - pp[1]) + (pn[2] - pp[2]) * (pn[2] - pp[2]));
+    n->vchange_ok = 1;
+    const double bturn = p->vchange_ok ? p->vturn : 0.0, bmove = p->vchange_ok ? p->vmove : 0.0;
+    static int old = -1; if (old < 0) old = getenv("PWR_FI_CUT_OLD") != NULL;
+    n->cut = !old && ((n->vturn >= 8.0 && n->vturn > 4.0 * bturn + 4.0) || (n->vmove >= 200.0 && n->vmove > 4.0 * bmove + 100.0));
+    {   static int lg = -1; if (lg < 0) lg = getenv("PWR_FI_CUTLOG") != NULL;   /* PWR_FI_CUTLOG=1 (a test): each frame's camera change */
+        if (lg) fprintf(stderr, "fi cutlog: %d draws, view in %d, turn %.2f move %.2f, before %s %.2f %.2f, at %.0f %.0f %.0f%s\n", n->ndraw, best_n, n->vturn, n->vmove,
+                        p->vchange_ok ? "" : "(none)", bturn, bmove, pn[0], pn[1], pn[2], n->cut ? ": a cut" : ""); }
+}
 static void match_frames(FiFrame *n, const FiFrame *p) {
     if (n->capm < n->ndraw) { int *m = realloc(n->match, (size_t)n->ndraw * sizeof *m); if (!m) { n->ndraw = 0; return; } n->match = m; n->capm = n->ndraw; }
     static unsigned char *used; static int capu;
     static FiCand *cand; static size_t capc;
     for (int i = 0; i < n->ndraw; i++) { n->match[i] = -1; n->draws[i].vswap = 0; n->draws[i].scroll = 0; }
     draw_kinds(n); cam_ok = 0;
+    find_cut(n, p);
     if (!p) return;
     find_camera(n, p);
     if (no_camera()) cam_ok = cam_smooth = 0;   /* (found for PWR_FI_AWAY alone) */
@@ -1179,7 +1219,7 @@ void fi_draw_pre(int indexed) {
         if (indexed) pica_regs[0x227] = (vsaved[1] & 0xf0000000u) | d->ioff;
         for (int l = 0; l < 12; l++) pica_regs[0x203 + 3 * l] = (vsaved[2 + l] & 0xf0000000u) | d->voff[l];
         vredirected = 1;
-        if (d->vswap && prev_i >= 0 && n->match[i] >= 0 && n->match[i] < frames[prev_i].ndraw) blend_vertices(n, &frames[prev_i], i);
+        if (d->vswap && !n->cut && prev_i >= 0 && n->match[i] >= 0 && n->match[i] < frames[prev_i].ndraw) blend_vertices(n, &frames[prev_i], i);
     }
     if (vb_lo >= 0 && i >= vb_lo && i <= vb_hi && i < n->ndraw) {
         uint32_t ibh, vbh = vb_hash(&ibh);
@@ -1219,6 +1259,10 @@ void fi_draw_pre(int indexed) {
         st_draws++; st_blended++; rp_draws++; rp_blended++;
         fi_why(n, p, i, n->draws[i].scroll == 2 ? "come in with a list's scroll" : "a list's scroll, blended");
         overridden = 1;
+        return;
+    }
+    if (i < n->ndraw && n->cut && n->draws[i].depth) {   /* a camera cut since N-1 (find_cut): the world as in N */
+        fi_why(n, p, i, "a camera cut, as in N"); st_draws++; st_jumps++; rp_draws++; rp_jumped++;
         return;
     }
     if (i >= n->ndraw || n->match[i] < 0 || n->match[i] >= p->ndraw) {
