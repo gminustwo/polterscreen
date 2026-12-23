@@ -1425,6 +1425,24 @@ void fi_draw_pre(int indexed) {
                 const float p = x[c] * 64.f, q = y[c] * 64.f;
                 steps = fabsf(x[c]) < 16.f && fabsf(y[c]) < 16.f && p == rintf(p) && q == rintf(q);
             }
+            /* A sheet's cell counted on past 16: the lab's monitor shows a sheet of 24 pictures, its column a row of the
+               texture's matrix (1 0 0 x), x 0, 0.25 ... 23.75 and round again (a picture a frame, the texture wrapping), its
+               row the next one's. Past 16 the column was blended as a scroll, and the pictures between showed the sheet
+               half a cell on, another picture (E. Gadd's) every other picture for a second out of three (2026-12-22, the
+               user: "the background tv is blinking like crazy"). Such a row (an axis and an offset, exact 64ths in both
+               frames) is steps at any size, unless a row beside it is a place (as the gallery's frames', below).
+               (PWR_FI_SHEET_16=1: under 16 only, as before) */
+            static int sheet16 = -1; if (sheet16 < 0) sheet16 = getenv("PWR_FI_SHEET_16") != NULL;
+            if (!steps && !steps_blend && !sheet16 && x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && (x[0] == 1.f || x[1] == 1.f || x[2] == 1.f) &&
+                x[0] + x[1] + x[2] == 1.f && fabsf(x[3]) < 65536.f && fabsf(y[3]) < 65536.f && x[3] * 64.f == rintf(x[3] * 64.f) && y[3] * 64.f == rintf(y[3] * 64.f)) {
+                int place = 0;
+                for (int q = r - 2; q <= r + 2 && !place; q++) {
+                    if (q == r || q < 0 || q >= 96) continue;
+                    const float *z = &b[q].x;
+                    place = (z[0] == 1.f || z[1] == 1.f || z[2] == 1.f) && z[0] + z[1] + z[2] == 1.f && fabsf(z[3]) >= 16.f;
+                }
+                steps = !place;
+            }
             /* A texture's place moved at once (a row of its matrix, 1 or 0 and an offset, the offset alone changed): not
                blended unless it moved as much the frame before, a scroll. The timer's and the counters' digits are one
                sheet, a tenth of it each: going from 390 to 389, the pictures between drew the last digit rolling from the
