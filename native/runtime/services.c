@@ -365,18 +365,76 @@ static void event_reply(uint32_t *cmd, uint32_t *cache) {
 /* ir:USER: the Circle Pad Pro, which is always connected (ir.c) */
 void ir_user_handle(KThread *t, uint32_t *cmd, KObject *s);
 
-/* ---- nfc:u: amiibo; no tag is ever in range ---- */
+/* ---- nfc:u: amiibo. A reader that reads an amiibo as soon as the game scans: the one lm_amiibo_placed gives (none: the
+   launcher's amiibo options set what a read would, lm/amiibo.cpp), or PWR_NFC_AMIIBO=<an amiibo's 16-digit id> in tests
+   (several, separated by commas: one a scan, in turn); none placed: nothing is ever in range. The game reads one in the
+   lab's "amiibo" entry: Initialize, StartCommunication, StartTagScanning, GetTagInfo, MountRom, GetIdentificationBlock
+   (the character and model), then waits for it to be moved away.
+   As 3dbrew's NFC Services and Azahar's nfc: GetTagState 0 not initialized, 1 not scanning, 2 scanning, 3 in range,
+   4 out of range, 5 its data loaded; CommunicationGetStatus 2 once communication started. ---- */
 static uint32_t nfc_ev[2];
+static uint8_t nfc_tag, nfc_comm, nfc_id[8];
+static int nfc_placed(void) {
+    const char *e = getenv("PWR_NFC_AMIIBO");
+    if (e && strlen(e) >= 16) {
+        static int scans; size_t n = (strlen(e) + 1) / 17; e += 17 * (size_t)(scans++ % (int)(n ? n : 1));
+        for (int i = 0; i < 8; i++) { char b[3] = { e[2 * i], e[2 * i + 1], 0 }; nfc_id[i] = (uint8_t)strtoul(b, NULL, 16); }
+        return 1;
+    }
+    return lm_amiibo_placed(nfc_id);
+}
+static void nfc_signal(int which) {
+    KObject *o = nfc_ev[which] ? k_obj(nfc_ev[which]) : NULL;
+    if (o) k_signal(o);
+}
 static void nfc_handle(KThread *t, uint32_t *cmd, KObject *s) {
     (void)t; (void)s;
     uint32_t *ev = nfc_ev;
     uint32_t id = cmd[0] >> 16;
+    static int trace = -1; if (trace < 0) trace = getenv("PWR_NFC_TRACE") != NULL;
+    if (trace) fprintf(stderr, "nfc: command %08x (tag %u, communication %u)\n", cmd[0], nfc_tag, nfc_comm);
     switch (id) {
+    case 0x01: nfc_tag = 1; nfc_comm = 0; break;                       /* Initialize */
+    case 0x02: nfc_tag = 0; nfc_comm = 0; break;                       /* Shutdown */
+    case 0x03: nfc_comm = 2; break;                                    /* StartCommunication */
+    case 0x04: nfc_comm = 0; if (nfc_tag) nfc_tag = 1; break;          /* StopCommunication */
+    case 0x05:                                                         /* StartTagScanning */
+        nfc_tag = 2;
+        if (nfc_placed()) { nfc_tag = 3; nfc_signal(0); fprintf(stderr, "nfc: an amiibo is read (%02x%02x%02x%02x%02x%02x%02x%02x)\n",
+            nfc_id[0], nfc_id[1], nfc_id[2], nfc_id[3], nfc_id[4], nfc_id[5], nfc_id[6], nfc_id[7]); }
+        break;
+    case 0x06: if (nfc_tag) nfc_tag = 1; break;                        /* StopTagScanning */
+    case 0x07: if (nfc_tag == 3) nfc_tag = 5; break;                   /* LoadAmiiboData */
+    case 0x08: if (nfc_tag >= 3) nfc_tag = 3; break;                   /* ResetTagScanState */
     case 0x0B: case 0x0C: event_reply(cmd, &ev[id - 0x0B]); return;   /* GetTagInRangeEvent / GetTagOutOfRangeEvent */
-    case 0x0D: cmd[0] = HDR(0xD, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;   /* GetTagState: not initialized */
-    case 0x0F: cmd[0] = HDR(0xF, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;   /* CommunicationGetStatus */
-    default: unhandled("nfc:u", cmd);
+    case 0x0D: cmd[0] = HDR(0xD, 2, 0); cmd[1] = RES_OK; cmd[2] = nfc_tag; return;    /* GetTagState */
+    case 0x0F: cmd[0] = HDR(0xF, 2, 0); cmd[1] = RES_OK; cmd[2] = nfc_comm; return;   /* CommunicationGetStatus */
+    case 0x11: {                                                       /* GetTagInfo: a 7-byte UID */
+        uint8_t info[0x2C] = { 7, 0, 0, 2, 0x04, 0x4C, 0x50, 0x4D, nfc_id[1], nfc_id[5], 0x80 };
+        cmd[0] = HDR(0x11, 12, 0); cmd[1] = RES_OK; memcpy(&cmd[2], info, sizeof info); return; }
+    case 0x12: cmd[0] = HDR(0x12, 2, 0); cmd[1] = RES_OK; cmd[2] = 0; return;   /* CommunicationGetResult */
+    case 0x18: {                                                       /* GetAmiiboConfig */
+        uint8_t c[0x40] = { 0 };
+        c[0] = 2018 & 255; c[1] = 2018 >> 8; c[2] = 10; c[3] = 12;    /* last written */
+        c[6] = nfc_id[0]; c[7] = nfc_id[1]; c[8] = nfc_id[2];          /* the character (the id's first two bytes) and its variant */
+        c[9] = nfc_id[6];                                              /* the series */
+        c[10] = nfc_id[5]; c[11] = nfc_id[4];                          /* the model number */
+        c[12] = nfc_id[3];                                             /* figure, card or yarn */
+        c[14] = 0xD8;                                                  /* (the application area's size) */
+        cmd[0] = HDR(0x18, 17, 0); cmd[1] = RES_OK; memcpy(&cmd[2], c, sizeof c); return; }
+    case 0x1A: if (nfc_tag == 3) nfc_tag = 5; break;                   /* MountRom: its identification only */
+    case 0x1B: {                                                       /* GetIdentificationBlock (as Azahar's reply) */
+        uint8_t b[0x38] = { 0 };
+        b[0] = nfc_id[0]; b[1] = nfc_id[1]; b[2] = nfc_id[2];          /* the character and its variant */
+        b[3] = nfc_id[6];                                              /* the series */
+        b[4] = nfc_id[5]; b[5] = nfc_id[4];                            /* the model number */
+        b[6] = nfc_id[3];                                              /* figure, card or yarn */
+        cmd[0] = HDR(0x1B, 15, 0); cmd[1] = RES_OK; memcpy(&cmd[2], b, sizeof b);
+        nfc_tag = 4; nfc_signal(1);   /* read: the figure lifted off at once (the game asks for it to be moved away) */
+        return; }
+    default: unhandled("nfc:u", cmd); return;
     }
+    cmd[0] = HDR(id, 1, 0); cmd[1] = RES_OK;
 }
 
 void soc_handle(KThread *t, uint32_t *cmd, KObject *s);   /* soc.c: sockets (a Randovania seed's game connection) */

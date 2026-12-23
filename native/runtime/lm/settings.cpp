@@ -65,6 +65,10 @@ void PlayerSettings::Load(const std::string& path) {
     flag("stereo_swap", stereo_swap);
     flag("infinite_health", infinite_health);
     flag("infinite_element", infinite_element);
+    flag("amiibo_luigi", amiibo_luigi);
+    flag("amiibo_boo", amiibo_boo);
+    flag("amiibo_toad", amiibo_toad);
+    flag("amiibo_mario", amiibo_mario);
     language = static_cast<int>(file.Number("General", "language", language));
     if (std::none_of(Languages.begin(), Languages.end(), [&](const Language& l) { return l.value == language; })) {
         language = 1;   // English
@@ -116,6 +120,10 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("stereo_swap", stereo_swap);
     flag("infinite_health", infinite_health);
     flag("infinite_element", infinite_element);
+    flag("amiibo_luigi", amiibo_luigi);
+    flag("amiibo_boo", amiibo_boo);
+    flag("amiibo_toad", amiibo_toad);
+    flag("amiibo_mario", amiibo_mario);
     number("language", language);
     flag("discord_presence", discord_presence);
     flag("original_3ds", original_3ds);

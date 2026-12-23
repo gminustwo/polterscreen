@@ -762,6 +762,7 @@ void CollectHook(CPU* c) {
     if (inside) return;
     lm_texts_frame();
     lm_player_frame();
+    lm_amiibo_frame();
     Look();
     if (!st.gbh) want_open.store(false, std::memory_order_relaxed);
     {   // (opening and closing: about a sixth of a second at the game's 30 frames)

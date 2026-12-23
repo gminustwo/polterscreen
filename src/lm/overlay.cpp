@@ -357,7 +357,10 @@ void PlayerSettings::Publish() const {
     P::ultrawide = s.ultrawide;
     P::fill_16_10 = s.fill_16_10;
     P::aspect_4_3 = s.aspect_4_3;
-    P::zoom = s.camera_zoom;
+    /* The camera zoom is not offered any more (2026-12-22, the user: "remove things that don't apply (like camera zoom)"):
+       the game's own framing, whatever an older settings file holds */
+    P::zoom = 1.f;
+    P::amiibo = (amiibo_luigi ? 1 : 0) | (amiibo_boo ? 2 : 0) | (amiibo_toad ? 4 : 0) | (amiibo_mario ? 8 : 0);
     P::gyro = gyro_aim ? gyro_sensitivity : 0.f;
     P::mouse = mouse_sensitivity;
     P::show_hud = s.show_hud;
@@ -724,6 +727,9 @@ void Overlay::DrawOpenGL(std::uint32_t width, std::uint32_t height) {
 /// Over the dark screen while the renderer builds its saved shaders again (native/runtime/pica_vk.c: once after an update whose
 /// shaders changed, or a driver update; up to two minutes on a Steam Deck), how far it is
 extern "C" int pica_vk_preload_progress(int* done, int* all);
+#if defined(LM_NATIVE) && !defined(__ANDROID__)
+extern "C" int lm_discord_configured(void);   // runtime/lm/discord.cpp: a Discord application in this build
+#endif
 static void DrawShaderBuild(float scale, float width, float height) {
     int done = 0, all = 0;
     if (!pica_vk_preload_progress(&done, &all) || all <= 0) return;
@@ -1651,12 +1657,38 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             row("Volume");
             emulator_changed |= ImGui::SliderInt("##volume", &e.volume, 0, 100, "%d%%");
 #if defined(LM_NATIVE) && !defined(__ANDROID__)
-            // polterscreen: Discord Rich Presence (runtime/lm/discord.cpp), on and off at once
-            row("Discord Rich Presence");
-            player_changed |= OnOff("##discord", &p.discord_presence);
-            Note("Your Discord profile shows that you're playing and where you are in the mansion. "
-                 "It needs the Discord app open on this computer.");
+            // polterscreen: Discord Rich Presence (runtime/lm/discord.cpp), on and off at once; only in a build with a Discord
+            // application (none yet: the row did nothing)
+            if (lm_discord_configured()) {
+                row("Discord Rich Presence");
+                player_changed |= OnOff("##discord", &p.discord_presence);
+                Note("Your Discord profile shows that you're playing and where you are in the mansion. "
+                     "It needs the Discord app open on this computer.");
+            }
 #endif
+            if (l.active) {   // (the launcher's only: the last of its GAME tab's settings, closed by a line)
+                // The game's four amiibo functions without an amiibo (lm/amiibo.cpp; 2026-12-22, the user: "add in the luigi's
+                // mansion amiibo support function ... just have the functions work as options in the launcher")
+                Section("AMIIBO");
+                Note("What the game's amiibo do, without one: as if a Luigi, Boo, Toad or Mario amiibo had been read in the "
+                     "lab (the game takes any of the 20 or so figures and cards of the four), from the start of each play. "
+                     "Off by default.");
+                row("Luigi");
+                player_changed |= OnOff("##amiiboluigi", &p.amiibo_luigi);
+                Note("A chance to revive once when Luigi's Health reaches zero in the mansion, and the furniture a Speedy "
+                     "Spirit hides in lights up.");
+                row("Boo");
+                player_changed |= OnOff("##amiiboboo", &p.amiibo_boo);
+                Note("The map shows where up to three Boos that escaped capture are.");
+                row("Toad");
+                player_changed |= OnOff("##amiibotoad", &p.amiibo_toad);
+                Note("Talk to Toad to have Luigi's Health restored.");
+                row("Mario");
+                player_changed |= OnOff("##amiibomario", &p.amiibo_mario);
+                Note("The mansion's Poison Mushrooms become Super Mushrooms, which restore Health.");
+                ImGui::Spacing();
+                ImGui::Separator();
+            }
             if (!l.active) {   // (the launcher's is under Play, and its Save sync under Saves)
                 original_row();
                 DrawSaveSync(l, label_width);
@@ -1873,10 +1905,6 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                      "screen, with bars at the sides of a wider one. Widescreen, ultrawide and Fill 16:10 wait while "
                      "it's on.");
             }
-            row("Camera zoom");
-            player_changed |= ImGui::SliderFloat("##zoom", &p.camera_zoom, CameraZoomMin, CameraZoomMax, "%.2f");
-            Note("In play, below 1 the camera sees more of the room around Luigi; above 1 it comes closer. 1 is the game's "
-                 "own view. Cutscenes, the title and the menus keep the game's framing.");
             ImGui::EndDisabled();
             if (e.hdr_option) {
                 row("HDR");

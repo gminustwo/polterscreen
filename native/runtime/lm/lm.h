@@ -28,6 +28,7 @@ int lm_fxaa(void);                           /* FXAA on the game's picture (#51)
 int lm_smooth_packs(void);                   /* texture packs' textures filtered smoothly (#51) */
 int lm_grade(float *v);                      /* brightness, contrast, saturation into v[0..2] (#25); 0 when all are 1 */
 float lm_gyro_scale(void);                   /* the controller's gyro to the console's (0: off) */
+int lm_amiibo_placed(unsigned char id[8]);  /* lm/amiibo.cpp: the amiibo on the NFC reader (its id), 1; none: 0 */
 float lm_mouse_scale(void);                  /* the mouse's movement to the right stick's */
 float lm_bloom(void);                        /* the player's Bloom setting, 1 = the game's glow as drawn */
 int lm_hdr(float *peak, float *paper);       /* HDR on; its brightness in nits (0 = the display's) */
@@ -119,6 +120,7 @@ const char *lm_pad_label(int button);   /* a pad button's (or PAD_TRIGGER_*'s) s
 
 /* ---- cheats (cheats.cpp) ---- */
 void lm_cheats_frame(double now);   /* each VBlank */
+void lm_amiibo_frame(void);         /* the game's thread, each frame: the launcher's amiibo functions (lm/amiibo.cpp) */
 void lm_player_frame(void);         /* the game's thread, each frame: the cheats made, the player read for the rumble */
 struct CPU;
 int lm_game_hook(struct CPU *c);
