@@ -1031,6 +1031,18 @@ static int vtx_copy(FiFrame *f, int slot, FiDraw *d, int indexed) {
 }
 static uint32_t vsaved[14]; static int vredirected;   /* a run again's draw: its buffer registers as the list set them */
 const uint32_t *fi_draw_buffers(void) { return vredirected ? vsaved : NULL; }   /* (0x200, 0x227, 0x203 + 3 l; NULL: the draw's own registers hold them) */
+/* A row of an object's place, beside a row that looks like a texture's (an axis and an offset): its axis turned or not
+   (length 1) and an offset of 16 or more. Only an axis exactly was taken before (the gallery's frames'), and as the door
+   at the end of the hall swung open behind its keyhole, turned a little (0.99997 0 -0.00014 -250), its height row
+   (0 1 0 14), the axis it turns about, passed for a texture's and was kept as in N while its bones were blended: the
+   keyhole slid off its place in the pictures between and back at each frame, a pixel and more of 400, while the camera
+   went down to the knob (2026-12-23, the user: "as i open the door the keyhole jitters like crazy").
+   (PWR_FI_PLACE_AXES=1: an axis exactly, as before) */
+static int place_row(const float *z) {
+    static int axes = -1; if (axes < 0) axes = getenv("PWR_FI_PLACE_AXES") != NULL;
+    if (axes) return (z[0] == 1.f || z[1] == 1.f || z[2] == 1.f) && z[0] + z[1] + z[2] == 1.f && fabsf(z[3]) >= 16.f;
+    return fabsf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2] - 1.f) < .01f && fabsf(z[3]) >= 16.f;
+}
 /* PWR_FI_WHY=<s>[,<pictures>] (a test): from that time on the test clock, every draw of that many pictures (2) with its
    key, its depth, stencil and write bits, its match and what was done with it */
 static void fi_why(const FiFrame *n, const FiFrame *p, int i, const char *what) {
@@ -1483,7 +1495,7 @@ void fi_draw_pre(int indexed) {
                 for (int q = r - 2; q <= r + 2 && !place; q++) {
                     if (q == r || q < 0 || q >= 96) continue;
                     const float *z = &b[q].x;
-                    place = (z[0] == 1.f || z[1] == 1.f || z[2] == 1.f) && z[0] + z[1] + z[2] == 1.f && fabsf(z[3]) >= 16.f;
+                    place = place_row(z);
                 }
                 steps = !place;
             }
@@ -1503,7 +1515,7 @@ void fi_draw_pre(int indexed) {
                 for (int q = r - 2; q <= r + 2 && !place_steps && !place; q++) {
                     if (q == r || q < 0 || q >= 96) continue;
                     const float *z = &b[q].x;
-                    place = (z[0] == 1.f || z[1] == 1.f || z[2] == 1.f) && z[0] + z[1] + z[2] == 1.f && fabsf(z[3]) >= 16.f;
+                    place = place_row(z);
                 }
                 const float moved = y[3] - x[3], before = dp ? dp[r].w : 0.f;
                 steps = !place && fabsf(y[3]) < 16.f && fabsf(moved) > .03f && fabsf(moved - before) > .01f;

@@ -780,12 +780,15 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
         if (pica_vk_transfer_gpu(w[1], w[2], w[3], w[4], w[5])) { irq = GSP_IRQ_PPF; break; }   /* the bloom chain, on the GPU */
         /* the scan-out copy at the internal resolution, from the target's image: then the guest bytes are not needed (video.c
            shows that image), and the GPU need not have finished the target */
-        int gpu_scan = pica_vk_display_transfer(w[1], w[2], w[3], w[4], w[5]);
+        /* (the touch screen's with nothing to show it, as below: not even on the GPU; E. Gadd's call shows a part of it) */
+        extern int video_bottom_shown(void), lm_call_up(void);
+        const int unseen = (lands & 0xffff) == 240 && (lands >> 16) == 320 && !video_bottom_shown() && !lm_call_up();
+        if (unseen) pica_vk_scanout_invalidate(w[2], w[2] + 240 * 320 * 4);
+        int gpu_scan = unseen || pica_vk_display_transfer(w[1], w[2], w[3], w[4], w[5]);
         /* (the bottom screen's pixels for Samus Returns' compositor are read back from its scan-out copy: video.c) */
         /* The touch screen's copy into its framebuffer waits for the GPU and then goes through the CPU, and nothing shows it
            in the single screen (the game draws its panels on the top one: lm/ui.cpp): left out unless something does
            (video_bottom_shown: 3DS mode, a second display) */
-        extern int video_bottom_shown(void);
         if (!gpu_scan && (lands & 0xffff) == 240 && (lands >> 16) == 320 && !video_bottom_shown()) gpu_scan = 1;
         if (!gpu_scan) {
             extern uint64_t prof_ns(void);

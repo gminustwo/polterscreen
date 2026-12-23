@@ -2770,6 +2770,10 @@ int video_frame(void) {
         VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT };
         vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
         const Img *st = hi_screen(0, &top, TOP_W), *sb = need_bottom ? hi_screen(1, &bottom, BOT_W) : NULL;   /* (no bottom screen shown: no pass for it) */
+        /* E. Gadd's call on one screen: the touch screen's Game Boy Horror screen, at the internal resolution, in the map's
+           corner (lm_call_inset) */
+        float call_d[4], call_s[4]; const Img *call_img = NULL;
+        if (vk_hw && lm_call_inset(call_d, call_s)) call_img = need_bottom ? sb : hi_screen(1, &bottom, BOT_W);
         /* stereo: the right eye's top screen (pica_vk's scan-out of the game's right framebuffer); without one, the left's */
         const Img *sr = NULL;
         if (stereo_mode && top.right) { ScreenSource r = top; r.addr = top.right; sr = hi_screen(2, &r, TOP_W); }
@@ -2811,6 +2815,16 @@ int video_frame(void) {
                 const int ft = s_top == &tex_top && fx ? 4 : f, fb = sb == &tex_bot && fx ? 4 : f;
                 gpu_quad_view(pipe_present, s_top->view, s_top->w, s_top->h, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, r_top, W, H, ft, 0, g, grade && s_top == &tex_top);
                 gpu_quad_view(pipe_present, sb->view, sb->w, sb->h, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, rb, W, H, fb, 0, g, grade && sb == &tex_bot);
+            }
+            if (call_img && r_top.on) {   /* the whole touch screen scaled so its Game Boy Horror screen fills the corner, the rest scissored off */
+                const float u = r_top.h / 240.f, dx = r_top.x + r_top.w / 2 + call_d[0] * u, dy = r_top.y + r_top.h / 2 + call_d[1] * u;
+                const float dw = call_d[2] * u, dh = call_d[3] * u, k = dw / call_s[2];
+                const VkRect2D sc = { { (int32_t)fmaxf(0.f, floorf(dx + .5f)), (int32_t)fmaxf(0.f, floorf(dy + .5f)) }, { (uint32_t)fmaxf(1.f, floorf(dw + .5f)), (uint32_t)fmaxf(1.f, floorf(dh + .5f)) } };
+                vkCmdSetScissor(cmdbuf, 0, 1, &sc);
+                gpu_quad_view(pipe_present, call_img->view, call_img->w, call_img->h, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
+                              (Rect){ dx - call_s[0] * k, dy - call_s[1] * k, 320.f * k, 240.f * k, 1 }, W, H, 1, 0, NULL, 0);
+                const VkRect2D full = { { 0, 0 }, { (uint32_t)W, (uint32_t)H } };
+                vkCmdSetScissor(cmdbuf, 0, 1, &full);
             }
             if (layered) {   /* HDR, stereo: the interface goes into its own layer (HDR: at paper white in hdr.frag) */
                 end_pass();

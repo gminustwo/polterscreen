@@ -145,6 +145,7 @@ struct State {
     bool message = false;
     bool other_lower = false;    // another touch-screen view is up (a menu's)
     bool phone = false;          // a call's box
+    bool call = false;           // ...answered: E. Gadd talking on the Game Boy Horror's screen (its ringing box gone)
     bool bright = false;         // the brightness screen (a new file's first, the options')
     bool move_style = false;     // a choice of the training's first (the movement style, the light: Tr_Traning_T's N_Info_00,
                                  // with Cm_Pose_B under it)
@@ -732,7 +733,7 @@ void Look() {   // the screens that are up
                 now += k ? " L:" : " U:"; now += name; if (g_mem[v + ViewHidden]) now += "(hidden)";
                 if (off) continue;
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
-                if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
+                if (name == "Cm_GBHPhone_B") { s.phone = true; const uint32_t r = Find(v, "N_Phone_00"); s.call = r && g_mem[r + WorldAlpha] == 0; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
                 if (name == "Lb_GalleryPicture_B") s.picture = true;
                 if (name == "Cm_Save_T") s.save = true;
@@ -776,8 +777,8 @@ void CollectHook(CPU* c) {
             g_mem[st.gbh_body + GbhPageAsked] = 0;
     }
     phone_up.store(st.phone, std::memory_order_relaxed);
-    if (st.phone && !st.open) { P::prompt_x.store(0.f); P::prompt_y.store(104.f); P::prompt.store(P::PromptCall); }
-    else if (st.opened >= 1.f) {
+    P::call_up.store(st.call && !st.open, std::memory_order_relaxed);
+    if (st.opened >= 1.f) {
         P::prompt_x.store(-160.f * P::panel_scale.load() - 4.f); P::prompt_y.store(0.f);
         P::prompt.store(dialog_up.load() ? P::PromptDialog : g_mem[st.gbh_body + GbhPage] == 0 ? (zoomed.load() ? P::PromptZoomed : P::PromptMap) : P::PromptList);
     } else P::prompt.store(P::PromptNone);
@@ -837,6 +838,25 @@ extern "C" void lm_ui_install(void) {
 enum : uint32_t { A = 1, B = 2, Select = 4, Start = 8, Right = 0x10, Left = 0x20, Up = 0x40, Down = 0x80, R = 0x100, L = 0x200, X_ = 0x400, Y_ = 0x800,
                   Gbh = 0x2000, Zl = 0x4000, Zr = 0x8000 };
 extern "C" int lm_ui_open(void) { return want_open.load(std::memory_order_relaxed); }
+/* E. Gadd's call: the 3DS shows him talking on the Game Boy Horror's screen, the touch screen's (a 3D scene of the game's,
+   green, with its scan lines), which one screen never showed (2026-12-22, the user: "the game has a egadd on the game boy
+   horror while he talks to me right? You can put his image where the minimap goes"). Where video.c draws that part of the
+   touch screen's picture while a call is answered: dst in the view's pixels (240 high) from its middle, y down, at the
+   map's size and in its corner (the top right with the map off); src the screen's in the touch screen's 320 x 240 */
+extern "C" int lm_call_up(void) { return lm_single() && P::call_up.load(std::memory_order_relaxed); }   // (gsp.c: then the touch screen's copy is made)
+extern "C" int lm_call_inset(float dst[4], float src[4]) {
+    if (!lm_single() || !P::call_up.load(std::memory_order_relaxed)) return 0;
+    constexpr float SrcX = 12.f, SrcY = 12.f, SrcW = 296.f, SrcH = 198.f, Margin = 8.f;
+    int corner = P::map_place.load(std::memory_order_relaxed);
+    if (corner == P::MapOff) corner = P::MapTopRight;
+    const float h = MapH * MapScale * P::map_size.load(std::memory_order_relaxed), w = h * SrcW / SrcH;
+    const float wide = P::hud_within_16_9.load(std::memory_order_relaxed) ? std::min(WideWidth(), 240.f * P::WideAspect) : WideWidth();
+    const float x = (wide / 2 - Margin - w / 2) * (corner == P::MapTopRight ? 1.f : -1.f);
+    const float y = (120.f - Margin - h / 2) * (corner == P::MapBottomLeft ? 1.f : -1.f);
+    dst[0] = x - w / 2; dst[1] = y - h / 2; dst[2] = w; dst[3] = h;
+    src[0] = SrcX; src[1] = SrcY; src[2] = SrcW; src[3] = SrcH;
+    return 1;
+}
 namespace {
 // A finger for the game: taps wait their turn (held 5 VBlanks, 4 between: the game reads the touch screen 30 times a second), and
 // a drag follows the stick (the zoomed map)
