@@ -195,6 +195,11 @@ constexpr Part Parts[] = {
     {"Cm_Save_T", "W_BG_04_LT_02", 0, 0, 0}, {"Cm_Save_T", "I_Smog_00", 0, 0, 0}, {"Cm_Save_T", "I_Smog_01", 0, 0, 0},
     {"Cm_Achievement_B", "P_MansionBG_00", 0, 0, 0}, {"Cm_Achievement_B", "W_BG_04_LT_04", 0, 0, 0}, {"Cm_Achievement_B", "W_BG_04_LT_05", 0, 0, 0},
     {"Cm_Achievement_B", "W_BG_04_LT_06", 0, 0, 0}, {"Cm_Achievement_B", "W_BG_04_LT_07", 0, 0, 0},
+    // (the pause menu's achievement list: "B Back" and "A Confirm" without their wooden plates; 2026-12-22, the user: "it
+    // should just say that without the boxes like we've done everywhere else")
+    {"Cm_Achievement_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Cm_Achievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
+    {"Cm_Achievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Cm_Achievement_B", "W_Button_00", 0, 0, 0, "P_ButtonDecide_00"},
+    {"Cm_Achievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonDecide_00"}, {"Cm_Achievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonDecide_00"},
     {"Cm_Pose_B", "I_BG_00", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_03", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_04", 0, 0, 0},
     {"Cm_Pose_B", "W_BG_04_LT_05", 0, 0, 0}, {"Cm_Pose_B", "W_BG_04_LT_06", 0, 0, 0}, {"Cm_Pose_B", "P_eManual_00", 0, 0, 0},
     {"Cm_Pose_B", "P_LaboAdd_00", 0, 0, 0}, {"Cm_Pose_B", "P_Description_00", 0, -68, .45f, {}, NotBright},
