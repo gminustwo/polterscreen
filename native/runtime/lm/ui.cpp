@@ -384,7 +384,9 @@ float PauseBlockBottom() { return std::min(PauseBottom, st.pause_bottom); }   //
 float PauseMidY() { return (PauseRoomTop + MoveBottom()) / 2.f; }
 float PauseScale() {   // the top part's scale side by side, 0: stacked
     static const bool stacked = [] { const char* e = std::getenv("PWR_LM_PAUSE_STACKED"); return e && *e == '1'; }();
-    if (stacked || lm_view_aspect() < 1.76f) return 0.f;   // (16:10, 4:3: stacked)
+    /* 16:10 too (2026-12-22, the user, in a window of about 1.53:1, its view 16:10: "fix the pause screen to be like we've
+       done the others"): there both parts come out larger side by side (.58) than stacked (.56 and .45). 4:3: stacked */
+    if (stacked || lm_view_aspect() < 1.55f) return 0.f;
     return std::min({(WideWidth() - 3.f * MoveMargin) / (PauseW + MoveDescW), (PauseRoomTop - MoveBottom()) / (PauseTop - PauseBlockBottom()), .85f});
 }
 float PauseDescScale(float s) {   // the box: the width the top part leaves, as tall as the room (its picture fills it)
