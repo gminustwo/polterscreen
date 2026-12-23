@@ -702,6 +702,10 @@ void ViewHook(CPU* c) {
     Arrange(view, name);
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
     if (at.map) MapPanel(view, at);
+    /* the ghosts caught after an area: its parchment backdrop alone, a box in the view while E. Gadd talks before the list
+       comes in (the Game Boy Horror then covers it), not drawn (2026-12-23, the user: "the bottom screen is appearing where
+       it probably should not") */
+    if (name == "Rs_AreaResultGhost_B") Hide(Find(view, "I_BG_00"));
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
     if (!at.map && IsGbh(name)) {   // (its lines run on past the touch screen's edges)
         if (!(rd16(root + Flags) & FlagClip)) { Keep(root + Flags); wr16(root + Flags, rd16(root + Flags) | FlagClip); }
