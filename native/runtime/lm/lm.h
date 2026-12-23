@@ -95,6 +95,7 @@ int  lm_in_play(void);             /* Luigi can be moved: no menu of the game's,
 /* input.c, each VBlank, before the buttons reach the game: the Game Boy Horror's touch buttons on the controller. *buttons
    may lose and gain some, the circle pad *cx, *cy too; 1 while a touch is held for the game at *x, *y (touch-screen pixels) */
 int  lm_ui_input(uint32_t *buttons, int *cx, int *cy, int *x, int *y);
+int  lm_call_inset(float dst[4], float src[4]);   /* a call answered: E. Gadd's picture from the touch screen, in the map's corner */
 int  lm_ui_open(void);             /* the Game Boy Horror is open over the view: the buttons and sticks are its own */
 int  lm_panel_touch(float wx, float wy, float ww, float wh, int *tx, int *ty);   /* the mouse on a panel: the touch-screen point under it */
 void lm_texts_frame(void);         /* texts.cpp: the game's words about the 3DS's controls */

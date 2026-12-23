@@ -2483,11 +2483,16 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
        target at the address of its 240x400 scene (already shown on the top screen) and copies the first 320 of 400 lines.
        Memory line y is image row h - 1 - y (fb_off): the lines are the image's last oh rows. Until 2026-11-02 the bottom
        screen came from guest memory at 1x: its HUD pieces (minimap, icons, counters) were blurry, texture packs too. */
-    Surf *src = NULL;
+   /* Or from whole tile rows into a target to its end (off: its memory lines before them): Luigi's Mansion draws its touch
+       screen into lines 80 to 399 of its 512x400 view target once the top screen's copy is out, and copies those; nothing
+       showed it on one screen until E. Gadd's calls (lm_call_inset), and it came from the CPU's copy at 1x before. */
+    Surf *src = NULL; uint32_t off = 0;
     for (int i = 0; i < nsurf; i++) {
         Surf *c = &surfs[i];
-        if (c->depth || c->addr != in || c->w != iw || c->fmt != target_fmt[ifmt] || !c->synced || c->h < oh || c->h > ih) continue;
-        if (!src || c->use_seq > src->use_seq) src = c;
+        if (c->depth || in < c->addr || c->w != iw || c->fmt != target_fmt[ifmt] || !c->synced) continue;
+        const uint32_t row = c->w * 8 * surf_bpp(c), d = in - c->addr, lines = d / row * 8;
+        if (d % row || c->h < lines + oh || (lines ? c->h != lines + ih : c->h > ih)) continue;
+        if (!src || c->use_seq > src->use_seq) { src = c; off = lines; }
     }
     {   /* PWR_FI_TRACE=1: frame interpolation's pictures, copied here or not (the first 200) */
         extern int g_fi_replaying; extern int fi_trace(int *count, int cap); static int n;
@@ -2519,17 +2524,17 @@ int pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_
         .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,   /* fully overwritten */
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = scans[k].im.img, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
     vkCmdPipelineBarrier(cb_scan, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);   /* after earlier reads of it (video.c) */
-    VkImageCopy ic = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { 0, (int32_t)((src->h - oh) * (uint32_t)cur_scale), 0 },
+    VkImageCopy ic = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffset = { 0, (int32_t)((src->h - off - oh) * (uint32_t)cur_scale), 0 },
                        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .extent = { W, H, 1 } };
     if (from == ow) vkCmdCopyImage(cb_scan, src->im.img, VK_IMAGE_LAYOUT_GENERAL, scans[k].im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
     else {
-        const int32_t y0 = (int32_t)((src->h - oh) * (uint32_t)cur_scale);
+        const int32_t y0 = (int32_t)((src->h - off - oh) * (uint32_t)cur_scale);
         VkImageBlit half = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .srcOffsets = { { 0, y0, 0 }, { (int32_t)(from * (uint32_t)cur_scale), y0 + (int32_t)H, 1 } },
                              .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { (int32_t)W, (int32_t)H, 1 } } };
         vkCmdBlitImage(cb_scan, src->im.img, VK_IMAGE_LAYOUT_GENERAL, scans[k].im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &half, VK_FILTER_LINEAR);
     }
     rb_pending[sc] = 0;
-    if (oh < ih && ow == 240 && oh == 320) {   /* the bottom screen: also filtered to 1x and read back (pica_vk_bottom_pixels) */
+    if ((oh < ih || off) && ow == 240 && oh == 320) {   /* the bottom screen: also filtered to 1x and read back (pica_vk_bottom_pixels) */
         int ok = rb_img.img != VK_NULL_HANDLE;
         if (!ok && !img_create(&rb_img, 240, 320, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
             to_general(cb_scan, rb_img.img, VK_IMAGE_ASPECT_COLOR_BIT); ok = 1;

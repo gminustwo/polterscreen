@@ -54,9 +54,11 @@ inline std::atomic<float> menu_backdrop{.5f};
 
 /// The buttons of what is shown, told beside it by the settings overlay (Overlay::DrawPrompt): which, and where (the view's
 /// pixels from its middle, 240 high, y down).
-enum Prompt : int { PromptNone, PromptCall, PromptMap, PromptZoomed, PromptList, PromptDialog };
+enum Prompt : int { PromptNone, PromptMap, PromptZoomed, PromptList, PromptDialog };
 inline std::atomic<int> prompt{PromptNone};
 inline std::atomic<float> prompt_x{0.f}, prompt_y{0.f};
+/// A call answered: E. Gadd on the Game Boy Horror's screen, shown in the map's corner (ui.cpp's lm_call_inset)
+inline std::atomic<bool> call_up{false};
 
 // ---- the picture ----
 inline std::atomic<bool> hdr{false};
