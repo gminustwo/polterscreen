@@ -150,6 +150,7 @@ struct State {
                                  // with Cm_Pose_B under it)
     bool pause = false;          // the pause menu (Cm_Pose_T, its options' page too, with Cm_Pose_B under it)
     bool picture = false;        // the gallery's portrait looked at (Lb_GalleryPicture_B)
+    bool save = false;           // the save screen (Cm_Save_T, with Cm_FileSelect_B under it)
     float pause_bottom = 0.f;    // ...the bottom of its menu's box (its pixels, y up from the screen's middle)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
@@ -388,6 +389,28 @@ float PauseGap(float s) { return (WideWidth() - PauseW * s - MoveDescW * PauseDe
 float PauseLeft() { const float s = PauseScale(); return -WideWidth() / 2.f + PauseGap(s) + PauseW * s / 2.f; }
 float PauseRight() { const float s = PauseScale(); return WideWidth() / 2.f - PauseGap(s) - MoveDescW * PauseDescScale(s) / 2.f; }
 
+// ---- the save screen on a wide view: side by side too ----
+// As the pause menu (2026-12-22, the user: "change this configuration to be like our others"): the top screen's part (the
+// photo and "Save" / "Never mind", or "Saving..." and its spinner) on the left, the file's data (the touch screen's) on the
+// right, at one scale where the width decides, "B Back" and "A Confirm" under them higher and larger (their plates: Parts).
+// Narrower views (16:10, 4:3) keep the stack. (PWR_LM_SAVE_STACKED=1: stacked, as before)
+constexpr float SaveW = 286.f, SaveTop = 104.f, SaveBottom = -87.f;   // the top screen's part as it shows (its pixels, y
+                                // up): the photo's top to the menu's box (334 by 126, its frame 24 clear a side; "Saving..."'s
+                                // spinner, in the menu's place, goes 9 lower)
+constexpr float FileW = 284.f, FileTop = 118.f, FileBottom = -80.f;   // the file's data (N_Info_03's pixels): "File 1" to
+                                                                      // its box's foot
+float SaveScale() {   // the top part's scale side by side, 0: stacked
+    static const bool stacked = [] { const char* e = std::getenv("PWR_LM_SAVE_STACKED"); return e && *e == '1'; }();
+    if (stacked || lm_view_aspect() < 1.76f) return 0.f;
+    return std::min({(WideWidth() - 3.f * MoveMargin) / (SaveW + FileW), (PauseRoomTop - MoveBottom()) / (SaveTop - SaveBottom), .85f});
+}
+float FileScale(float s) {   // the file's data: the width the top part leaves, as tall as the room allows
+    return std::min({(WideWidth() - 3.f * MoveMargin - SaveW * s) / FileW, (PauseRoomTop - MoveBottom()) / (FileTop - FileBottom), 1.f});
+}
+float SaveGap(float s) { return (WideWidth() - SaveW * s - FileW * FileScale(s)) / 3.f; }
+float SaveLeft() { const float s = SaveScale(); return -WideWidth() / 2.f + SaveGap(s) + SaveW * s / 2.f; }
+float SaveRight() { const float s = SaveScale(); return WideWidth() / 2.f - SaveGap(s) - FileW * FileScale(s) / 2.f; }
+
 // The touch screen's description box to (x, y) in the view at scale d, and the options' picture and text in it with it.
 // The buttons higher and larger, as the movement style's.
 void SideBySideLower(uint32_t view, float x, float y, float d, float box_h) {
@@ -439,6 +462,31 @@ void Arrange(uint32_t view, std::string_view name) {
                     Set(p + X, Rf(p + X) + PauseLeft() / s);
                     Set(p + Y, Rf(p + Y) + PauseMidY() / s - (PauseTop + PauseBlockBottom()) / 2.f);
                 }
+    }
+    if (name == "Cm_Save_T" && st.save) {   // (its root scaled by SaveScale: ViewHook)
+        if (const float s = SaveScale(); s > 0.f)
+            for (const char* n : {"I_Photo_00", "N_Info_00", "N_SaveMenu_00", "P_Slover_00", "P_Feed_00"})   // the left part
+                if (const uint32_t p = Find(view, n)) {
+                    Set(p + X, Rf(p + X) + SaveLeft() / s);
+                    Set(p + Y, Rf(p + Y) + PauseMidY() / s - (SaveTop + SaveBottom) / 2.f);
+                }
+    }
+    if (name == "Cm_FileSelect_B" && st.save && !st.bright) {   // (after Parts: the stack's place and size)
+        if (const float s = SaveScale(); s > 0.f) {
+            const float d = FileScale(s);
+            if (const uint32_t p = Find(view, "N_Info_03"); p && Rf(p + ScaleX) > 0.f) {   // the file's data: the right part
+                const float was = Rf(p + ScaleX);
+                Set(p + X, SaveRight());
+                Set(p + Y, PauseMidY() - (FileTop + FileBottom) / 2.f * d);
+                Scale(p, d / was, d / was);
+            }
+            const uint32_t b = Find(view, "N_ButtonOp_00"), q = Find(view, "P_ButtonReturn_00");
+            if (b && q && Rf(b + ScaleX) > 0.f) {   // the buttons where the pause menu's are
+                const float was = Rf(b + ScaleX);
+                Set(b + Y, MoveButtonsY - Rf(q + Y) * MoveButtonsScale);
+                Scale(b, MoveButtonsScale / was, MoveButtonsScale / was);
+            }
+        }
     }
     const bool pause = st.pause && !st.bright;
     if (name == "Cm_Pose_B" && (st.move_style || pause)) {
@@ -567,6 +615,7 @@ void ViewHook(CPU* c) {
         if (!listed && Paired(view)) { scale = .54f; up = 54.f; }
         if (name == "Tr_Traning_T" && st.move_style) if (const float s = MoveScale(); s > 0.f) { scale = s; up = 0.f; }   // (side by side: Arrange)
         if (name == "Cm_Pose_T" && st.pause && !st.bright) if (const float s = PauseScale(); s > 0.f) { scale = s; up = 0.f; }
+        if (name == "Cm_Save_T" && st.save) if (const float s = SaveScale(); s > 0.f) { scale = s; up = 0.f; }
         if (scale != 1.f || std::fabs(k - 1.f) > 1e-4f) {
             int left = 2000;
             FullWidth(root, 1.f / (k * scale), 1.f / scale, up / scale, 400.f, left);
@@ -661,6 +710,7 @@ void Look() {   // the screens that are up
                 if (name == "Cm_GBHPhone_B") { s.phone = true; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
                 if (name == "Lb_GalleryPicture_B") s.picture = true;
+                if (name == "Cm_Save_T") s.save = true;
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
                    stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
                    menu it has the same problem") */
