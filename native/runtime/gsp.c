@@ -812,6 +812,8 @@ static void gx_exec(const uint32_t *w_in, uint8_t *snap, int irqs[2]) {
             if (!known && ns < 32) { seen[ns][0] = w[1]; seen[ns][1] = w[2]; ns++;
                 fprintf(stderr, "gx: TextureCopy %08x -> %08x size %x in %08x out %08x flags %08x\n", w[1], w[2], w[3], w[4], w[5], w[6]); }
         }
+        /* into part of a copy already held on the GPU there: made in its image, the guest bytes left for when needed */
+        if (pica_vk_texture_copy_into(w[1], w[2], w[3], w[4], w[5])) { pica_vk_scanout_invalidate(w[2], w[2] + w[3]); irq = GSP_IRQ_PPF; break; }
         {   /* the bytes written, gaps included: GPU-only textures wholly there need no bytes any more (this copy replaces
                them), anything else on its way there lands first */
             uint32_t ow = (w[5] & 0xffff) * 16, og = (w[5] >> 16) * 16, ospan = ow ? w[3] + (w[3] / ow + 1) * og : w[3];
