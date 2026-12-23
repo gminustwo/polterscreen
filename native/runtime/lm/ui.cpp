@@ -778,10 +778,6 @@ void CollectHook(CPU* c) {
     }
     phone_up.store(st.phone, std::memory_order_relaxed);
     P::call_up.store(st.call && !st.open, std::memory_order_relaxed);
-    if (st.opened >= 1.f) {
-        P::prompt_x.store(-160.f * P::panel_scale.load() - 4.f); P::prompt_y.store(0.f);
-        P::prompt.store(dialog_up.load() ? P::PromptDialog : g_mem[st.gbh_body + GbhPage] == 0 ? (zoomed.load() ? P::PromptZoomed : P::PromptMap) : P::PromptList);
-    } else P::prompt.store(P::PromptNone);
     gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
     in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
     {   /* the world beside the gallery's portrait panel (see PictureSide), eased in and out over about a fifth of a second */
