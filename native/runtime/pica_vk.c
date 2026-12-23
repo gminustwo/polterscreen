@@ -22,7 +22,8 @@
  *     its image stays authoritative until the guest bytes change;
  *   - textures are decoded to RGBA8 on the CPU and cached by (address, size, format), re-checked by hash once per
  *     command list. A texture whose bytes change after it was used in the current batch gets a new image.
- * Fog (mode 5) and stencil (D24S8) as in pica_sw.c. Not yet: gas, procedural textures, cube/shadow/projected textures, logic ops. */
+ * Fog (mode 5) and stencil (D24S8) as in pica_sw.c. Shadow maps (2D) as the hardware's (pica.frag shadow_sample; their intensity only as the
+ * smaller of two). Not yet: gas, procedural textures, cube and shadow-cube textures, logic ops. */
 #include "pica_int.h"
 #include "runtime.h"
 #include "lm/lm.h"
@@ -2686,6 +2687,9 @@ static void draw_ds(DsState *s) {
     s->sfn = cmp[sf >> 4 & 7]; s->sref = (uint8_t)(sf >> 16); s->scmask = (uint8_t)(sf >> 24); s->swmask = (R(0x115) & 3) ? (uint8_t)(sf >> 8) : 0;
     s->sop[0] = (VkStencilOp)(so & 7); s->sop[1] = (VkStencilOp)(so >> 4 & 7); s->sop[2] = (VkStencilOp)(so >> 8 & 7);
 }
+/* The 3DS's shadow maps (pica.frag shadow_sample): drawn in the shadow mode and read with unit 0's shadow type.
+   PWR_VK_SHADOW_OLD=1: as before (A/B), drawn as color and read as a picture */
+static int shadow_old(void) { static int on = -1; if (on < 0) on = getenv("PWR_VK_SHADOW_OLD") != NULL; return on; }
 static void draw_pkey(PKey *k, VkShaderModule vsm, int gpu) {
     /* the pipeline key of the draw about to be made (its targets bound: ensure_pass) */
     uint32_t om = R(0x107), bl = R(0x101);
@@ -2693,6 +2697,9 @@ static void draw_pkey(PKey *k, VkShaderModule vsm, int gpu) {
     memset(k, 0, sizeof *k);
     k->vs = (uint64_t)(uintptr_t)vsm; k->blend = (R(0x100) >> 8) & 1 ? bl : 0; k->blend_on = (uint8_t)((R(0x100) >> 8) & 1);
     k->cmask = (uint8_t)(color_on ? pica_logic_cmask((om >> 8) & 15, NULL) : 0); k->has_depth = (uint8_t)(cur_d != NULL); k->gpu_vs = (uint8_t)gpu;
+    /* the shadow mode (pica.frag): its depth replaces the map's red, green and blue, its intensity the smaller of it and
+       the map's (the game's blending is the hardware's ordinary one, which the shadow mode does not use) */
+    if ((R(0x100) & 3) == 3 && !shadow_old()) { k->blend_on = 1; k->blend = 0x11010300u; }   /* RGB: ONE, ZERO, add; alpha: min */
     /* the game's usual depth mapping (Z-buffer, scale -1, offset 0) is exactly the rasterizer's depth: no gl_FragDepth write */
     k->nd = (uint8_t)((R(0x06D) & 1) && (R(0x04D) & 0xffffff) == 0xBF0000 && (R(0x04E) & 0x7fffff) == 0);
     if (vk_dbg == DBG_NOFRAGDEPTH) k->nd = 1;
@@ -2834,6 +2841,11 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
         }
         {   /* per-draw uniforms: raw registers 0x040-0x1DF + decoded light parameters */
             memcpy(fsu, &pica_regs[0x040], 104 * 16);
+            if (shadow_old()) {   /* (A/B: pica.frag's shadow paths not taken) */
+                uint32_t *fr = (uint32_t *)fsu;
+                if (((fr[0x083 - 0x040] >> 28) & 7) == 2) fr[0x083 - 0x040] &= ~(7u << 28);
+                fr[0x100 - 0x040] &= ~3u;
+            }
             float *lf = (float *)(fsu + 104 * 16);
             for (int l = 0; l < 8; l++) {
                 int b = 0x140 + 0x10 * l;

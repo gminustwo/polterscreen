@@ -85,6 +85,32 @@ vec4 sample_unit(int unit, vec2 uv) {
     return unit == 0 ? texture(tex0, uv) : unit == 1 ? texture(tex1, uv) : texture(tex2, uv);
 }
 
+// ---- shadows ----
+// The 3DS's shadow maps (as Azahar's generator): a draw in the shadow mode (0x100 bits 0-1 = 3) stores in its RGBA8 target
+// its depth (24 bits, in red, green and blue: red the top byte, as the hardware's (depth << 8) | intensity in the guest
+// bytes) and keeps the intensity (alpha) of the map's clear; unit 0's shadow type (0x083 bits 28-30 = 2) compares a
+// depth with the map's: 0 where something nearer the light is stored, else the stored intensity, four texels mixed.
+// Luigi's Mansion's rooms cast their shadows so (two 256x256 maps, cleared to 0xFFFFFFFF each frame); drawn as plain
+// color and read as a plain picture, the shadows came out as bands, seams and pale holes (2026-12-22, the user:
+// "there's weird shadows/artifacts/something. stitching effects")
+float shadow_texel(ivec2 i, ivec2 size, uint z) {
+    if (i.x < 0 || i.y < 0 || i.x >= size.x || i.y >= size.y) return 1.0;   // (outside the map: lit)
+    uvec4 b = uvec4(texelFetch(tex0, i, 0) * 255.0 + 0.5);
+    uint d = (b.r << 16) | (b.g << 8) | b.b;
+    return d <= z ? 0.0 : float(b.a) / 255.0;
+}
+vec4 shadow_sample(vec2 uv, float w) {
+    uint par = R(0x08Bu);   // bit 0: orthographic; bits 1-23: the bias (half of it)
+    if ((par & 1u) == 0u && w != 0.0) uv /= w;
+    uint z = uint(max(0, int(min(abs(w), 1.0) * 16777215.0) - int(((par >> 1) & 0x7FFFFFu) << 1)));
+    ivec2 size = textureSize(tex0, 0);
+    vec2 c = vec2(size) * uv - 0.5, c0 = floor(c), f = c - c0;
+    ivec2 i = ivec2(c0);
+    float s = mix(mix(shadow_texel(i, size, z), shadow_texel(i + ivec2(1, 0), size, z), f.x),
+                  mix(shadow_texel(i + ivec2(0, 1), size, z), shadow_texel(i + ivec2(1, 1), size, z), f.x), f.y);
+    return vec4(s);
+}
+
 // ---- lighting ----
 float lut_lookup(uint l, uint idx, float d) {
     uint e = LUT(l * 256u + (idx & 255u));
@@ -313,8 +339,12 @@ void main() {
     // (2026-12-10, the user's clip at 3 and 8 s; Azahar's shows the wall smeared smoothly)
     if ((tex_en & 1u) != 0u) {
         vec2 uv0 = v_uv01.xy;
-        if (((R(0x083u) >> 28) & 7u) == 3u && v_uv2tw.z != 0.0) uv0 /= v_uv2tw.z;
-        tex[0] = sample_unit(0, uv0);
+        uint type0 = (R(0x083u) >> 28) & 7u;
+        if (type0 == 2u) tex[0] = shadow_sample(uv0, v_uv2tw.z);   // (a shadow map: see shadow_sample)
+        else {
+            if (type0 == 3u && v_uv2tw.z != 0.0) uv0 /= v_uv2tw.z;
+            tex[0] = sample_unit(0, uv0);
+        }
     }
     if ((tex_en & 2u) != 0u) tex[1] = sample_unit(1, v_uv01.zw);
     if ((tex_en & 4u) != 0u) tex[2] = sample_unit(2, ((tex_en >> 13) & 1u) != 0u ? v_uv01.zw : v_uv2tw.xy);
@@ -384,6 +414,14 @@ void main() {
         prev.rgb = f * prev.rgb + (1.0 - f) * rgba8(R(0x0E1u)).rgb;
     }
     o_col = prev;
+    if ((R(0x100u) & 3u) == 3u) {
+        // the shadow mode: the depth in red, green and blue; the intensity (the combiner's green) in alpha, which
+        // pica_vk.c blends as the smaller of it and the map's. Depth 0 keeps the map's: the hardware's shadows with
+        // intensity 0 store only the nearest depth (the game's depth test keeps it here). (With another intensity the
+        // hardware lowers the map's intensity and keeps its depth: here the depth is stored too.)
+        uint d = uint(fd * 16777215.0), s = uint(prev.g * 255.0 + 0.5);
+        o_col = vec4(float(d >> 16), float((d >> 8) & 255u), float(d & 255u), s == 0u ? 255.0 : float(s)) / 255.0;
+    }
 #ifndef NO_FRAG_DEPTH
     gl_FragDepth = fd;   // NO_FRAG_DEPTH build (pica_vk.c, Z-buffer with scale -1 and offset 0): the rasterizer's depth already is fd,
 #endif                   // and not writing it lets the GPU test depth before running this shader
