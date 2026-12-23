@@ -54,6 +54,9 @@ inline std::atomic<float> menu_backdrop{.5f};
 
 /// A call answered: E. Gadd on the Game Boy Horror's screen, shown in the map's corner (ui.cpp's lm_call_inset)
 inline std::atomic<bool> call_up{false};
+/// The map in the corner as the view shows it, for the black line around it (overlay.cpp): its panel in the view's pixels (240
+/// high) from its middle, y down, and its opacity (0: not shown)
+inline std::atomic<float> map_frame_x{0.f}, map_frame_y{0.f}, map_frame_w{0.f}, map_frame_h{0.f}, map_frame_alpha{0.f};
 
 // ---- the picture ----
 inline std::atomic<bool> hdr{false};

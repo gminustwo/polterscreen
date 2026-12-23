@@ -1904,7 +1904,6 @@ static void pad_motion(void) {
         motion_pad_gyro(v); had = 1;
         if (SDL_GameControllerIsSensorEnabled(gc, SDL_SENSOR_ACCEL) && !SDL_GameControllerGetSensorData(gc, SDL_SENSOR_ACCEL, v, 3)) motion_pad_accel(v);
     } else if (had) { had = 0; motion_pad_gone(); }
-    lm_input_pad_gyro(had && lm_gyro_scale() > 0.f);
 }
 static void pad_axes(void) {
     int x, y, rx, ry;

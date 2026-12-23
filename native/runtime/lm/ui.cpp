@@ -162,6 +162,8 @@ std::atomic<int> gbh_page{-1};     // the Game Boy Horror's page: 0 the map, 1 t
 // the touch-screen views drawn this frame, where (for the mouse): the last one's place
 struct Panel { float x, y, scale; bool on; };
 Panel panel_now{}, panel_shown{};
+// the map in the corner drawn this frame: its panel, as the view shows it (P::map_frame)
+struct MapFrame { float x, y, w, h, alpha; } map_now{};
 
 // ---- the menus that used both screens, as one picture ----
 // The top screen's part smaller and moved up, the touch screen's panel (a file's data, what a menu's entry does) and its two button
@@ -289,6 +291,35 @@ PlaceOf Place(uint32_t view, std::string_view name) {
     const float x = (wide / 2 - margin - MapW * size / 2) * (corner == P::MapTopRight ? 1.f : -1.f);
     const float y = (120.f - margin - MapH * size / 2) * (corner == P::MapBottomLeft ? 1.f : -1.f);
     return {true, x - MapX * size, y - MapY * size, size, P::map_opacity.load(std::memory_order_relaxed) * st.hud_shown, true};
+}
+
+/* The map's own panel where the view shows it, for the black line around it (overlay.cpp): the floor's green under the map (157
+   or 187 wide: the floor's), as far as the part it is clipped to; dst in the view's pixels (240 high) from its middle, y down
+   (2026-12-23, the user: "can you had a black line border around it so it's not just sitting in space?") */
+// (the picture under a pane, a few deep, as high as it: its top left in the pane's place, y up)
+bool Green(uint32_t pane, float high, float ox, float oy, int depth, float out[4]) {
+    const uint32_t n = std::min<uint32_t>(rd32(pane + Children), 40), list = rd32(pane + ChildList);
+    for (uint32_t i = 0; i < n && Mapped(list); i++) {
+        const uint32_t q = rd32(list + 4 * i);
+        if (!Mapped(q)) continue;
+        const float x = ox + Rf(q + X), y = oy + Rf(q + Y), w = Rf(q + Width), h = Rf(q + Height);
+        if (rd32(q) == PictureMethods && std::fabs(h - high) < 8.f) {   // (its anchor: 0 its left, top; 1 its middle; 2 its right, bottom)
+            out[0] = x - w * g_mem[q + AnchorX] / 2.f; out[1] = y + h * g_mem[q + AnchorY] / 2.f; out[2] = w; out[3] = h;
+            return true;
+        }
+        if (depth > 0 && Green(q, high, x, y, depth - 1, out)) return true;
+    }
+    return false;
+}
+void MapPanel(uint32_t view, const PlaceOf& at) {
+    const uint32_t clip = Find(view, "N_MapScissoring_00");
+    if (!clip) return;
+    float l = -Rf(clip + Width) / 2.f, r = -l, t = Rf(clip + Height) / 2.f, b = -t;   // (y up, around its place)
+    if (float g[4]; Green(clip, t - b, 0.f, 0.f, 2, g)) { l = std::max(l, g[0]); r = std::min(r, g[0] + g[2]); t = std::min(t, g[1]); b = std::max(b, g[1] - g[3]); }
+    if (r <= l || t <= b) return;
+    float ox = 0.f, oy = 0.f;
+    for (uint32_t q = clip; Mapped(q) && q != view + Root; q = rd32(q + Parent)) { ox += Rf(q + X); oy += Rf(q + Y); }
+    map_now = {at.x + (ox + l) * at.scale, at.y - (oy + t) * at.scale, (r - l) * at.scale, (t - b) * at.scale, at.alpha};
 }
 
 // The panes of the HUD's corners, moved out to the view's edges (or the middle 16:9's) and sized by the player's HUD size.
@@ -649,6 +680,10 @@ void ViewHook(CPU* c) {
             Set(root + Y, Rf(root + Y) - up);
         }
         if (name == "Cm_Search_T") SearchMask(view);
+        /* the hint at the view's bottom left while the Poltergust aims (the game's 3DS turned, the port's right stick) went
+           (2026-12-23, the user: "when you use the vacuum the little R stick appears in the bottom left. Remove that icon
+           altogether. its not needed") */
+        if (name == "Cm_SystemHUD" || name == "Cm_Search_T") Hide(Find(view, "P_Gyro_00"));
         { int left = 4000; Texts(root, 1.f, 1.f, left); }
         Dirty(root);
         inside = true; Run(c); inside = false;
@@ -666,6 +701,7 @@ void ViewHook(CPU* c) {
     Fade(root, at.alpha);
     Arrange(view, name);
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
+    if (at.map) MapPanel(view, at);
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
     if (!at.map && IsGbh(name)) {   // (its lines run on past the touch screen's edges)
         if (!(rd16(root + Flags) & FlagClip)) { Keep(root + Flags); wr16(root + Flags, rd16(root + Flags) | FlagClip); }
@@ -787,8 +823,9 @@ void CollectHook(CPU* c) {
         if (std::fabs(want - shift) < .002f) shift = want;
         g_pica_world_shift = shift;
     }
-    if (!lm_single()) return;
+    if (!lm_single()) { P::map_frame_alpha.store(0.f, std::memory_order_relaxed); return; }
     panel_now.on = false;
+    map_now = {};
     inside = true;
     Run(c);
     inside = false;
@@ -798,6 +835,9 @@ void CollectHook(CPU* c) {
         targets_now.clear();
     }
     panel_shown = panel_now;
+    P::map_frame_x.store(map_now.x, std::memory_order_relaxed); P::map_frame_y.store(map_now.y, std::memory_order_relaxed);
+    P::map_frame_w.store(map_now.w, std::memory_order_relaxed); P::map_frame_h.store(map_now.h, std::memory_order_relaxed);
+    P::map_frame_alpha.store(map_now.alpha, std::memory_order_relaxed);
     panel_up.store(panel_shown.on, std::memory_order_relaxed);
     Return(c);
 }

@@ -150,8 +150,8 @@ extern "C" const char* lm_pad_label(int button) { return Label(button); }
 namespace {
 
 struct Sheet { uint32_t w, h; int fmt; uint64_t hash; };
-constexpr Sheet kSheets[] = {{128, 64, 13, 0x3A4FC028FCCEBC0Aull}, {32, 32, 13, 0xB8CAA3234E5188F8ull}, {64, 64, 13, 0xDDC570D1D262823Eull}};
-constexpr int TextSheet = 1, FloatingX = 2, AimHint = 3;
+constexpr Sheet kSheets[] = {{128, 64, 13, 0x3A4FC028FCCEBC0Aull}, {32, 32, 13, 0xB8CAA3234E5188F8ull}};
+constexpr int TextSheet = 1, FloatingX = 2;
 
 struct Canvas {   // one cell: u = pixels a unit of the game's picture; (0, 0) its top left
     uint8_t* rgba; uint32_t w, h; float u, x0, y0;
@@ -324,55 +324,9 @@ void DrawFloatingX(uint8_t* rgba, uint32_t w, uint32_t h) {
     float t; const auto l = Text(m.text, cx, cy, wide ? 21.f : 11.f, wide ? 10.f : 14.f, &t); Lines(c, 32, 32, l, std::min(t, 1.4f), kText.ink);
 }
 
-std::atomic<bool> pad_gyro{false};
-// the hint shown while the Poltergust aims (the game's: a 3DS tilted, with four arrows): what aims here, with the same arrows,
-// as far out as the game's (their tips 28 of the 64 from the middle: further, the game's place for it at the view's bottom left
-// put the lower arrow's tip past the view's edge, 2026-12-21)
-void DrawAimHint(uint8_t* rgba, uint32_t w, uint32_t h) {
-    std::memset(rgba, 0, std::size_t{w} * h * 4);
-    const Canvas c{rgba, w, h, static_cast<float>(w) / 64.f, 0.f, 0.f};
-    const float white[4] = {.97f, .97f, .97f, 1}, black[4] = {.05f, .05f, .07f, 1}, gray[4] = {.45f, .45f, .5f, 1};
-    const auto solid = [](const float* v) { return [v](float, float, float* o) { std::copy(v, v + 4, o); }; };
-    for (int i = 0; i < 4; i++) {   // the arrows
-        const float dx = i == 0 ? 0.f : i == 1 ? 1.f : i == 2 ? 0.f : -1.f, dy = i == 0 ? -1.f : i == 1 ? 0.f : i == 2 ? 1.f : 0.f;
-        const float tx = 32 + dx * 26.5f, ty = 32 + dy * 26.5f;   // (the tip, its outline 1.4 beyond)
-        const auto arrow = [=](float x, float y) {   // (a triangle pointing out)
-            const float along = (tx - x) * dx + (ty - y) * dy, across = std::fabs((x - tx) * dy + (y - ty) * dx);
-            return std::max({-along, along - 5.f, (across - along) * .7071f});
-        };
-        c.Fill(64, 64, [&](float x, float y) { return arrow(x, y) - 1.4f; }, solid(black));
-        c.Fill(64, 64, arrow, solid(white));
-    }
-    const u32 dev = G::device.load(std::memory_order_relaxed);
-    if (dev == G::Keyboard) {   // a mouse
-        c.Fill(64, 64, [](float x, float y) { return Box(x, y, 32, 32, 12.f, 17.f, 11.5f); }, solid(black));
-        c.Fill(64, 64, [](float x, float y) { return Box(x, y, 32, 32, 10.2f, 15.2f, 9.8f); }, solid(white));
-        Lines(c, 64, 64, {{32, 17, 32, 29}, {22.5f, 29.5f, 41.5f, 29.5f}}, .8f, black);
-        c.Fill(64, 64, [](float x, float y) { return Box(x, y, 32, 24, 1.9f, 3.6f, 1.9f); }, solid(gray));
-    } else if (pad_gyro.load(std::memory_order_relaxed)) {   // the controller, turned
-        const auto body = [](float x, float y) {
-            const float b = Box(x, y, 32, 28.5f, 17.f, 8.5f, 7.f);
-            const float l = Segment(x, y, 19.5f, 30.f, 17.f, 40.f) - 5.f, r = Segment(x, y, 44.5f, 30.f, 47.f, 40.f) - 5.f;
-            return std::min({b, l, r});
-        };
-        c.Fill(64, 64, [&](float x, float y) { return body(x, y) - 1.8f; }, solid(black));
-        c.Fill(64, 64, body, solid(white));
-        for (const float x0 : {25.5f, 38.5f}) c.Fill(64, 64, [=](float x, float y) { return std::hypot(x - x0, y - 33.f) - 3.4f; }, solid(gray));
-        Lines(c, 64, 64, {{17.5f, 27, 23.5f, 27}, {20.5f, 24, 20.5f, 30}}, 1.1f, gray);
-        for (const auto& p : {std::pair{43.5f, 24.f}, std::pair{43.5f, 30.f}, std::pair{40.5f, 27.f}, std::pair{46.5f, 27.f}})
-            c.Fill(64, 64, [=](float x, float y) { return std::hypot(x - p.first, y - p.second) - 1.4f; }, solid(gray));
-    } else {   // the right stick
-        c.Fill(64, 64, [](float x, float y) { return std::hypot(x - 32.f, y - 32.f) - 17.f; }, solid(black));
-        c.Fill(64, 64, [](float x, float y) { return std::hypot(x - 32.f, y - 32.f) - 15.2f; }, solid(gray));
-        c.Fill(64, 64, [](float x, float y) { return std::hypot(x - 32.f, y - 32.f) - 11.5f; }, solid(white));
-        float t; const auto l = Text("R", 32.f, 32.f, 9.f, 12.f, &t); Lines(c, 64, 64, l, 1.2f, black);
-    }
-}
-
 }  // namespace
 
-// video.c: whether the controller in use aims by being turned (its gyro, the setting on)
-extern "C" void lm_input_pad_gyro(int on) { if (pad_gyro.exchange(on != 0) != (on != 0)) version.fetch_add(1); }
+// (the hint while the Poltergust aims went with its place in the HUD, ui.cpp: 2026-12-23)
 
 extern "C" int lm_glyph_sheet(const uint8_t* level0, uint32_t w, uint32_t h, int fmt) {
     for (std::size_t i = 0; i < std::size(kSheets); i++) {
@@ -383,7 +337,7 @@ extern "C" int lm_glyph_sheet(const uint8_t* level0, uint32_t w, uint32_t h, int
 }
 extern "C" void lm_glyph_patch(int sheet, uint8_t* rgba, uint32_t w, uint32_t h) {
     if (sheet < 1 || sheet > static_cast<int>(std::size(kSheets)) || w < kSheets[sheet - 1].w * 2) return;   // (the game's own size: its own pictures, until the large one is up)
-    if (sheet == TextSheet) DrawTextSheet(rgba, w, h); else if (sheet == FloatingX) DrawFloatingX(rgba, w, h); else DrawAimHint(rgba, w, h);
+    if (sheet == TextSheet) DrawTextSheet(rgba, w, h); else DrawFloatingX(rgba, w, h);
 }
 // pica_vk.c, pica_gl.c: a sheet no texture pack replaces is replaced by its own picture, 8 times the game's size (textures.cpp's keys)
 constexpr uint64_t GlyphKey = 0x504F4C5445520000ull;

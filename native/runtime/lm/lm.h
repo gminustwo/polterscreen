@@ -105,7 +105,6 @@ int  lm_input_keyboard_active(void);   /* ...from the keyboard or the mouse */
 int  lm_input_pad_active(void);    /* the last input came from a gamepad */
 void lm_input_device(int pad, int sdl_type);   /* video.c: the input just used (0 = keyboard/mouse) */
 void lm_input_bindings_changed(void);
-void lm_input_pad_gyro(int on);    /* the controller in use aims by its gyro */
 int  lm_settings_choose(void);     /* the SDL button that chooses in the port's settings menu (a Nintendo pad's right one), and goes back */
 int  lm_settings_back(void);
 int  lm_glyph_sheet(const uint8_t *level0, uint32_t w, uint32_t h, int fmt);   /* pica_vk.c: a texture of the game's with a button's picture (1 on), or 0 */
