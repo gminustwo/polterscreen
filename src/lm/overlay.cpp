@@ -247,6 +247,46 @@ bool OnOff(const char* label, bool* value) {
     return pressed;
 }
 
+#ifdef LM_NATIVE
+extern "C" void dsp_levels(float peak[2], float rms[2]);   // runtime/dsp.c: the sound going out since the last look
+/// Under the Volume slider, while the game runs: what its sound is doing now (2026-12-22, the user: "add a volume meter in the
+/// menu"). The left and right channels as heard (after the volume), each a bar to its loudness (RMS: up at once, down at 1.5
+/// of the scale a second) with a mark at its loudest of the last 1.5 s, from -48 dB at the left to 0 at the right: the
+/// theme's accent, its yellow from -6 dB. It sits under the slider, as wide as it.
+void VolumeMeter() {
+    static float level[2], hold[2], held[2];
+    float peak[2], rms[2];
+    dsp_levels(peak, rms);
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.f, .1f);
+    const auto scale = [](float v) { return v > 1e-5f ? std::clamp(1.f + 20.f * std::log10(v) / 48.f, 0.f, 1.f) : 0.f; };
+    for (int c = 0; c < 2; c++) {
+        const float r = scale(rms[c]), p = scale(peak[c]);
+        level[c] = r >= level[c] ? r : std::max(r, level[c] - dt * 1.5f);
+        if (p >= hold[c]) { hold[c] = p; held[c] = 1.5f; }
+        else if ((held[c] -= dt) <= 0.f) hold[c] = std::max(p, hold[c] - dt * .8f);
+    }
+    const float x0 = ImGui::GetItemRectMin().x, x1 = ImGui::GetItemRectMax().x;
+    const float bar = std::max(4.f, ImGui::GetFontSize() * .28f), gap = bar * .6f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float y0 = at.y - ImGui::GetStyle().ItemSpacing.y * .4f;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec4 accent{0.69f, .61f, .96f, .9f}, yellow{1.f, .85f, .36f, 1.f};
+    const float loud = 1.f - 6.f / 48.f;   // (-6 dB)
+    for (int c = 0; c < 2; c++) {
+        const float y = y0 + c * (bar + gap), w = x1 - x0;
+        draw->AddRectFilled({x0, y}, {x1, y + bar}, ImGui::GetColorU32(ImGuiCol_FrameBg), bar * .5f);
+        const float fill = level[c] * w, split = loud * w;
+        if (fill > 0.f) draw->AddRectFilled({x0, y}, {x0 + std::min(fill, split), y + bar}, ImGui::GetColorU32(accent), bar * .5f);
+        if (fill > split) draw->AddRectFilled({x0 + split, y}, {x0 + fill, y + bar}, ImGui::GetColorU32(yellow), bar * .5f);
+        if (hold[c] > 0.f) {
+            const float hx = x0 + hold[c] * w;
+            draw->AddRectFilled({hx - 1.5f, y}, {hx + 1.5f, y + bar}, ImGui::GetColorU32(hold[c] >= loud ? yellow : ImVec4{.96f, .95f, 1.f, .9f}));
+        }
+    }
+    ImGui::Dummy({0.f, 2.f * bar + gap - ImGui::GetStyle().ItemSpacing.y * .4f});
+}
+#endif
+
 /// A heading inside a page: its title in small spaced capitals, a rule running on to the right edge.
 void Section(const char* title) {
     const float px = ImGui::GetFontSize() * .72f, tracking = px * .18f, h = ImGui::GetFontSize() * 1.6f;
@@ -1656,6 +1696,9 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             row("Volume");
             emulator_changed |= ImGui::SliderInt("##volume", &e.volume, 0, 100, "%d%%");
+#ifdef LM_NATIVE
+            if (!l.active) VolumeMeter();   // (the game's sound, while it runs)
+#endif
 #if defined(LM_NATIVE) && !defined(__ANDROID__)
             // polterscreen: Discord Rich Presence (runtime/lm/discord.cpp), on and off at once; only in a build with a Discord
             // application (none yet: the row did nothing)
