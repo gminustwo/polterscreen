@@ -205,6 +205,11 @@ constexpr Part Parts[] = {
     {"Cm_Pose_B", "P_ButtonReturn_00", 83 * .38f, -7, .62f}, {"Cm_Pose_B", "P_ButtonDecade_00", -83 * .38f, -7, .62f},
     {"Lb_Labo_B", "P_LaboBG_00", 0, 0, 0}, {"Lb_Labo_B", "W_frame_00", 0, 0, 0}, {"Lb_Labo_B", "W_BodyFrame_00", 0, 0, 0},
     {"Lb_Labo_B", "W_AddEff_00", 0, 0, 0}, {"Lb_Labo_B", "I_Add_00", 0, 0, 0}, {"Lb_Labo_B", "N_ButtonOp_00", 0, -6, .62f},
+    // the lab's menu: "B To Title Screen" and "A Confirm" without their wooden plates (2026-12-22, the user: "fix the Confirm
+    // and to the title screen text on the bottom"; higher and larger: Arrange)
+    {"Lb_Labo_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_Labo_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
+    {"Lb_Labo_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_Labo_B", "W_Button_00", 0, 0, 0, "P_ButtonDecade_00"},
+    {"Lb_Labo_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonDecade_00"}, {"Lb_Labo_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonDecade_00"},
     // the gallery's achievement list: "B Back" and "A Confirm" without their wooden plates (the user: "again get rid of the
     // background from the cancel and confirm buttons"), nor the touch screen's background under them (as the lab menu's)
     {"Lb_GalleryAchievement_B", "P_LaboBG_00", 0, 0, 0}, {"Lb_GalleryAchievement_B", "P_LaboAdd_00", 0, 0, 0},
@@ -435,6 +440,16 @@ void SideBySideLower(uint32_t view, float x, float y, float d, float box_h) {
         }
 }
 
+// A touch screen's "B ..." and "A Confirm" (N_ButtonOp_00, after Parts' place and size) where the pause menu's are: higher
+// and larger
+void ButtonsUp(uint32_t view) {
+    const uint32_t b = Find(view, "N_ButtonOp_00"), q = Find(view, "P_ButtonReturn_00");
+    if (!b || !q || Rf(b + ScaleX) <= 0.f) return;
+    const float was = Rf(b + ScaleX);
+    Set(b + Y, MoveButtonsY - Rf(q + Y) * MoveButtonsScale);
+    Scale(b, MoveButtonsScale / was, MoveButtonsScale / was);
+}
+
 void Arrange(uint32_t view, std::string_view name) {
     for (const Part& part : Parts) {
         if (part.layout != name || (part.when == Bright && !st.bright) || (part.when == NotBright && st.bright)) continue;
@@ -480,12 +495,7 @@ void Arrange(uint32_t view, std::string_view name) {
                 Set(p + Y, PauseMidY() - (FileTop + FileBottom) / 2.f * d);
                 Scale(p, d / was, d / was);
             }
-            const uint32_t b = Find(view, "N_ButtonOp_00"), q = Find(view, "P_ButtonReturn_00");
-            if (b && q && Rf(b + ScaleX) > 0.f) {   // the buttons where the pause menu's are
-                const float was = Rf(b + ScaleX);
-                Set(b + Y, MoveButtonsY - Rf(q + Y) * MoveButtonsScale);
-                Scale(b, MoveButtonsScale / was, MoveButtonsScale / was);
-            }
+            ButtonsUp(view);
         }
     }
     const bool pause = st.pause && !st.bright;
@@ -504,7 +514,7 @@ void Arrange(uint32_t view, std::string_view name) {
         if (const uint32_t p = Find(view, "P_LaboBG_00")) Scale(p, PictureSideW() / s / 320.f, 240.f / s / 240.f);   // its part, top to bottom
         Hide(Find(view, "P_LaboAdd_00"));   // (its glows, the touch screen's size)
     }
-    if (name == "Lb_Labo_B") {   // what the lab's chosen entry does, and the file's data: beside the list, as large as the room there
+    if (name == "Lb_Labo_B") {   // the lab's menu
         /* Only while the lab's menu takes a choice (its "A Confirm" up: flag 0x10 on, as the game shows it): before its list
            comes, and in the lab's scenes (Lb_Event_B, E. Gadd talking), the touch screen kept its empty parchment, and it
            stood over the scene beside Luigi (2026-12-21, the user: "the bottom screen is on screen in this scene and that
@@ -515,11 +525,16 @@ void Arrange(uint32_t view, std::string_view name) {
         /* its button bar too: in the lab's scenes the game leaves its two wooden plates up, empty, and they stood over the
            bottom of the scene (2026-12-21, the user: "why are there bars on the bottom of the screen") */
         if (!choosing) Hide(Find(view, "N_ButtonOp_00"));
+        else ButtonsUp(view);   // (below the view's foot at the stack's place)
+        /* What the chosen entry does and the file's data (the touch screen's box) not shown: they stood beside the list
+           (2026-12-22, the user: "you can remove the lower screen box on the right"). (PWR_LM_LAB_BOX=1: beside the list,
+           as large as the room there, as before) */
+        static const bool box = [] { const char* e = std::getenv("PWR_LM_LAB_BOX"); return e && *e == '1'; }();
         const float room = WideWidth() / 2 - 112.f, size = std::min(.6f, room / 292.f);
         for (const char* n : {"P_Description_00", "N_Data_00"}) {
             const uint32_t p = Find(view, n);
             if (!p) continue;
-            if (size < .3f || !choosing) { Hide(p); continue; }
+            if (size < .3f || !choosing || !box) { Hide(p); continue; }
             Set(p + X, Rf(p + X) + 112.f + room / 2); Set(p + Y, Rf(p + Y) * size - 30.f);
             Scale(p, size, size);
         }
