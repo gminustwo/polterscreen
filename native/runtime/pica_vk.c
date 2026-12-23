@@ -331,6 +331,7 @@ static uint32_t lut_uploaded_version = UINT32_MAX; static VkDeviceSize lut_off; 
 static uint32_t prog_uploaded_version = UINT32_MAX; static VkDeviceSize prog_off;  /* same for the vertex shader program */
 unsigned long long g_vk_draws, g_vk_batches, g_vk_uploads, g_vk_tex_uploads, g_vk_passes, g_vk_gpu_us, g_vk_wait_us, g_vk_flush_us, g_vk_verts, g_vk_idx;
 unsigned long long g_vk_target_copies;   /* render targets copied for a texture at the internal resolution (target_copy_view) */
+unsigned long long g_vk_copies_into;   /* TextureCopies made inside a copy already on the GPU (pica_vk_texture_copy_into) */
 /* the GPU time of passes whose draws use their depth attachment (the scene), of the others (full-screen effects: their
    depth attachment neither loaded nor stored where the device can), and how many of those (main.c's 2 s line) */
 unsigned long long g_vk_gpu_depth_us, g_vk_gpu_flat_us, g_vk_passes_flat;
@@ -860,11 +861,9 @@ void pica_vk_alias_discard(uint32_t start, uint32_t end) {
 }
 static void aliases_drop(void) { for (int i = 0; i < MAX_ALIAS; i++) { if (aliases[i].im.img) img_retire(&aliases[i].im); memset(&aliases[i], 0, sizeof aliases[i]); } }
 
-int pica_vk_texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line) {
-    static int off = -1; if (off < 0) off = getenv("PWR_VK_NO_GPUCOPY") != NULL;   /* A/B: the CPU copies as before */
-    GL_FWD(pica_gl_texture_copy(in, out, size, in_line, out_line));
-    if (state != 1 || off) return 0;
-    for (int i = 0; i < MAX_ALIAS; i++) if (aliases[i].valid && aliases[i].addr < out + size && out < aliases[i].addr + aliases[i].span) aliases[i].valid = 0;
+/* The copy pica_vk_texture_copy can make on the GPU: its source target (NULL: none) and the texture's shape (W x H), the
+   columns copied (cw) and the bytes it spans with its gaps */
+static Surf *copy_shape(uint32_t in, uint32_t size, uint32_t in_line, uint32_t out_line, uint32_t *W, uint32_t *H, uint32_t *cw, uint32_t *span) {
     const uint32_t iw = (in_line & 0xffff) * 16, ig = (in_line >> 16) * 16, ow = (out_line & 0xffff) * 16, og = (out_line >> 16) * 16;
     /* (a copy of each tile row's first part, the rest skipped: below) */
     Surf *s = NULL;
@@ -873,8 +872,9 @@ int pica_vk_texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_l
         if (c->depth || c->sub || c->addr != in || !c->synced) continue;
         if (surf_size(c) == size || (ig && iw + ig == c->w * 8 * surf_bpp(c) && size == (c->h / 8) * iw)) s = c;
     }
-    if (!s) return 0;
-    uint32_t bpp = surf_bpp(s), cw = s->w;   /* cw: the columns copied */
+    if (!s) return NULL;
+    const uint32_t bpp = surf_bpp(s);
+    *cw = s->w;
     /* whole tile rows, repacked with a gap: read a tile row at a time (Samus Returns), or as one run (A Link Between
        Worlds' Gear screen copies its top screen whole that way, for the picture of the view it shows behind itself: it came
        from the 1x bytes, blocky at a high internal resolution, #9). Or each tile row's first part, the rest of it skipped
@@ -883,12 +883,65 @@ int pica_vk_texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_l
        1x bytes (2026-12-21, the user: "why does the cutscene go into 3ds resolution?") */
     const uint32_t row = s->w * 8 * bpp;
     static int part_1x = -1; if (part_1x < 0) part_1x = getenv("PWR_VK_TARGETS_1X") != NULL;   /* (A/B: as before, with target_copy_view's) */
-    if (ig) { if (part_1x || iw + ig != row || ow != iw || og != ig || iw % (8 * bpp)) return 0; cw = iw / (8 * bpp); }
-    else if (ow != row || iw % row || (row + og) % (8 * bpp)) return 0;
-    uint32_t W = (ow + og) / (8 * bpp), H = 8; while (H < s->h) H <<= 1;   /* the texture's shape: its width from the stride, power-of-two height */
-    uint32_t S = (uint32_t)cur_scale, span = (s->h / 8) * (ow + og);
+    if (ig) { if (part_1x || iw + ig != row || ow != iw || og != ig || iw % (8 * bpp)) return NULL; *cw = iw / (8 * bpp); }
+    else if (ow != row || iw % row || (row + og) % (8 * bpp)) return NULL;
+    *W = (ow + og) / (8 * bpp); *H = 8; while (*H < s->h) *H <<= 1;   /* the texture's shape: its width from the stride, power-of-two height */
+    *span = (s->h / 8) * (ow + og);
+    return s;
+}
+
+/* gsp.c, before it makes the destination's guest bytes current: a TextureCopy of a render target into part of a copy
+   already held on the GPU there (an alias at the same address, of the same row stride and format, whose rows and columns
+   hold this one's and more: a copy over the whole of it takes the usual way, which keeps its hash), made in that alias's
+   image. Luigi's Mansion builds its ghosts' glow texture from two copies to one
+   address each frame: a 128x128 target into the corner, sampled as the 512x512 texture over the rest of the view copied
+   the frame before, then the 512x400 view over it all. The corner's copy wrote the view's back to guest memory first, a
+   wait for the GPU, and the texture came from those 1x bytes; every picture between two game frames did it again, and a
+   gold ghost's room ran at 1 to 3 frames a second at 144 FPS (2026-12-22, the user: "the game is running at like 2
+   frames"). 1 when done here. (PWR_VK_COPY_INTO_OLD=1: as before) */
+int pica_vk_texture_copy_into(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line) {
+    static int off = -1; if (off < 0) off = getenv("PWR_VK_NO_GPUCOPY") != NULL || getenv("PWR_VK_COPY_INTO_OLD") != NULL;
+    GL_FWD(0);
+    if (state != 1 || off) return 0;
+    uint32_t W, H, cw, span; Surf *s = copy_shape(in, size, in_line, out_line, &W, &H, &cw, &span);
+    if (!s) return 0;
+    const uint32_t ow = (out_line & 0xffff) * 16, og = (out_line >> 16) * 16, end = out + (ow ? size + (size / ow + 1) * og : size);
+    const int opaque = s->fmt == 1 || s->fmt == 3;
+    CopyAlias *b = NULL;
+    for (int i = 0; i < MAX_ALIAS && !b; i++) {
+        CopyAlias *c = &aliases[i];
+        if (c->valid && c->im.img && c->addr == out && c->w == W && c->fmt == (uint32_t)s->fmt && c->opaque == opaque && cw <= c->cw && s->h <= c->ch && span < c->span) b = c;
+    }
+    if (!b) return 0;
+    for (int i = 0; i < MAX_ALIAS; i++)   /* another copy's bytes still to be made under it: the usual way */
+        if (&aliases[i] != b && aliases[i].valid && aliases[i].addr < end && out < aliases[i].addr + aliases[i].span) return 0;
+    for (int i = 0; i < nsurf; i++) { Surf *c = &surfs[i]; if (c->wb_pending && c->addr < end && out < c->addr + surf_size(c)) return 0; }
+    const uint32_t S = (uint32_t)cur_scale;
+    begin_batch();
+    seal();   /* the draws recorded so far (the target's, and those sampling the alias) reach cb_draw before the copy */
+    barrier_all(cb_draw, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    /* memory row m is image row h - 1 - m in both: the target's rows end at the alias image's bottom */
+    VkImageCopy ic = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                       .dstOffset = { 0, (int32_t)((b->h - s->h) * S), 0 }, .extent = { cw * S, s->h * S, 1 } };
+    vkCmdCopyImage(cb_draw, s->im.img, VK_IMAGE_LAYOUT_GENERAL, b->im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &ic);
+    barrier_all(cb_draw, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_READ_BIT);
+    b->deferred = 1; b->batch = batch_no;   /* its guest bytes, when needed, from the image with this copy in it */
+    g_vk_copies_into++;
+    return 1;
+}
+
+int pica_vk_texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line) {
+    static int off = -1; if (off < 0) off = getenv("PWR_VK_NO_GPUCOPY") != NULL;   /* A/B: the CPU copies as before */
+    GL_FWD(pica_gl_texture_copy(in, out, size, in_line, out_line));
+    if (state != 1 || off) return 0;
+    for (int i = 0; i < MAX_ALIAS; i++) if (aliases[i].valid && aliases[i].addr < out + size && out < aliases[i].addr + aliases[i].span) aliases[i].valid = 0;
+    uint32_t W, H, cw, span; Surf *s = copy_shape(in, size, in_line, out_line, &W, &H, &cw, &span);
+    if (!s) return 0;
+    const uint32_t S = (uint32_t)cur_scale;
     CopyAlias *a = NULL;
-    for (int i = 0; i < MAX_ALIAS && !a; i++) if (aliases[i].im.img && aliases[i].addr == out) a = &aliases[i];
+    for (int i = 0; i < MAX_ALIAS && !a; i++) if (aliases[i].im.img && aliases[i].addr == out && aliases[i].w == W && aliases[i].h == H) a = &aliases[i];
     for (int i = 0; i < MAX_ALIAS && !a; i++) if (!aliases[i].im.img) a = &aliases[i];
     if (!a) a = &aliases[alias_seq++ % MAX_ALIAS];
     /* A target without alpha (RGB8, RGB565: A Link Between Worlds' top screen) is sampled as opaque, as its bytes are; its
@@ -1011,7 +1064,7 @@ static VkImageView alias_view(uint32_t addr, uint32_t w, uint32_t h, int fmt, in
    An earlier batch's target only while the game has written nothing over it since it was drawn (nor a copy put there:
    aliases), and not the target being drawn. NULL: not such a texture. (PWR_VK_TARGETS_1X=1: from guest memory, as before) */
 typedef struct { uint32_t addr, w, h, src_serial; int fmt, scale; Img im; } TargetCopy;
-#define MAX_TCOPY 6
+#define MAX_TCOPY 16
 static TargetCopy tcopies[MAX_TCOPY]; static unsigned tcopy_seq;
 static void tcopies_drop(void) { for (int i = 0; i < MAX_TCOPY; i++) { if (tcopies[i].im.img) img_retire(&tcopies[i].im); memset(&tcopies[i], 0, sizeof tcopies[i]); } }
 static VkImageView target_copy_view(Surf *s, uint32_t w, uint32_t h, int fmt) {

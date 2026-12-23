@@ -37,6 +37,7 @@ void pica_vk_quality(int resolution, int aniso);          /* pica_vk.c: internal
 int  pica_vk_display_transfer(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim, uint32_t flags);   /* gsp.c: keep the
                                                            internal-resolution image of a display target for video.c */
 int  pica_vk_texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line);   /* 1: done on the GPU */
+int  pica_vk_texture_copy_into(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line);   /* 1: made inside a copy already on the GPU there */
 int  pica_vk_transfer_gpu(uint32_t in, uint32_t out, uint32_t in_dim, uint32_t out_dim, uint32_t flags);     /* 1: done on the GPU */
 void pica_vk_sync_ready(void);
 int pica_vk_bottom_pixels(uint32_t addr, uint8_t *out);
