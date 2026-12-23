@@ -877,6 +877,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     const bool building = !launching && pica_vk_preload_progress(&built, &to_build);   // (nothing to press while the shaders are built)
     if (!launching && !building) {
         DrawHint(scale, static_cast<float>(width), static_cast<float>(height));
+        DrawFrames(static_cast<float>(width), static_cast<float>(height));
         // (the buttons of the Game Boy Horror's pages beside it went: 2026-12-23, the user: "turn off your helper text in
         // the game when you press select")
     }
@@ -923,6 +924,36 @@ void Overlay::DrawHint(float scale, float width, float height) {
     draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(240, 238, 255, static_cast<int>(255 * alpha)),
                   label);
     (void)width;
+}
+
+extern "C" void lm_view_layout(float w, float h, float top[4]);   // runtime/lm/screen.cpp: the view in the window
+extern "C" int lm_call_inset(float dst[4], float src[4]);          // runtime/lm/ui.cpp: E. Gadd's picture during a call
+
+/// A black line around the map in the view's corner and around E. Gadd's picture there during a call, so neither just sits in
+/// the scene (2026-12-23, the user: "in the minimap and when egadd appears in the top right. can you had a black line border
+/// around it so it's not just sitting in space?"). Outside their edges, as their pixels are (video.c rounds the picture's to
+/// whole ones), and as see-through as the map.
+void Overlay::DrawFrames(float width, float height) {
+    namespace P = Presentation;
+    float view[4], src[4], call[4];
+    lm_view_layout(width, height, view);
+    const float unit = view[3] / 240.f, cx = view[0] + view[2] / 2.f, cy = view[1] + view[3] / 2.f;
+    if (unit <= 0.f) return;
+    const float line = std::max(2.f, std::round(1.25f * unit));
+    auto* draw = ImGui::GetBackgroundDrawList();
+    const auto frame = [&](float x, float y, float w, float h, float alpha) {
+        if (alpha <= .004f || w <= 0.f || h <= 0.f) return;
+        const float x0 = std::floor(cx + x * unit + .5f), y0 = std::floor(cy + y * unit + .5f);
+        const float x1 = x0 + std::floor(w * unit + .5f), y1 = y0 + std::floor(h * unit + .5f);
+        const ImU32 black = IM_COL32(0, 0, 0, static_cast<int>(std::clamp(alpha, 0.f, 1.f) * 255.f + .5f));
+        draw->AddRectFilled({x0 - line, y0 - line}, {x1 + line, y0}, black);   // (above, below, then the sides between)
+        draw->AddRectFilled({x0 - line, y1}, {x1 + line, y1 + line}, black);
+        draw->AddRectFilled({x0 - line, y0}, {x0, y1}, black);
+        draw->AddRectFilled({x1, y0}, {x1 + line, y1}, black);
+    };
+    frame(P::map_frame_x.load(std::memory_order_relaxed), P::map_frame_y.load(std::memory_order_relaxed), P::map_frame_w.load(std::memory_order_relaxed),
+          P::map_frame_h.load(std::memory_order_relaxed), P::map_frame_alpha.load(std::memory_order_relaxed));
+    if (lm_call_inset(call, src)) frame(call[0], call[1], call[2], call[3], 1.f);
 }
 
 /// The launcher's backdrop, in shapes of its own: a clouded night sky with a moon, the mansion on its hill with lights that come and
