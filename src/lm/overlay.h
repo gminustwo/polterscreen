@@ -63,6 +63,12 @@ struct PlayerSettings {
     // Cheats (lm/cheats.h)
     bool infinite_health = false;
     bool infinite_element = false;
+    // The game's amiibo functions, on without an amiibo (lm/amiibo.cpp): each as a Luigi, Boo, Toad or Mario amiibo read in
+    // the lab does
+    bool amiibo_luigi = false;
+    bool amiibo_boo = false;
+    bool amiibo_toad = false;
+    bool amiibo_mario = false;
     int language = 1; ///< One of Languages
     bool discord_presence = true; ///< runtime/lm/discord.cpp
     bool original_3ds = false;    ///< 3DS mode, from the game's next start

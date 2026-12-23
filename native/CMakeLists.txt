@@ -217,7 +217,7 @@ set(LM_NATIVE_SOURCES
   runtime/lm/settings.cpp runtime/lm/game.cpp runtime/lm/screen.cpp runtime/lm/ui.cpp runtime/lm/cheats.cpp runtime/lm/camera.cpp runtime/lm/glyphs.cpp runtime/lm/texts.cpp runtime/lm/rumble.cpp
   runtime/lm/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/lm/ini.cpp runtime/lm/user_move.cpp runtime/lm/mods.cpp runtime/lm/patch.cpp runtime/lm/layered_fs.cpp runtime/lm/overlay_host.cpp
-  runtime/lm/music.cpp runtime/lm/music_decoders.c
+  runtime/lm/music.cpp runtime/lm/music_decoders.c runtime/lm/amiibo.cpp
   runtime/lm/launcher.cpp runtime/lm/discord.cpp
   runtime/lm/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/lm/overlay.cpp

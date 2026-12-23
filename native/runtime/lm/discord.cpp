@@ -384,6 +384,15 @@ void Change(const std::function<void(Wanted&)>& edit) {
 
 } // namespace
 
+/// Whether this build has a Discord application to show the presence with (the menu offers its row only then)
+extern "C" int lm_discord_configured(void) {
+#if defined(__ANDROID__) || defined(__SWITCH__)
+    return 0;
+#else
+    return *LM_DISCORD_APP_ID != 0;
+#endif
+}
+
 #if defined(__ANDROID__) || defined(__SWITCH__)
 extern "C" void lm_discord_start(int) {}
 extern "C" void lm_discord_hold(int) {}
