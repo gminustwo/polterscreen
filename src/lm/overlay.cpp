@@ -51,32 +51,23 @@ void CheckResult(VkResult result) {
     }
 }
 
-/// The menu's look, after the New Super Mario Bros. games' menus (the DS game's and Deluxe's: 2026-12-24, the user: "redesign
-/// the menu. I want to look like nsmb ds/deluxe ... you can use a "boo" luigi's mansion type font for it"): a bright blue
-/// panel with a gloss over its top, a thick white rim, a dark outline and a shadow under it; round pills for the tabs, the
-/// buttons and the switches, with white rims; titles, tabs and headings in Creepster (a dripping, ghostly face, as the Luigi's
-/// Mansion logo's letters) white or gold with a dark outline, the text in Varela Round (rounded, as those menus' text); gold
-/// for what is chosen, with a rim that pulses around it, and Luigi's green for what is on. Every color here is multiplied by
-/// `alpha`: the menu fades in (DrawMenu). (Before: Luigi's Mansion's own night-violet menus.)
+/// The menu's look, after Luigi's Mansion's own menus (its file select and its options: deep violet night panels, buttons with
+/// a lavender rim, pale text): a dark violet panel with rounded corners and a soft lavender edge, lavender for headings, lines
+/// and what is on, the flashlight's yellow marking what is chosen or focused, and switches for the on/off rows. Every color
+/// here is multiplied by `alpha`: the menu fades in (DrawMenu).
 namespace Theme {
-constexpr ImU32 Accent = IM_COL32(255, 222, 89, 255);     // headings, lines, the page's tab: gold
-constexpr ImU32 Chosen = IM_COL32(255, 200, 36, 255);     // what is chosen: a deeper gold
-constexpr ImU32 TextDim = IM_COL32(214, 228, 255, 255);   // the notes: a pale blue
-constexpr ImU32 PanelTop = IM_COL32(56, 124, 236, 255);   // the panel: a bright blue (opaque: in HDR the game behind is
-constexpr ImU32 PanelBottom = IM_COL32(22, 54, 164, 255); // far brighter than a glass) to a deep one
-constexpr ImU32 Rim = IM_COL32(255, 255, 255, 255);       // its thick white rim
-constexpr ImU32 Ink = IM_COL32(10, 22, 72, 255);          // outlines and shadows: a deep navy
-constexpr ImU32 Green = IM_COL32(84, 198, 74, 255);       // Luigi's green: what is on, Play
-constexpr ImVec4 AccentV{1.f, .87f, .35f, 1.f}, GreenV{.33f, .78f, .29f, 1.f}, InkV{.04f, .09f, .28f, 1.f};
-ImFont* body_font = nullptr;    // the text's (Overlay::LoadFonts): Varela Round
-ImFont* title_font = nullptr;   // the titles' face at twice the text's size: Creepster
-ImFont* title_small = nullptr;  // ...and at the text's size, for the tabs and headings
+constexpr ImU32 Accent = IM_COL32(176, 156, 246, 255);  // the rim of the game's buttons
+constexpr ImU32 Chosen = IM_COL32(255, 216, 92, 255);   // what is chosen: the flashlight's light
+constexpr ImU32 TextDim = IM_COL32(206, 200, 238, 255); // its pale text
+constexpr ImU32 PanelTop = IM_COL32(46, 28, 92, 255);   // its night (opaque: in HDR the game behind is far brighter than a glass)
+constexpr ImU32 PanelBottom = IM_COL32(15, 11, 42, 255);
+ImFont* body_font = nullptr;    // the text's (Overlay::LoadFonts)
+ImFont* title_font = nullptr;   // the UI font again at twice the size: the header's
 
 ImU32 Fade(ImU32 col, float alpha) {
     const float a = static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(alpha, 0.f, 1.f);
     return (col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a + .5f) << IM_COL32_A_SHIFT);
 }
-float AlphaOf(ImU32 col) { return static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFF) / 255.f; }
 /// The six corners of a box from `a` to `b` with its top-left and bottom-right corners cut by `cut`.
 void ChamferPoints(ImVec2 a, ImVec2 b, float cut, ImVec2 out[6]) {
     cut = std::min(cut, std::min(b.x - a.x, b.y - a.y) * .5f);
@@ -87,38 +78,18 @@ void ChamferPoints(ImVec2 a, ImVec2 b, float cut, ImVec2 out[6]) {
     out[4] = {a.x, b.y};
     out[5] = {a.x, a.y + cut};
 }
-/// A panel: rounded by `cut`, a vertical gradient from `top` to `bottom`, a gloss over its upper part, then outside it a thick
-/// rim of `edge`, a dark outline and a shadow below (their strength follows `top`'s alpha, the menu's fade).
+/// A panel of that shape: a vertical gradient, an edge with a soft glow outside it.
 void Panel(ImDrawList* draw, ImVec2 a, ImVec2 b, float cut, ImU32 top, ImU32 bottom, ImU32 edge, float thickness) {
     if (b.x - a.x < 2.f || b.y - a.y < 2.f) return;
-    const float k = AlphaOf(top);
-    const float r = std::min(cut * .9f, std::min(b.x - a.x, b.y - a.y) * .5f);
-    const float w = thickness * 2.4f, o = thickness * 1.4f, sh = thickness * 4.f;   // rim, outline, shadow's drop
-    draw->AddRectFilled({a.x - w - o, a.y - w - o + sh * 1.6f}, {b.x + w + o, b.y + w + o + sh * 1.6f}, Fade(Ink, .16f * k), r + w + o);
-    draw->AddRectFilled({a.x - w - o, a.y - w - o + sh}, {b.x + w + o, b.y + w + o + sh}, Fade(Ink, .30f * k), r + w + o);
-    draw->AddRectFilled({a.x - w - o, a.y - w - o}, {b.x + w + o, b.y + w + o}, Fade(Ink, k), r + w + o);
-    draw->AddRectFilled({a.x - w, a.y - w}, {b.x + w, b.y + w}, edge, r + w);
+    const float r = std::min(cut * .7f, std::min(b.x - a.x, b.y - a.y) * .5f);   // rounded, as the game's menus are
     const int start = draw->VtxBuffer.Size;
     draw->AddRectFilled(a, b, top, r);
     ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, a, {a.x, b.y}, top, bottom);
-    // its pattern: faint diagonal stripes, as the DS game's touch-screen menus have, inside the rounded corners
-    const float step = std::max(8.f, thickness * 18.f);
-    draw->PushClipRect({a.x + r * .3f, a.y + r * .3f}, {b.x - r * .3f, b.y - r * .3f}, true);
-    for (float x = a.x - (b.y - a.y); x < b.x; x += step)
-        draw->AddLine({x, b.y}, {x + (b.y - a.y), a.y}, Fade(Rim, .035f * k), step * .45f);
-    draw->PopClipRect();
-    // the gloss: white fading out down its top fifth
-    const float gy = a.y + std::min(b.y - a.y, std::max(r * 1.6f, (b.y - a.y) * .2f));
-    draw->AddRectFilledMultiColor({a.x + r * .55f, a.y + thickness}, {b.x - r * .55f, gy}, Fade(Rim, .20f * k), Fade(Rim, .20f * k),
-                                  Fade(Rim, 0.f), Fade(Rim, 0.f));
-}
-/// A pill (a button's, a tab's): `fill` with a gloss over its top half, a rim of `rim` `width` wide (none: 0).
-void Pill(ImDrawList* draw, ImVec2 a, ImVec2 b, ImU32 fill, ImU32 rim, float width, float k) {
-    const float r = (b.y - a.y) * .5f;
-    if (width > 0.f) draw->AddRectFilled({a.x - width, a.y - width}, {b.x + width, b.y + width}, rim, r + width);
-    draw->AddRectFilled(a, b, fill, r);
-    draw->AddRectFilledMultiColor({a.x + r * .7f, a.y + (b.y - a.y) * .1f}, {b.x - r * .7f, a.y + (b.y - a.y) * .5f},
-                                  Fade(Rim, .30f * k), Fade(Rim, .30f * k), Fade(Rim, .04f * k), Fade(Rim, .04f * k));
+    for (int i = 3; i >= 1; --i) {   // a soft glow: wider and fainter outward
+        const float o = thickness * 1.2f * static_cast<float>(i);
+        draw->AddRect({a.x - o, a.y - o}, {b.x + o, b.y + o}, Fade(edge, .06f * static_cast<float>(4 - i)), r + o, 0, thickness * 1.5f);
+    }
+    draw->AddRect(a, b, edge, r, 0, thickness * 1.6f);
 }
 /// Horizontal lines every `step` pixels inside such a panel: the visor's scan lines.
 void Scanlines(ImDrawList* draw, ImVec2 a, ImVec2 b, float cut, float step, ImU32 col) {
@@ -136,10 +107,9 @@ void CornerBrackets(ImDrawList* draw, ImVec2 a, ImVec2 b, float length, ImU32 co
     draw->AddPolyline(tr, 3, col, ImDrawFlags_None, thickness);
     draw->AddPolyline(bl, 3, col, ImDrawFlags_None, thickness);
 }
-/// The one of the titles' two sizes nearest above `px`: small capitals from the header's larger letters came out soft.
+/// The one of the two fonts nearest above `px`: small capitals from the header's larger letters came out soft.
 ImFont* Pick(ImFont* font, float px) {
     if (!font) font = ImGui::GetFont();
-    if (font == title_font && title_small) return px <= title_small->FontSize ? title_small : font;
     return font == title_font && body_font && px <= body_font->FontSize ? body_font : font;
 }
 /// Text `px` high with `tracking` pixels between letters, its left middle at `pos`; a `glow` haloes it. Its width.
@@ -164,17 +134,6 @@ float Text(ImDrawList* draw, ImFont* font, float px, ImVec2 pos, ImU32 col, cons
     }
     return run(pos, col);
 }
-/// Text as the titles are drawn: `fill` inside an outline of `ink` (a twelfth of its height), and a shadow of it under them.
-/// Its width.
-float Outlined(ImDrawList* draw, ImFont* font, float px, ImVec2 pos, ImU32 fill, ImU32 ink, const char* text, float tracking) {
-    const float o = std::max(1.25f, px * .085f);
-    Text(draw, font, px, {pos.x, pos.y + o * 1.4f}, Fade(ink, .55f * AlphaOf(fill)), text, tracking);   // (the shadow)
-    for (int i = 0; i < 12; ++i) {
-        const float t = static_cast<float>(i) * .5236f;
-        Text(draw, font, px, {pos.x + std::cos(t) * o, pos.y + std::sin(t) * o}, ink, text, tracking);
-    }
-    return Text(draw, font, px, pos, fill, text, tracking);
-}
 /// The width Text would draw.
 float Measure(ImFont* font, float px, const char* text, float tracking) {
     font = Pick(font, px);
@@ -191,68 +150,67 @@ void Rule(ImDrawList* draw, float x0, float x1, float y, ImU32 col) {
 }
 } // namespace Theme
 
-/// The menu's ImGui colors and shapes, in Theme's scheme: round pills with white rims, deep blue fields, Luigi's green buttons,
-/// gold for what is chosen or focused.
+/// The menu's ImGui colors, in Theme's scheme: dark glass, accent lines, chosen for what is chosen or focused.
 void ApplyStyle() {
     ImGui::StyleColorsDark();
     auto& style = ImGui::GetStyle();
     style.WindowRounding = 0.f;   // (the menu draws its own panel: Theme::Panel)
-    style.ChildRounding = 12.f;
-    style.FrameRounding = 14.f;   // (pills: about half the rows' height)
-    style.PopupRounding = 14.f;
-    style.GrabRounding = 12.f;
-    style.ScrollbarRounding = 12.f;
-    style.TabRounding = 12.f;
+    style.ChildRounding = 0.f;
+    style.FrameRounding = 2.f;
+    style.PopupRounding = 2.f;
+    style.GrabRounding = 2.f;
+    style.ScrollbarRounding = 2.f;
+    style.TabRounding = 0.f;
     style.WindowBorderSize = 0.f;
-    style.FrameBorderSize = 2.f;  // (the white rim)
-    style.PopupBorderSize = 2.f;
+    style.FrameBorderSize = 0.f;
+    style.PopupBorderSize = 1.f;
     style.TabBarBorderSize = 1.f;
     style.TabBarOverlineSize = 2.f;
-    style.WindowPadding = {28.f, 20.f};
-    style.FramePadding = {14.f, 7.f};
-    style.ItemSpacing = {10.f, 10.f};
+    style.WindowPadding = {26.f, 18.f};
+    style.FramePadding = {12.f, 7.f};
+    style.ItemSpacing = {10.f, 9.f};
     style.ItemInnerSpacing = {10.f, 6.f};
-    style.ScrollbarSize = 12.f;
-    style.GrabMinSize = 18.f;
+    style.ScrollbarSize = 10.f;
+    style.GrabMinSize = 14.f;
     auto* c = style.Colors;
-    const ImVec4 gold = Theme::AccentV, green = Theme::GreenV;
+    const ImVec4 accent{0.69f, .61f, .96f, 1.f}, chosen{1.f, .85f, .36f, 1.f};   // (the theme's yellow and red: Theme)
     const auto a = [](ImVec4 v, float alpha) { v.w = alpha; return v; };
-    c[ImGuiCol_Text] = {1.f, 1.f, 1.f, 1.f};
-    c[ImGuiCol_TextDisabled] = {.84f, .89f, 1.f, 1.f};   // (the notes: Theme::TextDim)
+    c[ImGuiCol_Text] = {.96f, .95f, 1.f, 1.f};
+    c[ImGuiCol_TextDisabled] = {.70f, .67f, .86f, 1.f};
     c[ImGuiCol_WindowBg] = {0.f, 0.f, 0.f, 0.f};
     c[ImGuiCol_ChildBg] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_PopupBg] = {.11f, .26f, .70f, 1.f};
-    c[ImGuiCol_Border] = {1.f, 1.f, 1.f, .92f};
+    c[ImGuiCol_PopupBg] = {.10f, .07f, .24f, 1.f};
+    c[ImGuiCol_Border] = a(accent, .45f);
     c[ImGuiCol_BorderShadow] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_FrameBg] = {.05f, .15f, .47f, .95f};
-    c[ImGuiCol_FrameBgHovered] = {.14f, .30f, .75f, 1.f};
-    c[ImGuiCol_FrameBgActive] = {.20f, .38f, .86f, 1.f};
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = {.08f, .20f, .60f, 1.f};
-    c[ImGuiCol_ScrollbarBg] = a(Theme::InkV, .35f);
-    c[ImGuiCol_ScrollbarGrab] = {1.f, 1.f, 1.f, .45f};
-    c[ImGuiCol_ScrollbarGrabHovered] = {1.f, 1.f, 1.f, .70f};
-    c[ImGuiCol_ScrollbarGrabActive] = gold;
-    c[ImGuiCol_CheckMark] = gold;
-    c[ImGuiCol_SliderGrab] = {1.f, 1.f, 1.f, 1.f};
-    c[ImGuiCol_SliderGrabActive] = gold;
-    c[ImGuiCol_Button] = {.24f, .64f, .22f, 1.f};
-    c[ImGuiCol_ButtonHovered] = green;
-    c[ImGuiCol_ButtonActive] = gold;
-    c[ImGuiCol_Header] = {1.f, 1.f, 1.f, .12f};
-    c[ImGuiCol_HeaderHovered] = {1.f, 1.f, 1.f, .20f};
-    c[ImGuiCol_HeaderActive] = a(gold, .45f);
-    c[ImGuiCol_Separator] = {1.f, 1.f, 1.f, .35f};
+    c[ImGuiCol_FrameBg] = {.21f, .16f, .42f, .85f};
+    c[ImGuiCol_FrameBgHovered] = a(accent, .25f);
+    c[ImGuiCol_FrameBgActive] = a(accent, .40f);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = {.15f, .10f, .32f, 1.f};
+    c[ImGuiCol_ScrollbarBg] = {.06f, .04f, .16f, .40f};
+    c[ImGuiCol_ScrollbarGrab] = a(accent, .30f);
+    c[ImGuiCol_ScrollbarGrabHovered] = a(accent, .50f);
+    c[ImGuiCol_ScrollbarGrabActive] = a(accent, .70f);
+    c[ImGuiCol_CheckMark] = chosen;
+    c[ImGuiCol_SliderGrab] = a(accent, .80f);
+    c[ImGuiCol_SliderGrabActive] = chosen;
+    c[ImGuiCol_Button] = {.27f, .20f, .54f, .90f};
+    c[ImGuiCol_ButtonHovered] = a(accent, .40f);
+    c[ImGuiCol_ButtonActive] = a(chosen, .70f);
+    c[ImGuiCol_Header] = a(accent, .22f);
+    c[ImGuiCol_HeaderHovered] = a(accent, .38f);
+    c[ImGuiCol_HeaderActive] = a(accent, .55f);
+    c[ImGuiCol_Separator] = a(accent, .35f);
     c[ImGuiCol_Tab] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_TabHovered] = {1.f, 1.f, 1.f, .15f};
-    c[ImGuiCol_TabSelected] = a(gold, .35f);
-    c[ImGuiCol_TabSelectedOverline] = gold;
+    c[ImGuiCol_TabHovered] = a(accent, .22f);
+    c[ImGuiCol_TabSelected] = a(accent, .14f);
+    c[ImGuiCol_TabSelectedOverline] = chosen;
     c[ImGuiCol_TabDimmed] = {0.f, 0.f, 0.f, 0.f};
-    c[ImGuiCol_TabDimmedSelected] = a(gold, .20f);
-    c[ImGuiCol_TabDimmedSelectedOverline] = a(gold, .6f);
-    c[ImGuiCol_NavCursor] = gold;
-    c[ImGuiCol_PlotHistogram] = green;   // the launcher's build progress
-    c[ImGuiCol_TextSelectedBg] = a(gold, .40f);
-    c[ImGuiCol_ModalWindowDimBg] = a(Theme::InkV, .60f);
+    c[ImGuiCol_TabDimmedSelected] = a(accent, .10f);
+    c[ImGuiCol_TabDimmedSelectedOverline] = a(chosen, .6f);
+    c[ImGuiCol_NavCursor] = chosen;
+    c[ImGuiCol_PlotHistogram] = accent;   // the launcher's build progress
+    c[ImGuiCol_TextSelectedBg] = a(accent, .35f);
+    c[ImGuiCol_ModalWindowDimBg] = {.02f, .01f, .08f, .60f};
 }
 
 /// A switch in place of a checkbox (the menu's on/off rows), as ImGui::Checkbox is called: a pill whose knob slides
@@ -281,18 +239,16 @@ bool OnOff(const char* label, bool* value) {
     float* t = ImGui::GetStateStorage()->GetFloatRef(id ^ 0x70661eu, *value ? 1.f : 0.f);
     *t += ((*value ? 1.f : 0.f) - *t) * std::min(1.f, ImGui::GetIO().DeltaTime * 16.f);
     ImDrawList* draw = window->DrawList;
-    // (a pill, Theme's: deep blue off, Luigi's green on, a white rim; the knob white with a dark outline)
-    const float th = h * .72f, r = th * .5f, rim = std::max(1.5f, style.FrameBorderSize);
-    const ImVec2 a{pos.x + rim + 1.f, pos.y + (h - th) * .5f}, b{pos.x + w - rim - 1.f, a.y + th};
+    const float th = h * .64f, r = th * .5f;
+    const ImVec2 a{pos.x + 1.f, pos.y + (h - th) * .5f}, b{pos.x + w - 1.f, a.y + th};
     const ImVec4 off = ImGui::GetStyleColorVec4(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
-    const ImVec4 on = hovered ? ImVec4{.42f, .86f, .36f, 1.f} : Theme::GreenV;
-    const ImVec4 track{off.x + (on.x - off.x) * *t, off.y + (on.y - off.y) * *t, off.z + (on.z - off.z) * *t, 1.f};
-    const float k = ImGui::GetStyle().Alpha;
-    Theme::Pill(draw, a, b, ImGui::GetColorU32(track), ImGui::GetColorU32(ImGuiCol_Border), rim, k);
+    const ImVec4 on{0.69f, .61f, .96f, hovered ? .95f : .85f};
+    const ImVec4 track{off.x + (on.x - off.x) * *t, off.y + (on.y - off.y) * *t, off.z + (on.z - off.z) * *t,
+                       off.w + (on.w - off.w) * *t};
+    draw->AddRectFilled(a, b, ImGui::GetColorU32(track), r);
+    draw->AddRect(a, b, ImGui::GetColorU32({0.69f, .61f, .96f, .35f + .3f * *t}), r, 0, 1.f);
     const ImVec2 knob{a.x + r + (b.x - a.x - 2.f * r) * *t, a.y + r};
-    draw->AddCircleFilled({knob.x, knob.y + rim * .6f}, r - 1.f, ImGui::GetColorU32(ImVec4{Theme::InkV.x, Theme::InkV.y, Theme::InkV.z, .45f}));
-    draw->AddCircleFilled(knob, r - 1.f, ImGui::GetColorU32(Theme::InkV));
-    draw->AddCircleFilled(knob, r - 1.f - rim, ImGui::GetColorU32(ImVec4{1.f, 1.f, 1.f, 1.f}));
+    draw->AddCircleFilled(knob, r - 2.5f, ImGui::GetColorU32(ImVec4{.96f + .04f * *t, .95f - .1f * *t, 1.f - .6f * *t, .85f + .15f * *t}));
     ImGui::RenderNavCursor(bb, id);
     if (label_size.x > 0.f) {
         ImGui::RenderTextWrapped({pos.x + w + style.ItemInnerSpacing.x, pos.y + style.FramePadding.y}, label, label_end, wrap);
@@ -323,7 +279,7 @@ void VolumeMeter() {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float y0 = at.y - ImGui::GetStyle().ItemSpacing.y * .4f;
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImVec4 accent = Theme::GreenV, yellow = Theme::AccentV;
+    const ImVec4 accent{0.69f, .61f, .96f, .9f}, yellow{1.f, .85f, .36f, 1.f};
     const float loud = 1.f - 6.f / 48.f;   // (-6 dB)
     for (int c = 0; c < 2; c++) {
         const float y = y0 + c * (bar + gap), w = x1 - x0;
@@ -340,28 +296,37 @@ void VolumeMeter() {
 }
 #endif
 
-/// A heading inside a page: its title in the titles' face, gold with a dark outline, a white rule running on to the right edge.
+/// A heading inside a page: its title in small spaced capitals, a rule running on to the right edge.
 void Section(const char* title) {
-    const float px = ImGui::GetFontSize() * 1.05f, tracking = px * .06f, h = ImGui::GetFontSize() * 1.9f;
+    const float px = ImGui::GetFontSize() * .72f, tracking = px * .18f, h = ImGui::GetFontSize() * 1.6f;
     if (ImGui::GetCursorPosY() > ImGui::GetStyle().ItemSpacing.y * 2.f) ImGui::Dummy({0.f, ImGui::GetFontSize() * .35f});
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float right = at.x + ImGui::GetContentRegionAvail().x, mid = at.y + h * .5f;
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const float k = ImGui::GetStyle().Alpha;
-    const float w = Theme::Outlined(draw, Theme::title_font, px, {at.x + px * .1f, mid}, Theme::Fade(Theme::Accent, k),
-                                    Theme::Fade(Theme::Ink, k), title, tracking);
-    const float t = std::max(2.f, px * .1f), x0 = at.x + w + px * .7f;
-    if (x0 < right) {   // (a rounded line, fading out to the right)
-        draw->AddRectFilledMultiColor({x0, mid - t * .5f}, {right, mid + t * .5f}, Theme::Fade(Theme::Rim, .5f * k),
-                                      Theme::Fade(Theme::Rim, 0.f), Theme::Fade(Theme::Rim, 0.f), Theme::Fade(Theme::Rim, .5f * k));
-        draw->AddCircleFilled({x0, mid}, t * .5f, Theme::Fade(Theme::Rim, .5f * k));
-    }
+    const float w = Theme::Text(draw, Theme::title_font, px, {at.x, mid}, ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, .9f}), title, tracking);
+    const ImU32 line = ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, .35f}), clear = ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, 0.f});
+    draw->AddRectFilledMultiColor({at.x + w + px, mid}, {right, mid + 1.f}, line, clear, clear, line);   // fading out to the right
     ImGui::Dummy({0.f, h});
 }
+
+/// The menu's card for the chosen row (DrawMenu, on a view wide enough for it): a row's notes go there instead of under it,
+/// those of the row the pad or keyboard is on (the mouse's while it is used), with the row's label over them. A note that
+/// follows no row (a page's own words, under a heading or a line of text) stays where it is.
+struct NoteCard {
+    bool on = false;
+    ImGuiID item = 0;            // the row the card shows, this frame
+    std::string title, text;
+    std::string row_label;       // the last row's label (Label), and the top of its line in the view
+    float row_y = -1.f;
+    std::vector<std::pair<float, std::string>> labels;   // every row's this frame, by that line (for a row without a note)
+} note_card;
 
 /// A row's label, wrapped before `column` (window local) so no font runs it under the row's
 /// control, which follows at `column`.
 void Label(const char* text, float column) {
+    note_card.row_label = text;
+    note_card.row_y = ImGui::GetCursorScreenPos().y;
+    if (note_card.on) note_card.labels.emplace_back(note_card.row_y, text);
     ImGui::AlignTextToFramePadding();
     ImGui::PushTextWrapPos(column - ImGui::GetStyle().ItemSpacing.x);
     ImGui::TextUnformatted(text);
@@ -369,11 +334,36 @@ void Label(const char* text, float column) {
     ImGui::SameLine(column);
 }
 
-/// Explanatory text, dimmed and wrapped to the width available.
+/// Explanatory text, dimmed and wrapped to the width available; with the menu's card, a row's goes on the card when that row
+/// is the one chosen (NoteCard), else nowhere.
 void Note(const char* text) {
+    // (the item above it: a row's control; not a disabled one, which is never chosen: its note says why, under it)
+    if (note_card.on && ImGui::GetItemID() != 0 && !(GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled)) {
+        const bool chosen = GImGui->NavCursorVisible ? ImGui::IsItemFocused() : ImGui::IsItemHovered();
+        if (chosen) {
+            const ImGuiID id = ImGui::GetItemID();
+            if (note_card.item != id) {
+                note_card.item = id;
+                note_card.text.clear();
+                const float y0 = ImGui::GetItemRectMin().y, y1 = ImGui::GetItemRectMax().y;
+                note_card.title = note_card.row_y >= y0 - 4.f && note_card.row_y <= y1 ? note_card.row_label : std::string{};
+            }
+            if (!note_card.text.empty()) note_card.text += "\n\n";
+            note_card.text += text;
+        }
+        return;
+    }
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", text);
     ImGui::PopStyleColor();
+}
+
+/// The card's title for the item just drawn when it is the one chosen (a row with no label of its own: an achievement's)
+void CardTitle(const char* title) {
+    if (!note_card.on || ImGui::GetItemID() == 0) return;
+    if (!(GImGui->NavCursorVisible ? ImGui::IsItemFocused() : ImGui::IsItemHovered())) return;
+    if (note_card.item != ImGui::GetItemID()) { note_card.item = ImGui::GetItemID(); note_card.text.clear(); }
+    note_card.title = title;
 }
 
 /// The height Note(text) takes, spacing included.
@@ -510,39 +500,14 @@ Overlay::Overlay() {
 extern "C" const void* lm_nx_font(size_t* size);   // the console's own font (native/runtime/nx.c)
 #endif
 
-#if __has_include("fonts/Creepster.inc") && __has_include("fonts/VarelaRound.inc")
-// The menu's own fonts (externals/fonts, SIL Open Font License; native/CMakeLists.txt makes these)
-static const unsigned char CreepsterTtf[] =
-#include "fonts/Creepster.inc"
-    ;
-static const unsigned char VarelaRoundTtf[] =
-#include "fonts/VarelaRound.inc"
-    ;
-#define LM_MENU_FONTS 1
-#endif
-
-/// The menu's fonts: its text at `size` pixels (Varela Round), the titles' face at that and at twice it for the header
-/// (Creepster); a system font where the program has none of its own.
+/// The menu's font at `size` pixels, and at twice that for its header.
 void Overlay::LoadFonts(float size) {
     auto& io = ImGui::GetIO();
     io.Fonts->Clear();
-    Theme::body_font = Theme::title_font = Theme::title_small = nullptr;
+    Theme::body_font = Theme::title_font = nullptr;
     font_size = size;
-#ifdef LM_MENU_FONTS
-    {
-        ImFontConfig config;
-        config.FontDataOwnedByAtlas = false;   // (static data)
-        void* const text = const_cast<unsigned char*>(VarelaRoundTtf);
-        void* const titles = const_cast<unsigned char*>(CreepsterTtf);
-        Theme::body_font = io.Fonts->AddFontFromMemoryTTF(text, static_cast<int>(sizeof VarelaRoundTtf), size, &config);
-        if (Theme::body_font) {
-            Theme::title_small = io.Fonts->AddFontFromMemoryTTF(titles, static_cast<int>(sizeof CreepsterTtf), size * 1.1f, &config);
-            Theme::title_font = io.Fonts->AddFontFromMemoryTTF(titles, static_cast<int>(sizeof CreepsterTtf), size * 2.f, &config);
-        }
-    }
-#endif
 #ifdef __SWITCH__
-    if (std::size_t bytes = 0; const void* own = Theme::body_font ? nullptr : lm_nx_font(&bytes)) {   // the console's own
+    if (std::size_t bytes = 0; const void* own = lm_nx_font(&bytes)) {   // the console's own, as in its menus
         ImFontConfig config;
         config.FontDataOwnedByAtlas = false;
         config.OversampleH = 1;
@@ -1298,9 +1263,9 @@ int FaceDiamond(const std::array<int, 4>& face, const std::function<std::string(
         if (ImGui::InvisibleButton("face", {2.f * r, 2.f * r}, ImGuiButtonFlags_EnableNav)) pressed = b;
         const bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         ImGui::PopID();
-        draw->AddCircleFilled(c, r, ImGui::GetColorU32(lit ? ImVec4{.14f, .30f, .75f, 1.f} : ImVec4{.05f, .15f, .47f, .95f}), 40);
-        draw->AddCircle(c, r, lit ? ImGui::GetColorU32(Theme::AccentV) : ImGui::GetColorU32(ImVec4{1.f, 1.f, 1.f, .85f}),
-                        40, lit ? 3.5f : 2.f);
+        draw->AddCircleFilled(c, r, ImGui::GetColorU32(lit ? ImVec4{.27f, .20f, .54f, 1.f} : ImVec4{.13f, .09f, .29f, .95f}), 40);
+        draw->AddCircle(c, r, lit ? ImGui::GetColorU32(ImVec4{1.f, .85f, .36f, 1.f}) : ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, .7f}),
+                        40, lit ? 3.f : 1.5f);
         // its mark: a PlayStation pad's symbol, else a letter (an Xbox pad's, colored; a Nintendo pad's by position)
         const float m = r * .48f, t = std::max(2.f, r * .14f);
         if (dev == G::PlayStation) {
@@ -1331,7 +1296,7 @@ int FaceDiamond(const std::array<int, 4>& face, const std::function<std::string(
         const std::string text = does(face[static_cast<std::size_t>(b)]);
         const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
         const ImVec2 tp = b == 2 ? ImVec2{c.x - r - font * .6f - ts.x, c.y - ts.y * .5f} : ImVec2{c.x + r + font * .6f, c.y - ts.y * .5f};
-        draw->AddText(tp, lit ? ImGui::GetColorU32(Theme::AccentV) : ink, text.c_str());
+        draw->AddText(tp, lit ? ImGui::GetColorU32(ImVec4{0.69f, .61f, .96f, 1.f}) : ink, text.c_str());
     }
     ImGui::SetCursorScreenPos({at.x, at.y + h});
     ImGui::Dummy({avail, 0.f});
@@ -1815,6 +1780,7 @@ void Overlay::DrawAchievements(const std::function<void()>& default_focus) {
         std::snprintf(head, sizeof head, p == 1 ? "%s  (%d point)" : "%s  (%d points)", title, p);
         ImGui::Selectable(head, false, ImGuiSelectableFlags_None);
         ImGui::PopStyleColor();
+        CardTitle(head);
         if (!focused) { default_focus(); focused = true; }   // (RetroAchievements' rows had nothing to focus)
         char state[64] = "not tracked yet";
         if (when) {
@@ -1875,107 +1841,123 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         requested_tab = (tab + 1) % TabCount;
     }
 
-    // The menu fades in and rises a little as it opens (0.18 s), the view behind it dimmed (Theme).
+    // The menu over the whole view, as Reluxe's (the New Super Mario Bros. U Deluxe port's) is: the tabs along a bar across
+    // the top, LB and RB at its ends; the page's rows down the left; what the chosen row does on a card at the right; the
+    // controls along the bottom (2026-12-24, the user: "you didn't make the menu like deluxe. it's still the small version.
+    // it should be on the top of the screen and go across"), in the theme's own colors and font ("just have the colors
+    // and font be like it was before"). A view too narrow for the card beside the rows (3DS mode's tall window) keeps the
+    // notes under their rows. It fades in (0.18 s), the page rising a little; the view behind is dimmed.
     static double opened_at = 0.0;
     if (appearing) opened_at = Now();
     const float rise = static_cast<float>(std::clamp((Now() - opened_at) / .18, 0.0, 1.0));
     const float ease = rise * rise * (3.f - 2.f * rise);
+    const ImVec2 view = io.DisplaySize;
     ImDrawList* back = ImGui::GetBackgroundDrawList();
     if (l.active) {   // the launcher, no game behind it: the mansion on its hill at night
-        DrawMansion(back, io.DisplaySize, static_cast<float>(Now()));
-    } else {
-        back->AddRectFilled({0.f, 0.f}, io.DisplaySize, IM_COL32(4, 5, 14, static_cast<int>(130.f * ease)));
+        DrawMansion(back, view, static_cast<float>(Now()));
     }
+    // (the night's darkest: opaque enough in HDR, where the game behind is far brighter than a glass)
+    back->AddRectFilled({0.f, 0.f}, view, Theme::Fade(Theme::PanelBottom, (l.active ? .72f : .9f) * ease));
 
-    const ImVec2 size{(SwitchMenu() ? 1100.f : 780.f) * scale, 700.f * scale};   // (the header and the tabs: 60 more than before)
-    ImGui::SetNextWindowPos({io.DisplaySize.x * .5f, io.DisplaySize.y * .5f + (1.f - ease) * 16.f * scale},
-                            ImGuiCond_Always, {.5f, .5f});
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    ImGui::SetNextWindowPos({0.f, 0.f}, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(view, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ease);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
     ImGui::Begin("Polterscreen##settings", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    {   // the panel under everything the window draws, then the header: POLTERSCREEN, the game's name, the page's badge
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImVec2 a = ImGui::GetWindowPos(), b{a.x + size.x, a.y + size.y};
-        const float cut = 30.f * scale;
-        draw->PushClipRectFullScreen();   // (the rim, the outline and the shadow stand outside the window)
-        Theme::Panel(draw, a, b, cut, Theme::Fade(Theme::PanelTop, ease), Theme::Fade(Theme::PanelBottom, ease),
-                     Theme::Fade(Theme::Rim, ease), 1.5f * scale);
-        draw->PopClipRect();
-        const ImVec2 pad = ImGui::GetStyle().WindowPadding;
-        const float header = 48.f * scale, mid = a.y + pad.y + header * .5f;
-        const ImU32 ink = Theme::Fade(Theme::Ink, ease);
-        const float title = Theme::Outlined(draw, Theme::title_font, 40.f * scale, {a.x + pad.x + 4.f * scale, mid},
-                                            Theme::Fade(Theme::Rim, ease), ink, "POLTERSCREEN", 1.5f * scale);
-        const char* page = l.active ? "LAUNCHER" : "SETTINGS";
-        const float badge_px = 19.f * scale, badge_w = Theme::Measure(Theme::title_font, badge_px, page, 1.f * scale) + 30.f * scale;
-        const float badge_h = 32.f * scale;
-        {   // the game's name between them, where it fits
-            const char* game = "LUIGI'S MANSION";
-            const float x = a.x + pad.x + 4.f * scale + title + 16.f * scale, px = 22.f * scale;
-            if (x + Theme::Measure(Theme::title_font, px, game, 1.f * scale) + 16.f * scale < b.x - pad.x - badge_w)
-                Theme::Outlined(draw, Theme::title_font, px, {x, mid + 4.f * scale}, Theme::Fade(Theme::Green, ease), ink, game, 1.f * scale);
-        }
-        {   // the page: a gold pill, its name in the navy
-            const ImVec2 pa{b.x - pad.x - badge_w, mid - badge_h * .5f}, pb{b.x - pad.x, mid + badge_h * .5f};
-            Theme::Pill(draw, pa, pb, Theme::Fade(Theme::Accent, ease), ink, 2.f * scale, ease);
-            Theme::Text(draw, Theme::title_font, badge_px, {pa.x + 15.f * scale, mid + 1.f * scale}, ink, page, 1.f * scale);
-        }
-        ImGui::Dummy({0.f, header + 8.f * scale});
-    }
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    // the view's parts: the bar, the rows' column and the card beside it (in the middle of a wide view), the bottom line
+    const float margin = std::max(16.f * scale, view.x * .03f), bar_h = 62.f * scale, foot_h = 54.f * scale;
+    const bool card = view.x >= view.y * 1.25f && view.x - 2.f * margin >= 900.f * scale;
+    float column_w = card ? std::min((view.x - 2.f * margin) * .56f, 1080.f * scale) : std::min(view.x - 2.f * margin, 1000.f * scale);
+    const float gutter = std::max(24.f * scale, view.x * .02f);
+    const float card_w = card ? std::min(view.x - 2.f * margin - column_w - gutter, 860.f * scale) : 0.f;
+    const float block = column_w + (card ? gutter + card_w : 0.f);
+    const float column_x = std::max(margin, (view.x - block) * .5f), card_x = column_x + column_w + gutter;
+    const float top = bar_h + 24.f * scale + (1.f - ease) * 16.f * scale, bottom = view.y - foot_h - 6.f * scale;
+    note_card.on = card;
+    note_card.item = 0;
+    note_card.title.clear();
+    note_card.text.clear();
+    note_card.row_y = -1.f;
+    note_card.labels.clear();
 
-    // Labels take 40% of the width and wrap when they need more. Each tab is a page that
-    // scrolls above the footer (a separator and a line of text) when the view is too short.
-    const float label_width = ImGui::GetContentRegionAvail().x * .4f;
-    const float footer =
-        ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + 1.f;
+    // Labels take 40% of the column and wrap when they need more. Each tab is a page that scrolls in its column.
+    const float label_width = column_w * .4f;
     const auto row = [&](const char* label) {
         Label(label, label_width);
         ImGui::SetNextItemWidth(-FLT_MIN);
     };
-    // The pages' tabs: their names in the titles' face along a dark tray, the page shown a gold pill. LB / RB, PageUp /
-    // PageDown (above) or a click change it; focus stays in the page.
+    // The pages' tabs: their names in capitals along the bar across the top, the page shown lit with a chosen bar under
+    // it, the keys that change it at the bar's ends. LB / RB, PageUp / PageDown (above) or a click change it; focus stays in
+    // the page.
     if (requested_tab >= 0) tab = requested_tab;
     {
         static constexpr const char* names[9] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "ACHIEVEMENTS", "REPORT"};
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        float px = 19.f * scale, track = 1.f * scale;
-        const float pad = 12.f * scale, h = 40.f * scale, in = 4.f * scale;
-        const ImVec2 start = ImGui::GetCursorScreenPos();
-        const float avail = ImGui::GetContentRegionAvail().x;
+        {   // the bar: the panel's night, the theme's line under it with its glow
+            const int start = draw->VtxBuffer.Size;
+            draw->AddRectFilled({0.f, 0.f}, {view.x, bar_h}, Theme::Fade(Theme::PanelTop, ease));
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, {0.f, 0.f}, {0.f, bar_h},
+                                                          Theme::Fade(Theme::PanelTop, ease), Theme::Fade(Theme::PanelBottom, ease));
+            draw->AddRectFilledMultiColor({0.f, bar_h}, {view.x, bar_h + 12.f * scale}, Theme::Fade(Theme::Accent, .22f * ease),
+                                          Theme::Fade(Theme::Accent, .22f * ease), Theme::Fade(Theme::Accent, 0.f), Theme::Fade(Theme::Accent, 0.f));
+            draw->AddRectFilled({0.f, bar_h - 1.5f * scale}, {view.x, bar_h}, Theme::Fade(Theme::Accent, .8f * ease));
+        }
+        // the keys at its ends ("LB / RB", "PgUp / PgDn"), each on a small plate
+        std::string keys = ButtonGlyphs::Keys("{Tabs}"), prev = keys, next;
+        if (const std::size_t at = keys.find(" / "); at != std::string::npos) { prev = keys.substr(0, at); next = keys.substr(at + 3); }
+        const float key_pad = 10.f * scale, key_h = 32.f * scale, mid_y = bar_h * .5f;
+        const auto key_plate = [&](const std::string& k, float x, bool right) {   // its width
+            if (k.empty()) return 0.f;
+            const float w = ImGui::CalcTextSize(k.c_str()).x + 2.f * key_pad;
+            const float x0 = right ? x - w : x;
+            draw->AddRectFilled({x0, mid_y - key_h * .5f}, {x0 + w, mid_y + key_h * .5f}, Theme::Fade(Theme::Accent, .16f * ease), 6.f * scale);
+            draw->AddRect({x0, mid_y - key_h * .5f}, {x0 + w, mid_y + key_h * .5f}, Theme::Fade(Theme::Accent, .7f * ease), 6.f * scale, 0, 1.5f * scale);
+            const ImVec2 ts = ImGui::CalcTextSize(k.c_str());
+            draw->AddText({x0 + key_pad, mid_y - ts.y * .5f}, Theme::Fade(Theme::TextDim, ease), k.c_str());
+            return w;
+        };
+        const float left_w = key_plate(prev, margin, false), right_w = key_plate(next, view.x - margin, true);
+        float px = 19.f * scale, track = 2.5f * scale;
+        const float pad = 14.f * scale, h = bar_h - 14.f * scale;
+        const float x0 = margin + left_w + 24.f * scale, avail = view.x - margin - right_w - 24.f * scale - x0;
         float widths[9], total = 0.f;
         for (int i = 0; i < TabCount; ++i) total += widths[i] = Theme::Measure(Theme::title_font, px, names[i], track);
-        if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (the launcher's eight: smaller)
-            const float k = std::max(.6f, room / total);
+        if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (a narrow view: smaller)
+            const float k = std::max(.5f, room / total);
             px *= k;
             track *= k;
             for (int i = 0; i < TabCount; ++i) widths[i] *= k;
             total *= k;
         }
-        const float gap = std::max(pad * 2.f, (avail - total) / TabCount);   // the strip spans the panel
-        float x = start.x;
-        draw->AddRectFilled(start, {start.x + avail, start.y + h}, Theme::Fade(Theme::Ink, .5f * ease), h * .5f);
+        const float gap = std::clamp((avail - total) / TabCount, pad * 2.f, 64.f * scale);
+        float x = x0 + std::max(0.f, (avail - total - gap * TabCount) * .5f);   // (the strip in the bar's middle)
+        const float y0 = (bar_h - h) * .5f;
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         for (int i = 0; i < TabCount; ++i) {
             const float w = widths[i] + gap;
-            ImGui::SetCursorScreenPos({x, start.y});
+            ImGui::SetCursorScreenPos({x, y0});
             ImGui::PushID(i);
             if (ImGui::InvisibleButton("##tab", {w, h})) tab = i;
             const bool hovered = ImGui::IsItemHovered();
             ImGui::PopID();
             const bool on = tab == i;
-            const ImVec2 pa{x + in, start.y + in}, pb{x + w - in, start.y + h - in};
-            if (on) Theme::Pill(draw, pa, pb, Theme::Fade(Theme::Accent, ease), Theme::Fade(Theme::Rim, ease), 2.f * scale, ease);
-            else if (hovered) draw->AddRectFilled(pa, pb, Theme::Fade(Theme::Rim, .14f * ease), (pb.y - pa.y) * .5f);
-            if (on) Theme::Text(draw, Theme::title_font, px, {x + gap * .5f, start.y + h * .5f}, Theme::Fade(Theme::Ink, ease), names[i], track);
-            else Theme::Outlined(draw, Theme::title_font, px, {x + gap * .5f, start.y + h * .5f}, Theme::Fade(Theme::Rim, ease),
-                                 Theme::Fade(Theme::Ink, ease), names[i], track);
+            if (on || hovered) {
+                draw->AddRectFilledMultiColor({x, y0}, {x + w, y0 + h}, Theme::Fade(Theme::Accent, 0.f),
+                                              Theme::Fade(Theme::Accent, 0.f), Theme::Fade(Theme::Accent, (on ? .22f : .10f) * ease),
+                                              Theme::Fade(Theme::Accent, (on ? .22f : .10f) * ease));
+            }
+            if (on) draw->AddRectFilled({x + 4.f * scale, y0 + h - 3.f * scale}, {x + w - 4.f * scale, y0 + h},
+                                        Theme::Fade(Theme::Chosen, ease));
+            Theme::Text(draw, Theme::title_font, px, {x + gap * .5f, y0 + h * .5f},
+                        Theme::Fade(on ? Theme::Accent : Theme::TextDim, ease), names[i], track,
+                        on ? Theme::Fade(Theme::Accent, .12f * ease) : 0);
             x += w;
         }
         ImGui::PopItemFlag();
-        ImGui::SetCursorScreenPos({start.x, start.y + h + 10.f * scale});
     }
     // A page newly shown (the menu opened, or another tab) focuses the row it names (default_focus). Opening the menu
     // starts its navigation; another tab moves the focus there itself (ImGui kept it near the old page's focused row).
@@ -1983,10 +1965,14 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     const bool fresh = appearing || shown_tab != tab;
     shown_tab = tab;
     if (fresh && !appearing) ImGui::NavMoveRequestCancel();   // (ImGui's own PageUp / PageDown: a page up or down)
+    ImGuiWindow* page_window = nullptr;
     const auto tab_item = [&](const char*, int index) {
         if (index != tab) return false;
-        ImGui::BeginChild("##page", {0.f, -footer}, ImGuiChildFlags_NavFlattened);
+        ImGui::SetCursorScreenPos({column_x, top});
+        ImGui::BeginChild("##page", {column_w, std::max(1.f, bottom - top)}, ImGuiChildFlags_NavFlattened);
+        page_window = ImGui::GetCurrentWindow();
         if (fresh && !appearing) ImGui::SetScrollY(0.f);   // (one scrolling region for every page: from its top)
+        ImGui::Dummy({0.f, 0.f});   // (a page's first note follows no row: NoteCard)
         return true;
     };
     const auto end_tab_item = [] { ImGui::EndChild(); };
@@ -2028,7 +2014,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     const auto original_note = [&](const char* what) {
         if (!original) return;
         ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored(Theme::AccentV, "%s", l.active ? "3DS mode is on (GAME tab)." : "In 3DS mode (GAME tab).");
+        ImGui::TextColored({0.69f, .61f, .96f, 1.f}, "%s", l.active ? "3DS mode is on (GAME tab)." : "In 3DS mode (GAME tab).");
         ImGui::PopTextWrapPos();
         Note(what);
         ImGui::Spacing();
@@ -2597,54 +2583,70 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     }
     requested_tab = -1;
 
-    {   // the footer: a fading rule, then the controls
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        Theme::Rule(ImGui::GetWindowDrawList(), at.x, at.x + ImGui::GetContentRegionAvail().x, at.y,
-                    Theme::Fade(Theme::Accent, .45f * ease));
-        ImGui::Dummy({0.f, 1.f});
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    {   // the chosen row: a band of the theme's light behind it across the column, its line at the left (the pad's or the
+        // keyboard's focus, only for a row there this frame)
+        ImGuiContext& g = *GImGui;
+        ImGuiWindow* nav = g.NavWindow;
+        if (page_window && nav == page_window && g.NavId && g.NavIdIsAlive && g.NavCursorVisible) {
+            const ImRect r = ImGui::WindowRectRelToAbs(nav, nav->NavRectRel[g.NavLayer]);
+            if (r.GetWidth() > 4.f && r.GetHeight() > 4.f) {
+                if (note_card.title.empty())   // (a row with no note: its label on the card all the same)
+                    for (const auto& [y, label] : note_card.labels)
+                        if (y >= r.Min.y - 4.f && y <= r.Max.y) note_card.title = label;
+                const float pad = 5.f * scale, x0 = column_x - 10.f * scale, x1 = column_x + column_w;
+                draw->PushClipRect({x0, nav->InnerClipRect.Min.y}, {x1, nav->InnerClipRect.Max.y}, true);
+                draw->AddRectFilled({x0, r.Min.y - pad}, {x1, r.Max.y + pad}, Theme::Fade(Theme::Accent, .13f * ease), 6.f * scale);
+                draw->AddRectFilled({x0, r.Min.y - pad}, {x0 + 3.f * scale, r.Max.y + pad}, Theme::Fade(Theme::Chosen, ease));
+                draw->PopClipRect();
+            }
+        }
     }
-    {   // the controls along the footer, fitted to the panel's width: narrower gaps, then smaller (a PlayStation pad's
-        // "Create + Options or F1 close" ran past the panel's edge at a 21:9 window's size, 2026-12-10, the user's clip)
+    if (card) {   // the card: what the chosen row does, its label over it, on the theme's panel
+        const ImVec2 a{card_x, top}, b{card_x + card_w, bottom};
+        draw->PushClipRectFullScreen();   // (the edge's glow stands outside it)
+        Theme::Panel(draw, a, b, 26.f * scale, Theme::Fade(Theme::PanelTop, ease), Theme::Fade(Theme::PanelBottom, ease),
+                     Theme::Fade(Theme::Accent, .75f * ease), 1.5f * scale);
+        draw->PopClipRect();
+        const float pad = 26.f * scale, wrap = card_w - 2.f * pad;
+        ImFont* font = ImGui::GetFont();
+        const float size = ImGui::GetFontSize();
+        float y = a.y + pad;
+        draw->PushClipRect({a.x + 4.f * scale, a.y + 4.f * scale}, {b.x - 4.f * scale, b.y - 4.f * scale}, true);
+        if (!note_card.title.empty()) {
+            const float big = size * 1.3f;
+            draw->AddText(font, big, {a.x + pad, y}, Theme::Fade(Theme::Accent, ease), note_card.title.c_str(), nullptr, wrap);
+            y += font->CalcTextSizeA(big, FLT_MAX, wrap, note_card.title.c_str()).y + size * .5f;
+            Theme::Rule(draw, a.x + pad, b.x - pad, y - size * .2f, Theme::Fade(Theme::Accent, .4f * ease));
+            y += size * .3f;
+        }
+        const char* text = !note_card.text.empty() ? note_card.text.c_str() : note_card.title.empty() ? "What the row you're on does shows here." : "";
+        draw->AddText(font, size, {a.x + pad, y}, Theme::Fade(note_card.text.empty() ? Theme::Fade(Theme::TextDim, .6f) : Theme::TextDim, ease),
+                      text, nullptr, wrap);
+        draw->PopClipRect();
+    }
+    {   // the bottom line: POLTERSCREEN, the game and the page at the left, the controls at the right (fitted to the room:
+        // narrower gaps, then smaller; a PlayStation pad's "Create + Options or F1 close" was long)
+        const float y = view.y - foot_h * .5f;
+        Theme::Rule(draw, margin, view.x - margin, view.y - foot_h, Theme::Fade(Theme::Accent, .35f * ease));
+        const float px = 15.f * scale, track = 3.f * scale;
+        float x = margin + Theme::Text(draw, Theme::title_font, px * 1.25f, {margin, y}, Theme::Fade(Theme::Accent, ease), "POLTERSCREEN",
+                                       track, Theme::Fade(Theme::Chosen, .18f * ease));
+        x += 16.f * scale;
+        x += Theme::Text(draw, Theme::title_font, px, {x, y}, Theme::Fade(Theme::TextDim, ease), "LUIGI'S MANSION", track) + 14.f * scale;
+        x += Theme::Text(draw, Theme::title_font, px, {x, y}, Theme::Fade(Theme::Chosen, .85f * ease), l.active ? "LAUNCHER" : "SETTINGS", track);
         const char* wide = l.active ? "{MenuChoose} choose     {Tabs} tabs"
                                     : "{MenuChoose} choose     {MenuBack} back     {Tabs} tabs     {Close} close";
         const char* narrow = l.active ? "{MenuChoose} choose   {Tabs} tabs"
                                       : "{MenuChoose} choose   {MenuBack} back   {Tabs} tabs   {Close} close";
-        const float room = ImGui::GetContentRegionAvail().x;
+        const float room = view.x - margin - (x + 30.f * scale);
         std::string help = ButtonGlyphs::Keys(wide);
         if (ImGui::CalcTextSize(help.c_str()).x > room) help = ButtonGlyphs::Keys(narrow);
-        const float width = ImGui::CalcTextSize(help.c_str()).x;
-        if (width <= room) {
-            ImGui::TextDisabled("%s", help.c_str());
-        } else {
-            const float k = std::max(.75f, room / width), size = ImGui::GetFontSize() * k;
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), size, {at.x, at.y + (ImGui::GetFontSize() - size) * .5f},
-                                                ImGui::GetColorU32(ImGuiCol_TextDisabled), help.c_str());
-            ImGui::Dummy({room, ImGui::GetFontSize()});
-        }
+        const float width = ImGui::CalcTextSize(help.c_str()).x, k = width > room ? std::max(.6f, room / width) : 1.f;
+        const float size = ImGui::GetFontSize() * k;
+        draw->AddText(ImGui::GetFont(), size, {view.x - margin - width * k, y - size * .5f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), help.c_str());
     }
-    {   // what is chosen: a gold rim pulsing around it, as the New Super Mario Bros. menus mark theirs (the pad's or the
-        // keyboard's focus; ImGui's own thin line stays inside it). Behind the page's rows, clipped to the page.
-        ImGuiContext& g = *GImGui;
-        ImGuiWindow* nav = g.NavWindow;
-        const ImRect r = nav ? ImGui::WindowRectRelToAbs(nav, nav->NavRectRel[g.NavLayer]) : ImRect{};
-        // (the item there this frame: a page's focus left on another page's row drew it where that row had been)
-        if (nav && g.NavId && g.NavIdIsAlive && g.NavCursorVisible && nav->RootWindow == ImGui::GetCurrentWindow()->RootWindow &&
-            r.GetWidth() > 4.f && r.GetHeight() > 4.f) {
-            const float pulse = .5f + .5f * std::sin(static_cast<float>(Now()) * 5.5f);
-            const float grow = (3.f + 2.5f * pulse) * scale, tall = r.Max.y - r.Min.y;   // (round ends as the pills' own)
-            const float round = (tall < ImGui::GetFrameHeight() * 2.6f ? tall * .5f : ImGui::GetStyle().FrameRounding) + grow;
-            ImDrawList* draw = ImGui::GetWindowDrawList();
-            const float side = 12.f * scale;
-            draw->PushClipRect({nav->InnerClipRect.Min.x - side, nav->InnerClipRect.Min.y},
-                               {nav->InnerClipRect.Max.x + side, nav->InnerClipRect.Max.y}, true);
-            draw->AddRect({r.Min.x - grow - 3.f * scale, r.Min.y - grow - 3.f * scale}, {r.Max.x + grow + 3.f * scale, r.Max.y + grow + 3.f * scale},
-                          Theme::Fade(Theme::Chosen, .25f * ease), round + 3.f * scale, 0, 3.f * scale);
-            draw->AddRect({r.Min.x - grow, r.Min.y - grow}, {r.Max.x + grow, r.Max.y + grow},
-                          Theme::Fade(Theme::Chosen, (.6f + .4f * pulse) * ease), round, 0, 3.5f * scale);
-            draw->PopClipRect();
-        }
-    }
+    note_card.on = false;   // (the name box, popups: their notes where they are)
     ImGui::End();
     ImGui::PopStyleVar();
 
@@ -2700,7 +2702,7 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     using Code = LauncherSnapshot::Code;
     using Update = LauncherSnapshot::Update;
     const auto& style = ImGui::GetStyle();
-    const ImVec4 good{.55f, .95f, .5f, 1.f}, bad{1.f, .62f, .52f, 1.f}, accent = Theme::AccentV;
+    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{0.69f, .61f, .96f, 1.f};
     // A newer release (polterscreen's launcher looks when it starts): put in place here, or its page
     if (l.update != Update::None) {
         ImGui::PushTextWrapPos(0.f);
@@ -2736,24 +2738,13 @@ void Overlay::DrawLauncher(const LauncherSnapshot& l, float label_width,
     }
     // Play: the first and largest button, focused when it can start the game
     ImGui::BeginDisabled(!l.can_play);
-    for (const ImGuiCol c : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, ImGuiCol_Border})
-        ImGui::PushStyleColor(c, ImVec4{0.f, 0.f, 0.f, 0.f});   // (drawn below)
-    const float play_h = ImGui::GetFrameHeight() * 1.9f;
-    const bool play_pressed = ImGui::Button("##play", {-FLT_MIN, play_h});
-    ImGui::PopStyleColor(4);
-    {   // a big glossy green pill with a white rim (gold while pressed), PLAY in the titles' face
-        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(), held = ImGui::IsItemActive();
-        const float k = ImGui::GetStyle().Alpha, rim = std::max(2.f, play_h * .06f);
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImU32 fill = held ? Theme::Accent : hot ? IM_COL32(108, 218, 92, 255) : Theme::Green;
-        Theme::Pill(draw, {a.x + rim, a.y + rim}, {b.x - rim, b.y - rim}, Theme::Fade(fill, k), Theme::Fade(Theme::Rim, k), rim, k);
-        const float px = play_h * .66f, track = px * .04f;
-        const float tw = Theme::Measure(Theme::title_font, px, "PLAY", track);
-        Theme::Outlined(draw, Theme::title_font, px, {(a.x + b.x - tw) * .5f, (a.y + b.y) * .5f}, Theme::Fade(Theme::Rim, k),
-                        Theme::Fade(Theme::Ink, k), "PLAY", track);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+    if (ImGui::Button("Play", {-FLT_MIN, ImGui::GetFrameHeight() * 1.7f})) {
+        Act(OverlayAction::Kind::LauncherPlay);
     }
-    if (play_pressed) Act(OverlayAction::Kind::LauncherPlay);
+    CardTitle("Play");
+    if (note_card.on) Note("Starts the game with these settings.");   // (the card's only: under it, it would say nothing new)
+    ImGui::PopStyleColor();
     ImGui::EndDisabled();
     // Focused too when it becomes possible after the page showed (the game file and the native code still being
     // looked at in its first frame left the focus on the GAME tab: the pad's A chose the tab, 2026-12-05), and when
@@ -3140,7 +3131,7 @@ void Overlay::DrawSaveSync(const LauncherSnapshot& l, float label_width) {
 void Overlay::DrawReport(const LauncherSnapshot& l, float label_width, const std::function<void()>& default_focus) {
     using Report = LauncherSnapshot::Report;
     const auto& style = ImGui::GetStyle();
-    const ImVec4 good{.55f, .95f, .5f, 1.f}, bad{1.f, .62f, .52f, 1.f}, accent = Theme::AccentV;
+    const ImVec4 good{.53f, .89f, .6f, 1.f}, bad{1.f, .55f, .45f, 1.f}, accent{0.69f, .61f, .96f, 1.f};
     const float half = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) / 2.f;
     const auto wrapped = [](const ImVec4& color, const std::string& text) {
         ImGui::PushTextWrapPos(0.f);
