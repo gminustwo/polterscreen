@@ -1681,6 +1681,112 @@ void Overlay::DrawAchievementToast(float scale, float width) {
                   nullptr, wrap);
 }
 
+/// Logging in from a phone (native/runtime/lm/ra_phone.cpp): its code over the menu while phone_code; when it goes, the pad
+/// back on the RetroAchievements rows (phone_refocus: on the row Refocus is called after)
+static bool phone_code = false, phone_refocus = false;
+static int phone_opened = -1;   // (the frame: the press that opened it isn't one for the code)
+static void Refocus() {
+    if (!phone_refocus) return;
+    phone_refocus = false;
+    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+    ImGui::SetNavCursorVisible(true);
+}
+
+/// The code a phone's camera reads, on a card over the menu, with what's left of its 5 minutes. Its own window above the menu
+/// takes the buttons and clicks: back (B, Esc, a click) closes it, choose (A, Enter) makes one for this computer's next address
+/// when it has more than one (a phone that can't open the page may be on another of its networks). True while it is up.
+static bool DrawPhoneCode(float scale, float ease) {
+    if (!phone_code) return false;
+    static LmRaPhone p;
+    lm_ra_phone_now(&p);
+    if (p.state == LM_RA_PHONE_DONE || p.state == LM_RA_PHONE_OFF) {
+        phone_code = false;
+        phone_refocus = true;
+        return false;
+    }
+    auto& io = ImGui::GetIO();
+    const ImVec2 view = io.DisplaySize;
+    ImGui::SetNextWindowPos({0.f, 0.f});
+    ImGui::SetNextWindowSize(view);
+    ImGui::SetNextWindowFocus();
+    ImGui::Begin("##phonecode", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+                                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled({0.f, 0.f}, view, IM_COL32(0, 0, 0, static_cast<int>(140 * ease)));
+    ImFont* font = ImGui::GetFont();
+    const float pad = 26.f * scale, title_px = 22.f * scale, body = ImGui::GetFontSize();
+    const float side = std::min(340.f * scale, view.y * .48f);
+    const float w = std::min(std::max(side + 2.f * pad, 560.f * scale), view.x - 32.f * scale), wrap = w - 2.f * pad;
+    const char* about = "Scan it with your phone's camera, then type your RetroAchievements name and password on the page it opens. "
+                        "The phone has to be on this computer's network (the same Wi-Fi).";
+    const float about_h = font->CalcTextSizeA(body, FLT_MAX, wrap, about).y;
+    const float problem_h = p.problem[0] ? font->CalcTextSizeA(body, FLT_MAX, wrap, p.problem).y + 6.f * scale : 0.f;
+    const float h = pad + title_px * 1.4f + 14.f * scale + side + 14.f * scale + problem_h + about_h + 10.f * scale + body * 1.3f +
+                    10.f * scale + body + pad;
+    const ImVec2 a{(view.x - w) * .5f, std::max(8.f * scale, (view.y - h) * .5f)}, b{a.x + w, a.y + h};
+    Theme::Panel(draw, a, b, 22.f * scale, Theme::Fade(Theme::PanelTop, ease), Theme::Fade(Theme::PanelBottom, ease),
+                 Theme::Fade(Theme::Accent, .9f * ease), 2.f * scale);
+    float y = a.y + pad;
+    const char* title = "LOG IN WITH YOUR PHONE";
+    const float track = 3.f * scale, tw = Theme::Measure(Theme::title_font, title_px, title, track);
+    Theme::Text(draw, Theme::title_font, title_px, {(view.x - tw) * .5f, y + title_px * .5f}, Theme::Fade(Theme::Accent, ease), title,
+                track, Theme::Fade(Theme::Accent, .12f * ease));
+    y += title_px * 1.4f;
+    Theme::Rule(draw, a.x + pad, b.x - pad, y, Theme::Fade(Theme::Accent, .4f * ease));
+    y += 14.f * scale;
+    const ImVec2 ca{std::floor((view.x - side) * .5f), std::floor(y)};
+    draw->AddRectFilled(ca, {ca.x + side, ca.y + side}, Theme::Fade(IM_COL32(255, 255, 255, 255), ease), 8.f * scale);
+    if (p.size && p.state == LM_RA_PHONE_WAITING) {
+        // (whole pixels, with the free edge that readers need)
+        const float one = std::max(1.f, std::floor(side / static_cast<float>(p.size + 8))), at = (side - one * p.size) * .5f;
+        const ImVec2 o{std::floor(ca.x + at), std::floor(ca.y + at)};
+        for (int r = 0; r < p.size; r++)
+            for (int c = 0; c < p.size; c++) {
+                int end = c;
+                while (end < p.size && p.dark[r * p.size + end]) end++;
+                if (end > c) draw->AddRectFilled({o.x + c * one, o.y + r * one}, {o.x + end * one, o.y + (r + 1) * one}, Theme::Fade(IM_COL32(0, 0, 0, 255), ease));
+                c = end;
+            }
+    } else {
+        const char* t = p.state == LM_RA_PHONE_LOGGING_IN ? "Logging in..." : p.state == LM_RA_PHONE_FAILED ? "No code" : "...";
+        const ImVec2 ts = font->CalcTextSizeA(body * 1.3f, FLT_MAX, 0.f, t);
+        draw->AddText(font, body * 1.3f, {ca.x + (side - ts.x) * .5f, ca.y + (side - ts.y) * .5f}, Theme::Fade(Theme::PanelBottom, ease), t);
+    }
+    y += side + 14.f * scale;
+    if (p.problem[0]) {
+        draw->AddText(font, body, {a.x + pad, y}, Theme::Fade(Theme::Chosen, ease), p.problem, nullptr, wrap);
+        y += problem_h;
+    }
+    draw->AddText(font, body, {a.x + pad, y}, Theme::Fade(Theme::TextDim, ease), about, nullptr, wrap);
+    y += about_h + 10.f * scale;
+    if (p.state == LM_RA_PHONE_WAITING) {
+        char left[48];
+        std::snprintf(left, sizeof left, "%d:%02d left", p.seconds_left / 60, p.seconds_left % 60);
+        const ImVec2 ts = font->CalcTextSizeA(body * 1.3f, FLT_MAX, 0.f, left);
+        draw->AddText(font, body * 1.3f, {(view.x - ts.x) * .5f, y}, Theme::Fade(Theme::Chosen, ease), left);
+    }
+    y += body * 1.3f + 10.f * scale;
+    const std::string help = ButtonGlyphs::Keys(p.addresses > 1 && p.state == LM_RA_PHONE_WAITING
+                                                    ? "{MenuBack} close     {MenuChoose} a code for this computer's other address"
+                                                    : "{MenuBack} close");
+    const ImVec2 hs = ImGui::CalcTextSize(help.c_str());
+    draw->AddText({(view.x - hs.x) * .5f, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), help.c_str());
+    ImGui::End();
+
+    const ImGuiKey choose = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+    const ImGuiKey back = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
+    if (ImGui::GetFrameCount() == phone_opened) {
+    } else if (ImGui::IsKeyPressed(back, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        phone_code = false;
+        phone_refocus = true;
+        lm_ra_phone_stop();
+    } else if (ImGui::IsKeyPressed(choose, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+        lm_ra_phone_start();
+    }
+    return true;
+}
+
 /// The account the achievements earned here go to (native/runtime/lm/retroach.cpp): logged out, its name and password (sent
 /// once, for a token) and Log in; logged in, what is on the account and Log out. As PrimeRecomp's Achievements tab
 /// (2026-12-24, the user: "where is the retro acheivements log in?")
@@ -1723,6 +1829,16 @@ static bool RetroAchievementsRows(const std::function<void()>& default_focus) { 
             std::memset(pass, 0, sizeof pass);
         }
         if (st.msg[0] && !busy) Note(st.msg);
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button("Log in with your phone", {-FLT_MIN, 0.f})) {
+            phone_code = true;
+            phone_opened = ImGui::GetFrameCount();
+            lm_ra_phone_start();
+        }
+        ImGui::EndDisabled();
+        Refocus();
+        Note("Shows a code for your phone's camera. It opens a page that this computer serves, where you type your name and "
+             "password on the phone instead. The phone has to be on this computer's network (the same Wi-Fi).");
         Note("No account yet? Make one at retroachievements.org. On a Steam Deck, Steam + X opens a keyboard.");
         return true;
     }
@@ -1730,6 +1846,7 @@ static bool RetroAchievementsRows(const std::function<void()>& default_focus) { 
     std::snprintf(line, sizeof line, "Logged in as %s", st.user);
     ImGui::Selectable(line, false);   // (a row the pad goes to, as above)
     default_focus();
+    Refocus();   // (logged in from the phone: the pad on this row)
     if (st.msg[0] && std::strcmp(st.msg, "Logged in.")) Note(st.msg);
     if (st.points) {
         std::snprintf(line, sizeof line, "%u points in Casual mode on the account.", static_cast<unsigned>(st.points));
@@ -1834,10 +1951,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     // An eighth page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
     const int TabCount = l.report_tab ? 9 : 8;
     if (tab >= TabCount) tab = 0;
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
+    if (phone_code) {   // (the phone's code over the page: DrawPhoneCode)
+    } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
         requested_tab = (tab + TabCount - 1) % TabCount;
-    }
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) {
+    } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) {
         requested_tab = (tab + 1) % TabCount;
     }
 
@@ -2649,6 +2766,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     note_card.on = false;   // (the name box, popups: their notes where they are)
     ImGui::End();
     ImGui::PopStyleVar();
+    const bool phone_up = DrawPhoneCode(scale, ease);
 
     // Video settings that make no preset are the player's own (set by hand, the Steam Deck button, an older version's
     // settings.ini): kept, so the Video preset row's Custom brings them back after a preset replaced them
@@ -2689,7 +2807,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     }
 
     // Back out of the menu with B (the bottom face button) or Escape when nothing is being edited.
-    if (!ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
+    if (!phone_up && !ImGui::IsAnyItemActive() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
                                       ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
                                       ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false) ||
                                       ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false))) {

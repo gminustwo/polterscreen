@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(lm_native C CXX)
-set(LM_NATIVE_VERSION "0.0.1j")   # the launcher shows it; the native code's module.json records it
+set(LM_NATIVE_VERSION "0.0.1k")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry, so an
 # older build folder never keeps another.
@@ -218,7 +218,8 @@ set(LM_NATIVE_SOURCES
   runtime/lm/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/lm/ini.cpp runtime/lm/user_move.cpp runtime/lm/mods.cpp runtime/lm/patch.cpp runtime/lm/layered_fs.cpp runtime/lm/overlay_host.cpp
   runtime/lm/music.cpp runtime/lm/music_decoders.c runtime/lm/amiibo.cpp runtime/lm/achievements.cpp
-  runtime/lm/launcher.cpp runtime/lm/discord.cpp runtime/lm/retroach.cpp runtime/lm/rcheevos_unity.c
+  runtime/lm/launcher.cpp runtime/lm/discord.cpp runtime/lm/retroach.cpp runtime/lm/rcheevos_unity.c runtime/lm/ra_phone.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../externals/qrcodegen/qrcodegen.c
   runtime/lm/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/lm/overlay.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
