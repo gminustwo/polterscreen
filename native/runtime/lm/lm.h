@@ -136,6 +136,8 @@ void lm_achievements_rebase(void);         /* a save state loaded: no event in w
 int lm_achievement_count(void);
 int lm_achievement_info(int i, const char **title, const char **description, int *points, int *tracked, long long *when);
 int lm_achievement_toast(float *age);
+uint32_t lm_achievement_set_id(int i);      /* its achievement in RetroAchievements' set */
+void lm_ra_start(const char *settings_path, int game);   /* lm/retroach.cpp (src/lm/retroach.h): RetroAchievements */
 void lm_player_frame(void);         /* the game's thread, each frame: the cheats made, the player read for the rumble */
 struct CPU;
 int lm_game_hook(struct CPU *c);

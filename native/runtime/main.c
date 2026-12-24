@@ -1036,6 +1036,7 @@ int main(int argc, char **argv) {
     lm_save_sync_start("user", g_input_none);
     lm_settings_load(settings);
     lm_achievements_load(settings);
+    lm_ra_start(settings, 1);   /* RetroAchievements: the game's session and what's earned sent, when logged in (lm/retroach.cpp) */
     if (lm_original_3ds_start()) video_option("layout", "stacked");   /* 3DS mode: both screens as the console has them, in
                                                                          place of the launcher's --layout=single */
     else if (lm_settings_aspect_4_3()) video_option("window_aspect", "4:3");   /* 4:3 mode: a window of its shape */

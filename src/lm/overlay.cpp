@@ -25,6 +25,7 @@
 #include "lm/frame_rate.h"
 #include "lm/overlay.h"
 #include "lm/presentation.h"
+#include "lm/retroach.h"
 
 namespace LM {
 namespace {
@@ -1177,10 +1178,12 @@ static void DrawMansion(ImDrawList* draw, ImVec2 d, float t) {
 }
 
 /// A text field chosen with the pad's choosing button starts typing (ImGui types only on the pad's top face button: the
-/// Steam Deck's keyboard never came up)
+/// Steam Deck's keyboard never came up). Not on the press that ended its typing (ImGui's own way out with the pad), which
+/// had started it again at once: a pad could never leave a text field (2026-12-24, found on RetroAchievements' login)
 static void ChooseToType() {
     const ImGuiKey choose = ImGui::GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
-    if (ImGui::IsItemFocused() && !ImGui::IsItemActive() && ImGui::IsKeyPressed(choose, false)) ImGui::SetKeyboardFocusHere(-1);
+    if (ImGui::IsItemFocused() && !ImGui::IsItemActive() && !ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(choose, false))
+        ImGui::SetKeyboardFocusHere(-1);
 }
 
 /// polterscreen: a gamepad combo's capture (Quick save, Quick load) counting down to when it takes what is held. `until`
@@ -1638,8 +1641,79 @@ void Overlay::DrawAchievementToast(float scale, float width) {
                   nullptr, wrap);
 }
 
-/// The ACHIEVEMENTS page: the set's 49, earned ones lit with the day, the ones not tracked yet said so.
+/// The account the achievements earned here go to (native/runtime/lm/retroach.cpp): logged out, its name and password (sent
+/// once, for a token) and Log in; logged in, what is on the account and Log out. As PrimeRecomp's Achievements tab
+/// (2026-12-24, the user: "where is the retro acheivements log in?")
+static void RetroAchievementsRows(const std::function<void()>& default_focus) {
+    static char user[64], pass[256];
+    LmRaStatus st{};
+    lm_ra_status(&st);
+    Section("RETROACHIEVEMENTS");
+    static constexpr const char* about =
+        "Sends the achievements you earn here to your RetroAchievements account (retroachievements.org), to its Luigi's "
+        "Mansion set for the GameCube, which these follow. They count there in Casual mode, as RetroAchievements allows for "
+        "ports like this one; achievements you earned here before logging in go too. Only a login token is kept, in "
+        "user/lm/retroachievements.txt, not your password.";
+    if (st.state == LM_RA_UNAVAILABLE) {
+        Note(about);
+        Note(st.msg);
+        return;
+    }
+    const float label_width = ImGui::GetContentRegionAvail().x * .4f;
+    if (!st.logged_in) {
+        ImGui::Selectable("Not logged in", false);   // (a row the pad goes to: the words under it come into view with it)
+        default_focus();
+        Note(about);
+        if (!user[0] && st.user[0] && !ImGui::IsAnyItemActive()) std::snprintf(user, sizeof user, "%s", st.user);
+        Label("Username", label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##rauser", "Your RetroAchievements name", user, sizeof user);
+        ChooseToType();
+        Label("Password", label_width);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool enter = ImGui::InputTextWithHint("##rapass", "Not filled in", pass, sizeof pass,
+                                                    ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+        ChooseToType();
+        const bool busy = st.state == LM_RA_WORKING, ready = user[0] && pass[0] && !busy;
+        ImGui::BeginDisabled(!ready);
+        const bool pressed = ImGui::Button(busy ? "Logging in..." : "Log in", {-FLT_MIN, 0.f});
+        ImGui::EndDisabled();
+        if ((pressed || enter) && ready) {
+            lm_ra_login(user, pass);
+            std::memset(pass, 0, sizeof pass);
+        }
+        if (st.msg[0] && !busy) Note(st.msg);
+        Note("No account yet? Make one at retroachievements.org. On a Steam Deck, Steam + X opens a keyboard.");
+        return;
+    }
+    char line[512];
+    std::snprintf(line, sizeof line, "Logged in as %s", st.user);
+    ImGui::Selectable(line, false);   // (a row the pad goes to, as above)
+    default_focus();
+    if (st.msg[0] && std::strcmp(st.msg, "Logged in.")) Note(st.msg);
+    if (st.points) {
+        std::snprintf(line, sizeof line, "%u points in Casual mode on the account.", static_cast<unsigned>(st.points));
+        Note(line);
+    }
+    if (st.counted) {
+        std::snprintf(line, sizeof line, "%d of the achievements earned here are on the account.", st.on_account);
+        std::string more = line;
+        if (st.waiting) more += " " + std::to_string(st.waiting) + " more still to send: " +
+                                (st.state == LM_RA_OFFLINE ? "they go once RetroAchievements can be reached." : "on their way.");
+        if (st.unplaced) more += " " + std::to_string(st.unplaced) + " earned here have no matching achievement in the set, so they aren't sent.";
+        Note(more.c_str());
+    } else {
+        Note("What's on the account shows once you're playing: the game tells RetroAchievements you're playing it and sends what's yours.");
+    }
+    if (ImGui::Button("Log out", {-FLT_MIN, 0.f})) lm_ra_logout();
+    Note("Forgets the login on this computer: user/lm/retroachievements.txt is deleted. Achievements earned here stay, and go "
+         "to the next account you log in with.");
+}
+
+/// The ACHIEVEMENTS page: RetroAchievements' login, then the set's 49, earned ones lit with the day, the ones not tracked
+/// yet said so.
 void Overlay::DrawAchievements(const std::function<void()>& default_focus) {
+    RetroAchievementsRows(default_focus);
     const int n = lm_achievement_count();
     int have = 0, points = 0, total = 0, tracked_count = 0;
     for (int i = 0; i < n; ++i) {
@@ -1655,7 +1729,6 @@ void Overlay::DrawAchievements(const std::function<void()>& default_focus) {
                   "RetroAchievements' set for the GameCube game, earned here as it happens in play (not for what a save "
                   "file already holds) and not while a cheat is on. %d of the %d are tracked so far.", tracked_count, n);
     Note(line);
-    bool first = true;
     for (int i = 0; i < n; ++i) {
         const char *title, *description; int p, tracked; long long when;
         if (!lm_achievement_info(i, &title, &description, &p, &tracked, &when)) continue;
@@ -1666,7 +1739,6 @@ void Overlay::DrawAchievements(const std::function<void()>& default_focus) {
         std::snprintf(head, sizeof head, p == 1 ? "%s  (%d point)" : "%s  (%d points)", title, p);
         ImGui::Selectable(head, false, ImGuiSelectableFlags_None);
         ImGui::PopStyleColor();
-        if (first) { default_focus(); first = false; }
         char state[64] = "not tracked yet";
         if (when) {
             const std::time_t at = static_cast<std::time_t>(when);

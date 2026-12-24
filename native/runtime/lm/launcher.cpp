@@ -3721,6 +3721,8 @@ int Launcher() {
     lm_settings_load(settings.c_str());
     lm_save_sync_start(Utf8(S.user).c_str(), 0);   // save sync (save_sync.cpp), when set up: the server asked now
     lm_discord_start(1);   // Discord Rich Presence: "In the launcher" (discord.cpp)
+    lm_achievements_load(settings.c_str());
+    lm_ra_start(settings.c_str(), 0);   // RetroAchievements: its login from the ACHIEVEMENTS tab (retroach.cpp)
     {
         char* base = SDL_GetBasePath();
         lm_mods_init(Utf8(S.user).c_str(), settings.c_str(), base ? base : "");

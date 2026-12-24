@@ -40,9 +40,12 @@ have been played. The rest of the mansion has not been tried yet.
   entry lists them in the game's own menu (the choose button turns one on or off), and the launcher's GAME tab has them too.
 - **Achievements**: the 49 of [RetroAchievements](https://retroachievements.org/game/4325)' set for the GameCube game (its
   names, descriptions and points), earned as they happen in play and not while a cheat is on, with a notice when one is
-  earned and an **ACHIEVEMENTS** tab listing them. They are kept in `user/lm/achievements.ini`, not on RetroAchievements'
-  site (it has no set for the 3DS game). 10 are tracked so far: the fire, water and ice medals, Mario's five things, and 5
-  and 50 Boos; the others show as not tracked yet.
+  earned and an **ACHIEVEMENTS** tab listing them. They are kept in `user/lm/achievements.ini`, and log in to
+  RetroAchievements at the top of that tab (in the launcher or in game) to have them sent to your account, to the GameCube
+  set in Casual mode, as RetroAchievements allows for ports: ones earned before logging in or while offline go too. Only
+  the login's token is kept (`user/lm/retroachievements.txt`), not your password; Log out deletes it. Needs curl (part of
+  Windows 10 and 11). 10 are tracked so far: the fire, water and ice medals, Mario's five things, and 5 and 50 Boos; the
+  others show as not tracked yet.
 - English, French and Spanish.
 
 ## Play
@@ -191,6 +194,6 @@ the native *Super Mario 3D Land* and *Metroid: Samus Returns* ports: their recom
 
 ## License
 
-`native/` is GPL-3.0-or-later (`native/LICENSE`); `src/` and `tools/` are GPL-2.0-or-later (`license.txt`). Dear ImGui and AMD
-FidelityFX FSR 1 are MIT. *Luigi's Mansion* belongs to Nintendo; this project contains none of it and is not affiliated with
-Nintendo.
+`native/` is GPL-3.0-or-later (`native/LICENSE`); `src/` and `tools/` are GPL-2.0-or-later (`license.txt`). Dear ImGui, AMD
+FidelityFX FSR 1 and RetroAchievements' rcheevos (`externals/rcheevos`) are MIT. *Luigi's Mansion* belongs to Nintendo;
+this project contains none of it and is not affiliated with Nintendo.

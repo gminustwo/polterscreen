@@ -1,8 +1,9 @@
 // Achievements (2026-12-24, the user: "add retro achievements. there is a pdf on the desktop with all of them from the
 // gamecube game. match those events in this game"): RetroAchievements' set for the GameCube game, its 49 achievements with
-// their names, descriptions and points, earned here in the 3DS game. Kept by polterscreen in user/lm/achievements.ini (not
-// on RetroAchievements' site: it has no set for the 3DS game, and polterscreen is no emulator of theirs). As there, one is
-// earned when it happens in play, not for what a save file already holds, and not while a cheat is on.
+// their names, descriptions and points, earned here in the 3DS game. Kept by polterscreen in user/lm/achievements.ini, and
+// sent to the player's RetroAchievements account once they log in (lm/retroach.cpp: Casual mode, as RetroAchievements
+// allows ports since 2026-12-06; each one's place in the set is its set_id). As there, one is earned when it happens in
+// play, not for what a save file already holds, and not while a cheat is on.
 //
 // Read on the game's thread each frame (ui.cpp, after the screens are looked at): the game's progress record and its event
 // variables, compared with the frame before; a new file, a save state loaded or the title starts the comparison again.
@@ -27,6 +28,7 @@
 #include "lm.h"
 #include "lm/cheats.h"
 #include "lm/ini.h"
+#include "lm/retroach.h"
 #include "cpu.h"
 extern "C" uint32_t k_region_state(uint32_t addr);   // kernel.c
 
@@ -45,59 +47,60 @@ struct Achievement {
     int points;
     Kind kind;
     uint32_t a, b;   // ProgBit: offset, bit; BooCount: the number
+    uint32_t set_id; // its achievement in RetroAchievements' set (lm/retroach.cpp; from the set's page, 2026-12-24)
 };
 
 // RetroAchievements' order (the set's display order)
 constexpr Achievement List[] = {
-    {"musical_madness", "Musical Madness", "Hear Totaka's Song", 0, Kind::None, 0, 0},
-    {"long_way_to_mastery", "A Long Way to Mastery", "Disappoint Professor E. Gadd twice in the tutorial without leaving", 1, Kind::None, 0, 0},
-    {"ghost_bustin", "Ghost Bustin'", "Make Professor E. Gadd proud by catching at least 10 ghosts in the tutorial", 2, Kind::None, 0, 0},
-    {"mansion_express", "Mansion Express", "Warp to the Foyer", 1, Kind::None, 0, 0},
-    {"freaky_ghost_baby", "Uh, Freaky Ghost Baby", "Capture Chauncey", 3, Kind::None, 0, 0},
-    {"mario_is_missing", "Mario Is Missing!", "Capture Neville, Lydia and Chauncey, then obtain Chauncey's key within the first 7 minutes of a Hidden Mansion run", 10, Kind::None, 0, 0},
-    {"boosting_out", "BOOsting Out!", "Set free a hoard of Boos that have been locked away for good", 3, Kind::None, 0, 0},
-    {"boosting_confidence", "BOOsting the Confidence", "Capture 5 Boos", 2, Kind::BooCount, 5, 0},
-    {"burn_it_all_down", "Burn It All Down!", "Unlock the ability to use fire with your Poltergust", 3, Kind::ProgBit, 0x359, 5},
-    {"squeaky_clean", "Squeaky Clean", "Find Mario's Hat, you better keep an eye on it!", 3, Kind::ProgBit, 0x362, 4},
-    {"new_gardener", "The New Gardener", "Unlock the ability to use water with your Poltergust", 4, Kind::ProgBit, 0x359, 7},
-    {"glow_up", "Glow Up", "Capture Bogmire", 5, Kind::None, 0, 0},
-    {"speedrun_ready", "Speedrun Ready", "Capture Bogmire in a single ghost battle without letting him break free", 25, Kind::None, 0, 0},
-    {"you_got_mail", "You Got Mail", "Find Mario's Letter, you better keep an eye on it!", 5, Kind::ProgBit, 0x363, 0},
-    {"key_to_fitness", "The Key to Fitness", "Find the first floor shortcut key", 1, Kind::None, 0, 0},
-    {"dinner_served_cold", "Dinner Is Served Cold Today", "Unlock the ability to use ice with your Poltergust", 5, Kind::ProgBit, 0x359, 6},
-    {"gold_inside_the_moon", "The Gold Inside the Moon", "Find Mario's Star, you better keep an eye on it!", 5, Kind::ProgBit, 0x362, 5},
-    {"bowsers_best_buddy", "Bowser's Best Buddy", "Find Mario's Glove, you better keep an eye on it!", 5, Kind::ProgBit, 0x362, 6},
-    {"dangerous_territory", "Stepping in Dangerous Territory", "Find Mario's Shoe, you better keep an eye on it!", 5, Kind::ProgBit, 0x362, 7},
-    {"ice_dreams", "Ice Dreams", "Capture Boolossus", 5, Kind::None, 0, 0},
-    {"boold_of_you", "BOOld of You to BOOll up Like That", "Freeze at least 10 Little Boos at once using an ice ball during the Boolossus fight", 5, Kind::None, 0, 0},
-    {"telephone_prank", "Telephone Prank", "Learn about Uncle Grimmly and successfully escape a pack of ghosts", 2, Kind::None, 0, 0},
-    {"stealthy", "Stealthy", "Capture the 3 Speedy Spirits that can only be found during the blackout", 5, Kind::None, 0, 0},
-    {"final_laugh", "The Final Laugh", "Obtain the Spade Key and gain access to the Secret Altar", 2, Kind::None, 0, 0},
-    {"its_lit", "It's Lit", "Turn on the lights in every possible area in the mansion", 5, Kind::None, 0, 0},
-    {"art_emporium", "Luigi's Art Emporium", "Collect all 19 Big Pearls before capturing King Boo", 25, Kind::None, 0, 0},
-    {"boo_ya_gonna_call", "BOO Ya Gonna Call?", "Capture all 50 Boos before capturing King Boo", 5, Kind::BooCount, 50, 0},
-    {"green_thumb", "Mr. Green Thumb", "Earn a gold diamond after taking excellent care of the Boneyard plant", 2, Kind::None, 0, 0},
-    {"crowned_the_victor", "Crowned the Victor", "Capture King Boo and beat the game", 10, Kind::None, 0, 0},
-    {"penniless_plumber", "Penniless Plumber", "Beat the game with less than 4,999,999G on hand and earn the Rank H NEW Mansion", 25, Kind::None, 0, 0},
-    {"real_mansion", "The REAL Mansion", "Beat the Hidden Mansion with at least 150,000,000G on hand and earn the Rank A NEW Mansion", 25, Kind::None, 0, 0},
-    {"art_collector", "Art Collector", "Get a gold frame for every portrait ghost in the Gallery", 10, Kind::None, 0, 0},
-    {"golden_child", "The Golden Child", "Capture Chauncey in the Hidden Mansion with at least 90 HP remaining", 25, Kind::None, 0, 0},
-    {"graveyard_gauntlet", "Graveyard Gauntlet", "Capture Bogmire in the Hidden Mansion with at least 90 HP remaining", 10, Kind::None, 0, 0},
-    {"afraid_of_unicorns", "Afraid of Unicorns", "Capture Boolossus in the Hidden Mansion with at least 90 HP remaining", 25, Kind::None, 0, 0},
-    {"coroner_of_the_crown", "Coroner of the Crown", "Capture King Boo in the Hidden Mansion with at least 90 HP remaining", 25, Kind::None, 0, 0},
-    {"double_crown", "Double Crown", "Capture King Boo in the Hidden Mansion", 10, Kind::None, 0, 0},
-    {"high_dive_champion", "High Dive Champion", "Capture the Gold Mouse in the Sealed Room", 5, Kind::None, 0, 0},
-    {"bricked_up", "Bricked Up", "Beat the game with all 61 Gold Bars collected in the Normal Mansion, or all 76 in the Hidden Mansion", 10, Kind::None, 0, 0},
-    {"hidden_riches", "Hidden Riches", "Collect all 30 Emeralds, Sapphires, and Rubies in the Normal Mansion, or all 15 in the Hidden Mansion", 5, Kind::None, 0, 0},
-    {"shiny_seeker", "Shiny Seeker", "Find 15 Silver Diamonds in the Hidden Mansion", 10, Kind::None, 0, 0},
-    {"hide_and_squeak", "Hide and Squeak", "Find all 30 Silver Diamonds in the Hidden Mansion", 10, Kind::None, 0, 0},
-    {"heart_thief", "Mr. Heart Thief", "Capture 3 ghosts within a single ghost battle in the Normal Mansion", 3, Kind::None, 0, 0},
-    {"heartthrob", "Mr. Heartthrob", "Capture 5 ghosts within a single ghost battle in the Hidden Mansion", 5, Kind::None, 0, 0},
-    {"inversion_exertion", "Inversion Exertion", "Capture a ghost while upside-down", 1, Kind::None, 0, 0},
-    {"booring_to_see", "BOOrning to See Them Like That", "Use a certain element on a Boo to capture it faster", 1, Kind::None, 0, 0},
-    {"absabootley", "Absabootley BOOtiful", "Deal at least 150 HP of damage and capture a Boo without letting it escape to another room", 50, Kind::None, 0, 0},
-    {"makes_me_feel_good", "Makes Me Feel Good", "Deal at least 100 HP of damage and capture a portrait ghost in the Hidden Mansion in under 5 seconds", 10, Kind::None, 0, 0},
-    {"double_grounded", "Double Grounded", "Capture both Henry and Orville in a single ghost battle without letting either break free", 25, Kind::None, 0, 0},
+    {"musical_madness", "Musical Madness", "Hear Totaka's Song", 0, Kind::None, 0, 0, 438141},
+    {"long_way_to_mastery", "A Long Way to Mastery", "Disappoint Professor E. Gadd twice in the tutorial without leaving", 1, Kind::None, 0, 0, 438142},
+    {"ghost_bustin", "Ghost Bustin'", "Make Professor E. Gadd proud by catching at least 10 ghosts in the tutorial", 2, Kind::None, 0, 0, 438143},
+    {"mansion_express", "Mansion Express", "Warp to the Foyer", 1, Kind::None, 0, 0, 406781},
+    {"freaky_ghost_baby", "Uh, Freaky Ghost Baby", "Capture Chauncey", 3, Kind::None, 0, 0, 427090},
+    {"mario_is_missing", "Mario Is Missing!", "Capture Neville, Lydia and Chauncey, then obtain Chauncey's key within the first 7 minutes of a Hidden Mansion run", 10, Kind::None, 0, 0, 437955},
+    {"boosting_out", "BOOsting Out!", "Set free a hoard of Boos that have been locked away for good", 3, Kind::None, 0, 0, 438144},
+    {"boosting_confidence", "BOOsting the Confidence", "Capture 5 Boos", 2, Kind::BooCount, 5, 0, 438145},
+    {"burn_it_all_down", "Burn It All Down!", "Unlock the ability to use fire with your Poltergust", 3, Kind::ProgBit, 0x359, 5, 438146},
+    {"squeaky_clean", "Squeaky Clean", "Find Mario's Hat, you better keep an eye on it!", 3, Kind::ProgBit, 0x362, 4, 438149},
+    {"new_gardener", "The New Gardener", "Unlock the ability to use water with your Poltergust", 4, Kind::ProgBit, 0x359, 7, 438148},
+    {"glow_up", "Glow Up", "Capture Bogmire", 5, Kind::None, 0, 0, 427088},
+    {"speedrun_ready", "Speedrun Ready", "Capture Bogmire in a single ghost battle without letting him break free", 25, Kind::None, 0, 0, 435221},
+    {"you_got_mail", "You Got Mail", "Find Mario's Letter, you better keep an eye on it!", 5, Kind::ProgBit, 0x363, 0, 438150},
+    {"key_to_fitness", "The Key to Fitness", "Find the first floor shortcut key", 1, Kind::None, 0, 0, 406689},
+    {"dinner_served_cold", "Dinner Is Served Cold Today", "Unlock the ability to use ice with your Poltergust", 5, Kind::ProgBit, 0x359, 6, 438147},
+    {"gold_inside_the_moon", "The Gold Inside the Moon", "Find Mario's Star, you better keep an eye on it!", 5, Kind::ProgBit, 0x362, 5, 438151},
+    {"bowsers_best_buddy", "Bowser's Best Buddy", "Find Mario's Glove, you better keep an eye on it!", 5, Kind::ProgBit, 0x362, 6, 438152},
+    {"dangerous_territory", "Stepping in Dangerous Territory", "Find Mario's Shoe, you better keep an eye on it!", 5, Kind::ProgBit, 0x362, 7, 438153},
+    {"ice_dreams", "Ice Dreams", "Capture Boolossus", 5, Kind::None, 0, 0, 427086},
+    {"boold_of_you", "BOOld of You to BOOll up Like That", "Freeze at least 10 Little Boos at once using an ice ball during the Boolossus fight", 5, Kind::None, 0, 0, 439012},
+    {"telephone_prank", "Telephone Prank", "Learn about Uncle Grimmly and successfully escape a pack of ghosts", 2, Kind::None, 0, 0, 439013},
+    {"stealthy", "Stealthy", "Capture the 3 Speedy Spirits that can only be found during the blackout", 5, Kind::None, 0, 0, 427092},
+    {"final_laugh", "The Final Laugh", "Obtain the Spade Key and gain access to the Secret Altar", 2, Kind::None, 0, 0, 439011},
+    {"its_lit", "It's Lit", "Turn on the lights in every possible area in the mansion", 5, Kind::None, 0, 0, 437957},
+    {"art_emporium", "Luigi's Art Emporium", "Collect all 19 Big Pearls before capturing King Boo", 25, Kind::None, 0, 0, 427081},
+    {"boo_ya_gonna_call", "BOO Ya Gonna Call?", "Capture all 50 Boos before capturing King Boo", 5, Kind::BooCount, 50, 0, 424311},
+    {"green_thumb", "Mr. Green Thumb", "Earn a gold diamond after taking excellent care of the Boneyard plant", 2, Kind::None, 0, 0, 409983},
+    {"crowned_the_victor", "Crowned the Victor", "Capture King Boo and beat the game", 10, Kind::None, 0, 0, 427076},
+    {"penniless_plumber", "Penniless Plumber", "Beat the game with less than 4,999,999G on hand and earn the Rank H NEW Mansion", 25, Kind::None, 0, 0, 427084},
+    {"real_mansion", "The REAL Mansion", "Beat the Hidden Mansion with at least 150,000,000G on hand and earn the Rank A NEW Mansion", 25, Kind::None, 0, 0, 427083},
+    {"art_collector", "Art Collector", "Get a gold frame for every portrait ghost in the Gallery", 10, Kind::None, 0, 0, 427082},
+    {"golden_child", "The Golden Child", "Capture Chauncey in the Hidden Mansion with at least 90 HP remaining", 25, Kind::None, 0, 0, 427077},
+    {"graveyard_gauntlet", "Graveyard Gauntlet", "Capture Bogmire in the Hidden Mansion with at least 90 HP remaining", 10, Kind::None, 0, 0, 427078},
+    {"afraid_of_unicorns", "Afraid of Unicorns", "Capture Boolossus in the Hidden Mansion with at least 90 HP remaining", 25, Kind::None, 0, 0, 427079},
+    {"coroner_of_the_crown", "Coroner of the Crown", "Capture King Boo in the Hidden Mansion with at least 90 HP remaining", 25, Kind::None, 0, 0, 427080},
+    {"double_crown", "Double Crown", "Capture King Boo in the Hidden Mansion", 10, Kind::None, 0, 0, 437382},
+    {"high_dive_champion", "High Dive Champion", "Capture the Gold Mouse in the Sealed Room", 5, Kind::None, 0, 0, 427087},
+    {"bricked_up", "Bricked Up", "Beat the game with all 61 Gold Bars collected in the Normal Mansion, or all 76 in the Hidden Mansion", 10, Kind::None, 0, 0, 427085},
+    {"hidden_riches", "Hidden Riches", "Collect all 30 Emeralds, Sapphires, and Rubies in the Normal Mansion, or all 15 in the Hidden Mansion", 5, Kind::None, 0, 0, 438154},
+    {"shiny_seeker", "Shiny Seeker", "Find 15 Silver Diamonds in the Hidden Mansion", 10, Kind::None, 0, 0, 427074},
+    {"hide_and_squeak", "Hide and Squeak", "Find all 30 Silver Diamonds in the Hidden Mansion", 10, Kind::None, 0, 0, 424312},
+    {"heart_thief", "Mr. Heart Thief", "Capture 3 ghosts within a single ghost battle in the Normal Mansion", 3, Kind::None, 0, 0, 437459},
+    {"heartthrob", "Mr. Heartthrob", "Capture 5 ghosts within a single ghost battle in the Hidden Mansion", 5, Kind::None, 0, 0, 437069},
+    {"inversion_exertion", "Inversion Exertion", "Capture a ghost while upside-down", 1, Kind::None, 0, 0, 435609},
+    {"booring_to_see", "BOOrning to See Them Like That", "Use a certain element on a Boo to capture it faster", 1, Kind::None, 0, 0, 439014},
+    {"absabootley", "Absabootley BOOtiful", "Deal at least 150 HP of damage and capture a Boo without letting it escape to another room", 50, Kind::None, 0, 0, 427089},
+    {"makes_me_feel_good", "Makes Me Feel Good", "Deal at least 100 HP of damage and capture a portrait ghost in the Hidden Mansion in under 5 seconds", 10, Kind::None, 0, 0, 437956},
+    {"double_grounded", "Double Grounded", "Capture both Henry and Orville in a single ghost battle without letting either break free", 25, Kind::None, 0, 0, 427075},
 };
 constexpr int Count = static_cast<int>(sizeof List / sizeof *List);
 static_assert(Count == 49, "the set's 49");
@@ -149,6 +152,7 @@ void Earn(int i) {
         Save();
     }
     std::fprintf(stderr, "[achievement] earned: %s (%d points)\n", List[i].title, List[i].points);
+    lm_ra_earned();   // (sent to RetroAchievements when logged in)
 }
 
 }  // namespace
@@ -212,6 +216,9 @@ extern "C" int lm_achievement_info(int i, const char** title, const char** descr
     *when = unlocked[i];
     return 1;
 }
+
+/// Its achievement in RetroAchievements' set (0: none)
+extern "C" uint32_t lm_achievement_set_id(int i) { return i >= 0 && i < Count ? List[i].set_id : 0; }
 
 /// The latest earned while it is new: its index and how long ago (seconds); -1 when none
 extern "C" int lm_achievement_toast(float* age) {
