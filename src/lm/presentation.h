@@ -57,6 +57,9 @@ inline std::atomic<bool> call_up{false};
 /// The map in the corner as the view shows it, for the black line around it (overlay.cpp): its panel in the view's pixels (240
 /// high) from its middle, y down, and its opacity (0: not shown)
 inline std::atomic<float> map_frame_x{0.f}, map_frame_y{0.f}, map_frame_w{0.f}, map_frame_h{0.f}, map_frame_alpha{0.f};
+/// The lab's amiibo list (ui.cpp): its rows' check boxes (Luigi, Boo, Toad, Mario) for overlay.cpp, their middles in the view's
+/// pixels (240 high) from its middle, y down, and how solid each is (0: not shown); which are checked is `amiibo`
+inline std::atomic<float> amiibo_check_x[4]{}, amiibo_check_y[4]{}, amiibo_check_alpha[4]{};
 
 // ---- the picture ----
 inline std::atomic<bool> hdr{false};

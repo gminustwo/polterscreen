@@ -6,15 +6,21 @@
 #include <SDL.h>
 #include <imgui.h>
 #include <vulkan/vulkan.h>
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 #include "ini.h"
 #include "dump.h"   // (g_release)
 #include "mods.h"
@@ -541,6 +547,8 @@ extern "C" void lm_overlay_start(int fullscreen, int resolution, int vsync, int 
     if (!launcher_mode) O().ShowStartupHint();
 }
 
+namespace { void GiveCheckPicture(); }   // (the game's check for the amiibo list: below)
+
 extern "C" void lm_overlay_vk_init(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t family,
                                     VkQueue queue, VkFormat format, uint32_t images, VkRenderPass render_pass) {
     LM::OverlayHook::VulkanContext c{};
@@ -555,6 +563,7 @@ extern "C" void lm_overlay_vk_init(VkInstance instance, VkPhysicalDevice physica
     c.get_instance_proc_addr = vkGetInstanceProcAddr;
     c.queue_mutex = &upload_lock;
     c.color_format = format;
+    if (!launcher_mode) GiveCheckPicture();
     O().Init(c);
     launched.renderer_active = emulator.renderer_active = 1;
     O().SetEmulatorSettings(emulator);
@@ -567,6 +576,7 @@ extern "C" void lm_overlay_draw(VkCommandBuffer command, uint32_t width, uint32_
 #ifdef LM_OPENGL
 extern "C" void lm_overlay_gl_init(void) {
     LM_GL_HOLD();
+    if (!launcher_mode) GiveCheckPicture();
     O().InitOpenGL();
     launched.renderer_active = emulator.renderer_active = 2;
     O().SetEmulatorSettings(emulator);
@@ -603,10 +613,145 @@ extern "C" int lm_overlay_launcher_mode(void) {
 extern "C" void lm_name_prompt_start(const char* initial, int max_length) {
     O().StartNamePrompt(initial ? initial : "", max_length);
 }
-// ui.cpp: the game's amiibo screen came up (the lab's entry): its four functions as switches over the game (overlay.cpp)
-extern "C" void lm_amiibo_menu_start(void) {
-    O().StartAmiiboMenu();
+// ui.cpp: the lab's amiibo list turned a function on or off (1 Luigi, 2 Boo, 4 Toad, 8 Mario): the settings, saved
+extern "C" void lm_amiibo_set(int mask) {
+    static const char* const names[4] = {"Luigi", "Boo", "Toad", "Mario"};
+    const auto was = O().GetPlayerSettings();
+    const int before = (was.amiibo_luigi ? 1 : 0) | (was.amiibo_boo ? 2 : 0) | (was.amiibo_toad ? 4 : 0) | (was.amiibo_mario ? 8 : 0);
+    for (int i = 0; i < 4; i++)
+        if ((before ^ mask) & (1 << i)) std::fprintf(stderr, "[settings] amiibo %s: %s (the lab's amiibo list)\n", names[i], mask & (1 << i) ? "on" : "off");
+    O().SetAmiibo(mask);
 }
+
+namespace {
+/* The game's check for the lab's amiibo list's check boxes (overlay.cpp DrawAmiiboChecks): I_Check_00 of the lab's archive
+   (UILabo.gar, as its achievements show it), from the player's game files. A GAR 5 archive: its file table at +0x10, a file
+   {size, place, name, -}; the texture a ctxb: its data at +0x14, its size at +0x2C, its format at +0x30 (ETC1 with 4-bit alpha
+   here: 8 x 8 tiles of four 4 x 4 blocks, each 8 bytes of alpha before 8 of ETC1). Made 4 times larger (Catmull-Rom on its
+   premultiplied colors) with its clear pixels given their neighbors' colors (no dark fringe where it is filtered). */
+std::vector<uint8_t> CheckPicture(int* width, int* height) {
+    const auto u16 = [](const uint8_t* p) { return static_cast<uint32_t>(p[0] | p[1] << 8); };
+    const auto u32 = [](const uint8_t* p) { return static_cast<uint32_t>(p[0] | p[1] << 8 | p[2] << 16) | static_cast<uint32_t>(p[3]) << 24; };
+    std::vector<uint8_t> tex;
+    for (const char* language : {"English", "French", "Spanish"}) {
+        const std::string path = std::string("Region_US/") + language + "/UILabo.gar";
+        size_t size = 0;
+        uint8_t* gar = lm_romfs_file(path.c_str(), &size);
+        if (!gar) continue;
+        if (size >= 0x20 && std::memcmp(gar, "GAR\x05", 4) == 0) {
+            const uint32_t files = u16(gar + 0x0A), table = u32(gar + 0x10);
+            for (uint32_t i = 0; i < files && table + 16u * (i + 1) <= size && tex.empty(); i++) {
+                const uint8_t* e = gar + table + 16u * i;
+                const uint32_t length = u32(e), at = u32(e + 4), name = u32(e + 8);
+                if (name >= size || at + length > size || length < 0x80) continue;
+                const char* n = reinterpret_cast<const char*>(gar + name);
+                if (std::strncmp(n, "I_Check_00", 10) || (n[10] && n[10] != '.') || std::memcmp(gar + at, "ctxb", 4)) continue;
+                tex.assign(gar + at, gar + at + length);
+            }
+        }
+        std::free(gar);
+        if (!tex.empty()) break;
+    }
+    if (tex.size() < 0x80) return {};
+    const uint32_t data = u32(tex.data() + 0x14), w = u16(tex.data() + 0x2C), h = u16(tex.data() + 0x2E), format = u16(tex.data() + 0x30);
+    if (format != 0x675B || w != 32 || h != 32 || data + w * h > tex.size()) return {};
+    // ETC1 with 4-bit alpha
+    std::vector<float> px(static_cast<size_t>(w * h) * 4u);   // premultiplied, 0..1
+    static const int modifiers[8][2] = {{2, 8}, {5, 17}, {9, 29}, {13, 42}, {18, 60}, {24, 80}, {33, 106}, {47, 183}};
+    const uint8_t* p = tex.data() + data;
+    for (uint32_t ty = 0; ty < h; ty += 8)
+        for (uint32_t tx = 0; tx < w; tx += 8)
+            for (const auto& [by, bx] : {std::pair{0u, 0u}, {0u, 4u}, {4u, 0u}, {4u, 4u}}) {
+                uint64_t alpha = 0, block = 0;
+                std::memcpy(&alpha, p, 8); std::memcpy(&block, p + 8, 8); p += 16;
+                const uint32_t lo = static_cast<uint32_t>(block), up = static_cast<uint32_t>(block >> 32);
+                const bool flip = up & 1, diff = (up >> 1) & 1;
+                const int t1 = (up >> 5) & 7, t2 = (up >> 2) & 7;
+                int c1[3], c2[3];
+                for (int k = 0; k < 3; k++) {
+                    if (diff) {
+                        const int base = (up >> (27 - 8 * k)) & 31;
+                        int d = (up >> (24 - 8 * k)) & 7;
+                        if (d > 3) d -= 8;
+                        const int second = (base + d) & 31;
+                        c1[k] = base << 3 | base >> 2; c2[k] = second << 3 | second >> 2;
+                    } else {
+                        c1[k] = ((up >> (28 - 8 * k)) & 15) * 17; c2[k] = ((up >> (24 - 8 * k)) & 15) * 17;
+                    }
+                }
+                for (uint32_t x = 0; x < 4; x++)
+                    for (uint32_t y = 0; y < 4; y++) {
+                        const uint32_t i = x * 4 + y;
+                        const bool second = flip ? y >= 2 : x >= 2;
+                        const int* c = second ? c2 : c1;
+                        int m = modifiers[second ? t2 : t1][(lo >> i) & 1];
+                        if ((lo >> (16 + i)) & 1) m = -m;
+                        const float a = static_cast<float>((alpha >> (4 * i)) & 15) / 15.f;
+                        float* q = &px[((ty + by + y) * w + tx + bx + x) * 4];
+                        for (int k = 0; k < 3; k++) q[k] = static_cast<float>(std::clamp(c[k] + m, 0, 255)) / 255.f * a;
+                        q[3] = a;
+                    }
+            }
+    // 4 times larger
+    const int scale = 4, W = static_cast<int>(w) * scale, Hh = static_cast<int>(h) * scale;
+    const auto cubic = [](float t) {   // Catmull-Rom's four weights
+        const float t2 = t * t, t3 = t2 * t;
+        return std::array<float, 4>{-.5f * t3 + t2 - .5f * t, 1.5f * t3 - 2.5f * t2 + 1.f, -1.5f * t3 + 2.f * t2 + .5f * t, .5f * t3 - .5f * t2};
+    };
+    std::vector<float> big(static_cast<size_t>(W * Hh) * 4u);
+    for (int Y = 0; Y < Hh; Y++)
+        for (int X = 0; X < W; X++) {
+            const float sx = (static_cast<float>(X) + .5f) / scale - .5f, sy = (static_cast<float>(Y) + .5f) / scale - .5f;
+            const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+            const auto wx = cubic(sx - static_cast<float>(x0)), wy = cubic(sy - static_cast<float>(y0));
+            float sum[4] = {};
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    const int xx = std::clamp(x0 - 1 + i, 0, static_cast<int>(w) - 1), yy = std::clamp(y0 - 1 + j, 0, static_cast<int>(h) - 1);
+                    const float k = wx[i] * wy[j];
+                    for (int c = 0; c < 4; c++) sum[c] += px[(yy * w + xx) * 4 + c] * k;
+                }
+            float* q = &big[(static_cast<size_t>(Y) * W + X) * 4];
+            const float a = std::clamp(sum[3], 0.f, 1.f);
+            q[3] = a;
+            for (int c = 0; c < 3; c++) q[c] = a > 1e-4f ? std::clamp(sum[c] / a, 0.f, 1.f) : 0.f;
+        }
+    // clear pixels take their neighbors' colors
+    std::vector<uint8_t> known(static_cast<size_t>(W * Hh));
+    for (int i = 0; i < W * Hh; i++) known[i] = big[i * 4 + 3] > 1.f / 255.f;
+    for (int pass = 0; pass < 24; pass++) {
+        std::vector<uint8_t> next = known;
+        bool any = false;
+        for (int Y = 0; Y < Hh; Y++)
+            for (int X = 0; X < W; X++) {
+                const int i = Y * W + X;
+                if (known[i]) continue;
+                float sum[3] = {}; int n = 0;
+                for (const auto& [dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+                    const int xx = X + dx, yy = Y + dy;
+                    if (xx < 0 || yy < 0 || xx >= W || yy >= Hh || !known[yy * W + xx]) continue;
+                    for (int c = 0; c < 3; c++) sum[c] += big[(yy * W + xx) * 4 + c];
+                    n++;
+                }
+                if (!n) continue;
+                for (int c = 0; c < 3; c++) big[i * 4 + c] = sum[c] / static_cast<float>(n);
+                next[i] = 1; any = true;
+            }
+        known.swap(next);
+        if (!any) break;
+    }
+    std::vector<uint8_t> out(big.size());
+    for (size_t i = 0; i < big.size(); i++) out[i] = static_cast<uint8_t>(std::clamp(big[i], 0.f, 1.f) * 255.f + .5f);
+    *width = W; *height = Hh;
+    return out;
+}
+void GiveCheckPicture() {
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba = CheckPicture(&w, &h);
+    if (rgba.empty()) { std::fprintf(stderr, "lm: the game's check (UILabo.gar I_Check_00) not found: the amiibo list draws its own\n"); return; }
+    O().SetCheckPicture(w, h, std::move(rgba));
+}
+}  // namespace
 extern "C" int lm_overlay_typing(void) {
     return O().Typing();
 }
@@ -765,10 +910,6 @@ extern "C" void lm_overlay_frame(void) {
     {   // the name box's answer to the game's software keyboard (services.c)
         std::string name;
         if (const int r = O().NamePromptResult(&name)) apt_swkbd_finish(name.c_str(), r == 1);
-    }
-    if (const int r = O().AmiiboMenuResult()) {   // the amiibo switches closed: the game back from its amiibo screen (ui.cpp)
-        std::fprintf(stderr, "[settings] amiibo: %s\n", r == 1 ? "confirmed" : "canceled");
-        lm_amiibo_menu_closed();
     }
 #ifdef LM_DRM_LEASE
     // Linux: the compositor's answer (lm_overlay_start): a panel offered brings the Bottom screen on the second display row

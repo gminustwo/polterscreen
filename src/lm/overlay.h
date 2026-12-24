@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -449,11 +450,12 @@ public:
     /// none), 1 confirmed (the name in *name), 2 canceled; each answer given once.
     void StartNamePrompt(const std::string& initial, int max_length);
     int NamePromptResult(std::string* name);
-    /// The lab's amiibo entry (services.c: the game started looking for one): the game's four amiibo functions as switches over
-    /// the game, with Confirm and Cancel. AmiiboMenuResult: 0 open (or none), 1 confirmed (the switches kept in the settings),
-    /// 2 canceled (closed another way too: F1); each answer given once.
-    void StartAmiiboMenu();
-    int AmiiboMenuResult();
+    /// The lab's amiibo list (ui.cpp) turned a function on or off: the settings, as the launcher's AMIIBO rows (1 Luigi, 2 Boo,
+    /// 4 Toad, 8 Mario), saved
+    void SetAmiibo(int mask);
+    /// The game's check (overlay_host.cpp: from the player's game files) for the amiibo list's check boxes: its RGBA rows,
+    /// given before the renderer starts (it goes in the font's texture)
+    void SetCheckPicture(int width, int height, std::vector<std::uint8_t> rgba);
     void SetEmulatorSettings(const EmulatorSettings& settings);
     void SetPlayerSettings(const PlayerSettings& settings);
     void SetControls(const ControlsSnapshot& controls);
@@ -524,7 +526,8 @@ private:
     /// how to reach them with touch mode; in touch mode, its own controls.
     void DrawMenu(float scale, bool appearing);
     void DrawNamePrompt(float scale, bool appearing);
-    void DrawAmiiboMenu(float scale, bool appearing);
+    void DrawAmiiboChecks(float width, float height);
+    void PackCheckPicture();
     void DrawHint(float scale, float width, float height);
     void DrawFrames(float width, float height);
     void DrawFps(float scale, float width);
@@ -538,9 +541,9 @@ private:
     std::atomic<int> name_state{0};    ///< the name box: 0 none, 1 open, 2 confirmed, 3 canceled (under `mutex`: name_text)
     std::array<char, 192> name_text{};   ///< (UTF-8: up to three bytes a letter)
     int name_max = 10;
-    std::atomic<int> amiibo_state{0};   ///< the amiibo menu: 0 none, 1 open, 2 confirmed, 3 canceled
-    std::array<bool, 4> amiibo_pick{};   ///< its switches (Luigi, Boo, Toad, Mario) until confirmed; the render thread's
-    int amiibo_row = 0;
+    std::vector<std::uint8_t> check_rgba;   ///< the game's check (SetCheckPicture), then its place in the font's texture
+    int check_w = 0, check_h = 0, check_rect = -1;
+    float check_uv[4]{};   ///< (its corners in the texture)
     std::atomic<bool> launcher_active{false};
     std::atomic<double> hint_started{-1.0};
 

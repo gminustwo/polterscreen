@@ -365,6 +365,12 @@ int video_bottom_shown(void) {
 }
 
 /* the layout's canvas in 3DS pixels, scaled into the window by the aspect mode */
+static void layout_rects(int ww, int wh, Rect *top, Rect *bot);
+/* the top screen's place in a window (or drawable) of w x h, in either layout: x, y, width, height (0 wide: not shown) */
+void video_top_rect(float w, float h, float out[4]) {
+    Rect t, b; layout_rects((int)w, (int)h, &t, &b);
+    out[0] = t.x; out[1] = t.y; out[2] = t.on ? t.w : 0.f; out[3] = t.on ? t.h : 0.f;
+}
 static void layout_rects(int ww, int wh, Rect *top, Rect *bot) {
     if (effective_layout() == L_SINGLE) {   /* Samus Returns' 16:9 view; the bottom screen is a panel there only in menus */
         float t[4]; lm_view_layout((float)ww, (float)wh, t);
@@ -2548,9 +2554,15 @@ int video_frame(void) {
             if (e.type == SDL_MOUSEMOTION && (!down || mouse.left)) break;
             if (lm_single()) {
                 int fx, fy;
+                const float top4[4] = {rt.x, rt.y, rt.on ? rt.w : 0.f, rt.h};
+                if (lm_amiibo_list_click((float)mx, (float)my, top4, NULL, e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)) { input_touch(0, -1, -1); break; }
                 if (lm_panel_touch((float)mx, (float)my, (float)eye_ww, (float)eye_wh, &fx, &fy)) input_touch(down, fx, fy);
                 else input_touch(0, -1, -1);
                 break;
+            }
+            {   /* the lab's amiibo list: its own, the touch screen's too (ui.cpp) */
+                const float top4[4] = {rt.x, rt.y, rt.on ? rt.w : 0.f, rt.h}, bot4[4] = {rb.x, rb.y, rb.on ? rb.w : 0.f, rb.h};
+                if (lm_amiibo_list_click((float)mx, (float)my, top4, bot4, e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)) { input_touch(0, -1, -1); break; }
             }
             if (!rb.on || rb.w < 1 || rb.h < 1) { input_touch(0, -1, -1); break; }
             if (e.type == SDL_MOUSEBUTTONDOWN && inside) bottom_click = 1;

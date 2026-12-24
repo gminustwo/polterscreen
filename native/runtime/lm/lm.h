@@ -29,8 +29,11 @@ int lm_smooth_packs(void);                   /* texture packs' textures filtered
 int lm_grade(float *v);                      /* brightness, contrast, saturation into v[0..2] (#25); 0 when all are 1 */
 float lm_gyro_scale(void);                   /* the controller's gyro to the console's (0: off) */
 int lm_amiibo_placed(unsigned char id[8]);  /* lm/amiibo.cpp: the amiibo on the NFC reader (its id), 1; none: 0 */
-void lm_amiibo_menu_closed(void);    /* lm/ui.cpp: the port's amiibo switches closed: the game's Back pressed until its screen is gone */
-void lm_amiibo_menu_start(void);     /* overlay_host.cpp: the switches over the game (its amiibo screen up: ui.cpp) */
+void lm_amiibo_set(int mask);        /* overlay_host.cpp: the lab's amiibo list turned a function on or off (1 Luigi, 2 Boo, 4 Toad, 8 Mario): saved */
+/* ui.cpp: the mouse while the lab's amiibo list is up: its own (1). top, bottom: the screens' places in the window (bottom NULL:
+   one screen) */
+int  lm_amiibo_list_click(float wx, float wy, const float top[4], const float bottom[4], int pressed);
+void video_top_rect(float w, float h, float out[4]);   /* video.c: the top screen's place in a window of w x h, either layout */
 float lm_mouse_scale(void);                  /* the mouse's movement to the right stick's */
 float lm_bloom(void);                        /* the player's Bloom setting, 1 = the game's glow as drawn */
 int lm_hdr(float *peak, float *paper);       /* HDR on; its brightness in nits (0 = the display's) */
@@ -101,6 +104,9 @@ int  lm_call_inset(float dst[4], float src[4]);   /* a call answered: E. Gadd's 
 int  lm_ui_open(void);             /* the Game Boy Horror is open over the view: the buttons and sticks are its own */
 int  lm_panel_touch(float wx, float wy, float ww, float wh, int *tx, int *ty);   /* the mouse on a panel: the touch-screen point under it */
 void lm_texts_frame(void);         /* texts.cpp: the game's words about the 3DS's controls */
+int  lm_texts_lend(uint32_t number, const char *words, uint32_t saved[2]);   /* texts.cpp: message `number` says `words` until returned */
+void lm_texts_return(uint32_t number, const uint32_t saved[2]);
+uint32_t lm_texts_kept(void);      /* texts.cpp: 256 bytes of the game's memory for the port's own (in save states) */
 void lm_pad_combo_fired(void);     /* video.c: a save-state combo went off (its buttons do nothing else) */
 /* ---- the buttons' names and icons (glyphs.cpp, font_glyphs.cpp) ---- */
 int  lm_input_keyboard_active(void);   /* ...from the keyboard or the mouse */
