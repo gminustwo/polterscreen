@@ -543,6 +543,8 @@ private:
     void DrawHint(float scale, float width, float height);
     void DrawFrames(float width, float height);
     void DrawFps(float scale, float width);
+    void DrawAchievementToast(float scale, float width);
+    void DrawAchievements(const std::function<void()>& default_focus);
     /// The fonts made at `size` pixels; made again at another size once the text has stayed at it for a moment
     void LoadFonts(float size);
     void FitFonts(float size);

@@ -130,6 +130,12 @@ const char *lm_pad_label(int button);   /* a pad button's (or PAD_TRIGGER_*'s) s
 /* ---- cheats (cheats.cpp) ---- */
 void lm_cheats_frame(double now);   /* each VBlank */
 void lm_amiibo_frame(void);         /* the game's thread, each frame: the launcher's amiibo functions (lm/amiibo.cpp) */
+void lm_achievements_load(const char *settings_path);   /* lm/achievements.cpp: earned ones, beside settings.ini */
+void lm_achievements_frame(int mansion);   /* the game's thread, each frame: what happened in play */
+void lm_achievements_rebase(void);         /* a save state loaded: no event in what it holds */
+int lm_achievement_count(void);
+int lm_achievement_info(int i, const char **title, const char **description, int *points, int *tracked, long long *when);
+int lm_achievement_toast(float *age);
 void lm_player_frame(void);         /* the game's thread, each frame: the cheats made, the player read for the rumble */
 struct CPU;
 int lm_game_hook(struct CPU *c);

@@ -280,6 +280,7 @@ void lm_state_quick_load(void) {
     k_state_load_objects(&objs);
     bad |= k_state_load(&kern);
     services_state_load(&serv);
+    lm_achievements_rebase();
     { SRd part; motion_state_load(find_section(data, n, "MOTN", &part) ? NULL : &part); ir_state_load(find_section(data, n, "IR  ", &part) ? NULL : &part); }
     gsp_state_load(&gsp);
     pica_state_load(&pica);

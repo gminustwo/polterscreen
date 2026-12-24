@@ -142,6 +142,7 @@ struct State {
     bool open = false;           // ...and shown over the view
     float opened = 0.f;          // 0..1, easing
     bool hud = false;
+    bool mansion = false;        // the Game Boy Horror's body there at all, shown or not (in the mansion: not the title, files, lab)
     bool message = false;
     bool other_lower = false;    // another touch-screen view is up (a menu's)
     bool phone = false;          // a call's box
@@ -1173,6 +1174,7 @@ void Look() {   // the screens that are up
         const uint32_t body = rd32(b + 8);
         if (!Mapped(body)) break;
         const bool hidden = g_mem[body + Hidden] != 0;
+        if (rd32(body) == GbhBody) s.mansion = true;
         static const bool trace = std::getenv("PWR_LM_TRACE") != nullptr || std::getenv("PWR_TEST_PAD") != nullptr;   // (the tests read the bodies' methods too)
         if (trace) { char t[64]; std::snprintf(t, sizeof t, " [%06x%s", rd32(body), hidden ? " hidden" : ""); now += t; }
         else if (hidden) continue;
@@ -1224,6 +1226,7 @@ void CollectHook(CPU* c) {
     lm_player_frame();
     lm_amiibo_frame();
     Look();
+    lm_achievements_frame(st.mansion);
     if (!st.gbh) want_open.store(false, std::memory_order_relaxed);
     {   // (opening and closing: about a sixth of a second at the game's 30 frames)
         const bool want = st.gbh && want_open.load(std::memory_order_relaxed);

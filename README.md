@@ -38,6 +38,11 @@ have been played. The rest of the mansion has not been tried yet.
   mods, and texture packs in Azahar's format.
 - **amiibo without an amiibo**: the game's four amiibo functions (Luigi, Boo, Toad, Mario) as switches. The lab's **amiibo**
   entry lists them in the game's own menu (the choose button turns one on or off), and the launcher's GAME tab has them too.
+- **Achievements**: the 49 of [RetroAchievements](https://retroachievements.org/game/4325)' set for the GameCube game (its
+  names, descriptions and points), earned as they happen in play and not while a cheat is on, with a notice when one is
+  earned and an **ACHIEVEMENTS** tab listing them. They are kept in `user/lm/achievements.ini`, not on RetroAchievements'
+  site (it has no set for the 3DS game). 10 are tracked so far: the fire, water and ice medals, Mario's five things, and 5
+  and 50 Boos; the others show as not tracked yet.
 - English, French and Spanish.
 
 ## Play
@@ -91,7 +96,7 @@ The settings menu (F1, Back + Start) has these tabs:
 - **HUD**: the HUD shown or hidden, its size, and whether it keeps to the middle 16:9 on ultrawide screens; the map in play (its
   corner, size and opacity, or off); the Game Boy Horror's size and how dark the game behind it is.
 - **CONTROLS**, **MODS** (in `user/mods/game/`), **TEXTURES** (packs in `user/mods/textures/`, preloading, and dumping the game's
-  own textures for making packs), **CHEATS** and **REPORT** (your session logs, and the bug report form).
+  own textures for making packs), **CHEATS**, **ACHIEVEMENTS** and **REPORT** (your session logs, and the bug report form).
 
 ## Saves
 
