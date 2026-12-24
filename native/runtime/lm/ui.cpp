@@ -331,6 +331,43 @@ void MapPanel(uint32_t view, const PlaceOf& at) {
     map_now = {at.x + (ox + l) * at.scale, at.y - (oy + t) * at.scale, (r - l) * at.scale, (t - b) * at.scale, at.alpha};
 }
 
+/* Luigi on the map in the corner, where he is. The game's map only marks the room he is in: his face on its middle, the
+   cursor over the room's picture. There his face now follows him through the room: his place in the room's box (the
+   game's table of rooms) put in the cursor's rectangle (2026-12-23, the user: "can you have the minimap actually track
+   luigi's movement throughout the rooms?"). The map draws each room at a scale of its own (the Nursery about 61 world
+   units a map unit, the hall beside it 51 across and 46 down), so each box goes to its own room's rectangle. The map's
+   room changes as a door opens, before Luigi is through it: his place is kept to the box, at the door's side of the room
+   he goes into. (PWR_LM_MAP_ROOM=1: on the room's middle, as the game has it) */
+constexpr uint32_t MapRoom = 0x49A91C;   // the room the map shows Luigi in (it and the cursor change as a door opens)
+constexpr uint32_t Rooms = 0x49B954;     // the rooms by number, 0x30 each: +0 the number (its low byte), +8 the box (min x y z, max x y z)
+constexpr uint32_t RoomCount = 80;
+constexpr uint32_t Players = 0x49E6C4, PlayerPlace = 0xEA0;   // (the player's place: x, y, z; the map's up is -z)
+void MapLuigi(uint32_t view) {
+    static const bool middle = [] { const char* e = std::getenv("PWR_LM_MAP_ROOM"); return e && *e == '1'; }();
+    if (middle) return;
+    const uint32_t room = rd32(MapRoom), entry = Rooms + 0x30 * room, player = rd32(Players);
+    if (room >= RoomCount || (rd32(entry) & 0xFF) != room || !Mapped(player)) return;
+    const uint32_t clip = Find(view, "N_MapScissoring_00"), cursor = Find(view, "W_MapCursor_00"), mine = Find(view, "P_MyPosition_00");
+    int left = 100;
+    const uint32_t face = mine ? Find(mine, Hash("I_Luige_02"), left) : 0;
+    if (!clip || !cursor || !face || !Mapped(rd32(cursor + Parent)) || !Mapped(rd32(face + Parent))) return;
+    float box[6];
+    for (int i = 0; i < 6; i++) box[i] = Rf(entry + 8 + 4 * i);
+    if (!(box[3] - box[0] > 1.f && box[5] - box[2] > 1.f)) return;
+    const float fx = (std::clamp(Rf(player + PlayerPlace), box[0], box[3]) - box[0]) / (box[3] - box[0]);
+    const float fz = (std::clamp(Rf(player + PlayerPlace + 8), box[2], box[5]) - box[2]) / (box[5] - box[2]);
+    // from the room's middle (where the game has his face), in the cursor's parent, then in the face's (a pane's scale is its
+    // children's places' too)
+    const float w = Rf(cursor + Width) * std::fabs(Rf(cursor + ScaleX)), h = Rf(cursor + Height) * std::fabs(Rf(cursor + ScaleY));
+    float dx = (fx - .5f) * w, dy = (.5f - fz) * h;   // (the map's y up)
+    for (uint32_t q = rd32(cursor + Parent); Mapped(q) && q != clip; q = rd32(q + Parent)) { dx *= Rf(q + ScaleX); dy *= Rf(q + ScaleY); }
+    float sx = 1.f, sy = 1.f;
+    for (uint32_t q = rd32(face + Parent); Mapped(q) && q != clip; q = rd32(q + Parent)) { sx *= Rf(q + ScaleX); sy *= Rf(q + ScaleY); }
+    if (std::fabs(sx) < 1e-4f || std::fabs(sy) < 1e-4f) return;
+    Set(face + X, Rf(face + X) + dx / sx);
+    Set(face + Y, Rf(face + Y) + dy / sy);
+}
+
 // The panes of the HUD's corners, moved out to the view's edges (or the middle 16:9's) and sized by the player's HUD size.
 void Edges(uint32_t view) {
     const float edge_w = P::hud_within_16_9.load(std::memory_order_relaxed) ? std::min(WideWidth(), 240.f * P::WideAspect) : WideWidth();
@@ -997,7 +1034,7 @@ void ViewHook(CPU* c) {
     Fade(root, at.alpha);
     Arrange(view, name);
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
-    if (at.map) MapPanel(view, at);
+    if (at.map) { MapPanel(view, at); MapLuigi(view); }
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
     if (!at.map && IsGbh(name)) {   // (its lines run on past the touch screen's edges)
         if (!(rd16(root + Flags) & FlagClip)) { Keep(root + Flags); wr16(root + Flags, rd16(root + Flags) | FlagClip); }
