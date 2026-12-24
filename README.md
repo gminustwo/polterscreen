@@ -36,6 +36,9 @@ have been played. The rest of the mansion has not been tried yet.
 - A launcher, a settings menu (F1, or Back + Start on a controller), rebinding, rumble, save states (Back + RB saves, Back + LB
   loads), fast-forward (held), cheats (infinite health, infinite elements), a log of every play session, in-game updates, game
   mods, and texture packs in Azahar's format.
+- The launcher and the game open in a 16:9 window sized to your display (or fullscreen, with the DISPLAY tab's Fullscreen).
+  Their menu is drawn in the style of the New Super Mario Bros. games' menus, with the Creepster and Varela Round fonts (SIL
+  Open Font License, `externals/fonts`).
 - **amiibo without an amiibo**: the game's four amiibo functions (Luigi, Boo, Toad, Mario) as switches. The lab's **amiibo**
   entry lists them in the game's own menu (the choose button turns one on or off), and the launcher's GAME tab has them too.
 - **Achievements**: the 49 of [RetroAchievements](https://retroachievements.org/game/4325)' set for the GameCube game (its
@@ -195,5 +198,6 @@ the native *Super Mario 3D Land* and *Metroid: Samus Returns* ports: their recom
 ## License
 
 `native/` is GPL-3.0-or-later (`native/LICENSE`); `src/` and `tools/` are GPL-2.0-or-later (`license.txt`). Dear ImGui, AMD
-FidelityFX FSR 1 and RetroAchievements' rcheevos (`externals/rcheevos`) are MIT. *Luigi's Mansion* belongs to Nintendo;
-this project contains none of it and is not affiliated with Nintendo.
+FidelityFX FSR 1 and RetroAchievements' rcheevos (`externals/rcheevos`) are MIT; the menu's fonts (`externals/fonts`) are under
+the SIL Open Font License. *Luigi's Mansion* belongs to Nintendo; this project contains none of it and is not affiliated with
+Nintendo.
