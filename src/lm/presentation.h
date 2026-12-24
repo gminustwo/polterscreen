@@ -66,6 +66,8 @@ inline std::atomic<bool> hdr{false};
 inline std::atomic<float> hdr_peak{0.f}, hdr_paper{0.f};   ///< nits, 0: the display's
 inline std::atomic<bool> fxaa{false};
 inline std::atomic<bool> smooth_packs{false};
+/// The world's warm colors toward the GameCube game's (pica.frag gc_colors): warm-lit whites, skin and wood less yellow
+inline std::atomic<bool> gc_colors{true};
 inline std::atomic<float> brightness{1.f}, contrast{1.f}, saturation{1.f};
 /// Stereoscopic 3D: 0 off, 1 side by side at half width, 2 at full width; the 3DS's 3D slider; the eyes swapped.
 inline std::atomic<int> stereo{0};

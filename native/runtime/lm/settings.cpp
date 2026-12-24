@@ -57,6 +57,7 @@ void PlayerSettings::Load(const std::string& path) {
     number("hdr_paper", hdr_paper);
     flag("fxaa", fxaa);
     flag("smooth_packs", smooth_packs);
+    flag("gc_colors", gc_colors);
     within("brightness", brightness, .5f, 1.5f);
     within("contrast", contrast, .5f, 1.5f);
     within("saturation", saturation, .5f, 1.5f);
@@ -112,6 +113,7 @@ void PlayerSettings::Save(const std::string& path) const {
     number("hdr_paper", hdr_paper);
     flag("fxaa", fxaa);
     flag("smooth_packs", smooth_packs);
+    flag("gc_colors", gc_colors);
     number("brightness", brightness);
     number("contrast", contrast);
     number("saturation", saturation);
@@ -210,6 +212,11 @@ extern "C" int lm_fxaa(void) {
 /// Texture packs' textures filtered smoothly (pica_vk.c, pica_gl.c sampler_for)
 extern "C" int lm_smooth_packs(void) {
     return LM::Presentation::smooth_packs.load(std::memory_order_relaxed);
+}
+
+/// The world's warm colors toward the GameCube game's (pica_vk.c, pica_gl.c: how strongly, 0 off)
+extern "C" float lm_gc_colors(void) {
+    return LM::Presentation::gc_colors.load(std::memory_order_relaxed) ? 1.f : 0.f;
 }
 
 /// The picture's brightness, contrast and saturation (1 = as drawn); 1 when all three are as drawn

@@ -2914,6 +2914,10 @@ static void pica_vk_draw_(const Vtx *vcache, const uint32_t *vlist_index, const 
                 lf[64 + 4 * l + 0] = pica_f20(R(b + 0xA)); lf[64 + 4 * l + 1] = pica_f20(R(b + 0xB)); lf[64 + 4 * l + 2] = lf[64 + 4 * l + 3] = 0;
             }
             lf[96] = f24(R(0x04D)); lf[97] = f24(R(0x04E)); lf[98] = lf[99] = 0;
+            {   /* GameCube colors (pica.frag): on the world's draws only, as frame_interp.c tells them from the interface's */
+                const uint32_t z = R(0x107);
+                if ((z & 1) && (((z >> 4) & 7) != 1 || (z & 0x1000)) && (R(0x100) & 3) != 3) lf[98] = lm_gc_colors();
+            }
         }
         bloom_scale(fsu);
         int same_batch = recording && last_ubatch == batch_no;

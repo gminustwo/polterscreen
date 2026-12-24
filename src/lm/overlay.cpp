@@ -423,6 +423,7 @@ void PlayerSettings::Publish() const {
     P::hdr_paper = s.hdr_paper;
     P::fxaa = s.fxaa;
     P::smooth_packs = s.smooth_packs;
+    P::gc_colors = s.gc_colors;
     P::brightness = s.brightness;
     P::contrast = s.contrast;
     P::saturation = s.saturation;
@@ -2166,6 +2167,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                 player_changed |= OnOff("##smoothpacks", &p.smooth_packs);
                 Note("A texture pack's textures filtered smoothly, also where the game shows its own with sharp "
                      "pixels.");
+                row("GameCube colors");
+                player_changed |= OnOff("##gccolors", &p.gc_colors);
+                Note("The rooms' warm light toward the GameCube game's colors: whites, skin and wood less yellow and "
+                     "orange. Off: the colors as the 3DS game draws them. The menus and the HUD keep theirs.");
                 auto percent = [&](const char* label, const char* id, float& value) {
                     row(label);
                     int v = static_cast<int>(std::lround(value * 100.f));

@@ -56,6 +56,7 @@ struct PlayerSettings {
     float hdr_paper = 0.f;   ///< The game's white in nits, 0 = Windows' SDR content brightness
     bool fxaa = false;
     bool smooth_packs = false;  ///< Texture packs' textures filtered smoothly where the game filters its own sharply
+    bool gc_colors = true;      ///< The world's warm colors toward the GameCube game's
     float brightness = 1.f;     ///< .5 to 1.5 each
     float contrast = 1.f;
     float saturation = 1.f;

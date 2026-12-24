@@ -26,6 +26,7 @@ void lm_state_quick_load(void);
 const char *lm_state_message(void);          /* state.c: "Saved", "Loaded"... once, for the screen */
 int lm_fxaa(void);                           /* FXAA on the game's picture (#51) */
 int lm_smooth_packs(void);                   /* texture packs' textures filtered smoothly (#51) */
+float lm_gc_colors(void);                    /* the world's warm colors toward the GameCube game's: strength, 0 off */
 int lm_grade(float *v);                      /* brightness, contrast, saturation into v[0..2] (#25); 0 when all are 1 */
 float lm_gyro_scale(void);                   /* the controller's gyro to the console's (0: off) */
 int lm_amiibo_placed(unsigned char id[8]);  /* lm/amiibo.cpp: the amiibo on the NFC reader (its id), 1; none: 0 */

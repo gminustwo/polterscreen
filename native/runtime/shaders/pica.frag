@@ -85,6 +85,28 @@ vec4 sample_unit(int unit, vec2 uv) {
     return unit == 0 ? texture(tex0, uv) : unit == 1 ? texture(tex1, uv) : texture(tex2, uv);
 }
 
+// ---- GameCube colors ----
+// The 3DS game lights its rooms warm where the GameCube game lit them near white: in E. Gadd's lab his coat is 159 124 65
+// here (Azahar alike) and 78 78 78 in Dolphin, his hair 229 177 99 against 104 105 102, skin and the flier's paper as
+// yellow (2026-12-24, the user: "the colors seem very off. almost too warm ... try to match the colors of the game from
+// dolphin"). The night outside and white in a cool light (Luigi's gloves) differ little, so this is no white balance:
+// the world's light warm hues lose most of their chroma, around yellow-orange (25 degrees from yellow toward red in
+// Cb/Cr, up to 50 either way: reds, greens and blues are left), saturated ones (gold, fire) a little less, dark ones
+// (wood, the lab's floor, brown in both games) hardly. Its light only: pica_vk.c sets the strength (misc.z) on the
+// world's draws, the HUD and menus keep their colors.
+vec3 gc_colors(vec3 c, float k) {
+    float y = dot(c, vec3(0.299, 0.587, 0.114));
+    vec2 ch = vec2(c.b - y, c.r - y);   // (Cb, Cr): warm hues have Cb below 0 and Cr above
+    float m = length(ch);
+    if (m < 1e-4) return c;
+    float w = clamp(1.0 - abs(atan(ch.y, -ch.x) - 0.4363) / 0.8727, 0.0, 1.0);   // (25 and 50 degrees)
+    w = w * w * (3.0 - 2.0 * w) * (1.0 - 0.5 * smoothstep(0.35, 0.7, m)) * smoothstep(0.12, 0.45, y);
+    ch *= 1.0 - 0.75 * k * w;
+    vec3 o = vec3(y + ch.y, 0.0, y + ch.x);
+    o.g = (y - 0.299 * o.r - 0.114 * o.b) / 0.587;
+    return clamp(o, 0.0, 1.0);
+}
+
 // ---- shadows ----
 // The 3DS's shadow maps (as Azahar's generator): a draw in the shadow mode (0x100 bits 0-1 = 3) stores in its RGBA8 target
 // its depth (24 bits, in red, green and blue: red the top byte, as the hardware's (depth << 8) | intensity in the guest
@@ -413,6 +435,7 @@ void main() {
         float f = clamp(float((e >> 13) & 0x7ffu) / 2047.0 + float(diff) / 2047.0 * (fi - i), 0.0, 1.0);
         prev.rgb = f * prev.rgb + (1.0 - f) * rgba8(R(0x0E1u)).rgb;
     }
+    if (u.misc.z > 0.0) prev.rgb = gc_colors(prev.rgb, u.misc.z);
     o_col = prev;
     if ((R(0x100u) & 3u) == 3u) {
         // the shadow mode: the depth in red, green and blue; the intensity (the combiner's green) in alpha, which
