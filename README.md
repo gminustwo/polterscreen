@@ -20,7 +20,7 @@ have been played. The rest of the mansion has not been tried yet.
 - **One screen.** The game's camera sees your display's whole shape and draws the rooms out to its edges. The HUD keeps its shape
   in the corners. Menus that used both 3DS screens are one picture.
 - **The Game Boy Horror without touching**: its map is always in a corner of the view (which corner, how large and how solid are
-  settings); one button opens it whole, and the controller changes its page and floor, zooms, moves the zoomed map and chooses
+  settings), Luigi's face on it following him through each room; one button opens it whole, and the controller changes its page and floor, zooms, moves the zoomed map and chooses
   ghosts and items. The mouse presses its buttons too.
 - **Aim your way**: the right stick, the mouse, or the gyro of a controller that has one (all four directions).
 - **30 FPS as the game runs it, or 60, 90, 120 and 144 FPS** by frame interpolation (pictures between the game's frames).
