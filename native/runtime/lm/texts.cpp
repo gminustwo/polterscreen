@@ -7,6 +7,10 @@
 // A text is bytes (UTF-8) with codes between: 0x7F, up to the next even byte, the code (16 bits: 0 the end, 1 a new line, 2 a new
 // page) and for some a value (8: a button's picture, 21: a color, 25: two pictures to choose from; 32 bits each, aligned; 17: 16
 // bits). Picture 14 was the HOME button's: here it shows what opens the Game Boy Horror (glyphs.cpp).
+//
+// The lab's amiibo list (ui.cpp) has the game set its texts from the port's words: a message's entry is pointed at them for the
+// one call that lays the text out (lm_texts_lend), then put back (lm_texts_return); they go in the area's last part (Lent). Its
+// last 256 bytes (Kept) are the list's own: the game's memory, so a save state has them as the game was then.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -23,7 +27,7 @@ void k_add_region(uint32_t base, uint32_t size, uint32_t perm, uint32_t state);
 namespace {
 
 constexpr GameAddr File{0x4CDD98};             // the text manager's: the message file, its size
-constexpr uint32_t Area = 0x1E000000, AreaSize = 0x8000;
+constexpr uint32_t Area = 0x1E000000, AreaSize = 0x8000, Lent = Area + 0x7000, Kept = Area + 0x7F00;
 constexpr uint32_t Magic = 0x47534D47;
 
 struct Token { std::string text; std::vector<uint32_t> code; };   // a text's piece: bytes, or a code and its values
@@ -139,7 +143,47 @@ bool Apply(std::vector<Token>& all, const Edit& e) {
     return any;
 }
 
+// the message file as loaded (its address), or 0
+uint32_t Loaded() {
+    const uint32_t file = rd32(File);
+    return file >= 0x100000 && k_region_state(file) && rd32(file) == Magic ? file : 0;
+}
+// the entry of a message by its number (sorted; the numbers are a message's, not its place), or 0
+uint32_t Entry(uint32_t file, uint32_t number) {
+    const uint32_t count = rd32(file + 0x0C), table = file + rd32(file + 0x10);
+    if (count > 20000) return 0;
+    uint32_t lo = 0, hi = count;
+    while (lo < hi) { const uint32_t mid = (lo + hi) / 2; if (rd32(table + 16 * mid) < number) lo = mid + 1; else hi = mid; }
+    return lo < count && rd32(table + 16 * lo) == number ? table + 16 * lo : 0;
+}
+
 }  // namespace
+
+// ui.cpp, the game's thread: message `number` says `words` (as Words reads them) until lm_texts_return; its entry as it was in
+// saved. 0: no such message (or no file yet), nothing changed.
+extern "C" int lm_texts_lend(uint32_t number, const char* words, uint32_t saved[2]) {
+    const uint32_t file = Loaded();
+    const uint32_t e = file ? Entry(file, number) : 0;
+    if (!e) return 0;
+    std::vector<Token> all = Words(words);
+    all.push_back({"", {0}});   // (the end)
+    const std::string b = Build(all);
+    if (b.size() > Kept - Lent) return 0;
+    if (!k_region_state(Area)) k_add_region(Area, AreaSize, 3, 5);
+    std::memcpy(g_mem + Lent, b.data(), b.size());
+    saved[0] = rd32(e + 8); saved[1] = rd32(e + 12);
+    wr32(e + 8, Lent - file);
+    wr32(e + 12, static_cast<uint32_t>(b.size()));
+    return 1;
+}
+extern "C" uint32_t lm_texts_kept(void) {
+    if (!k_region_state(Area)) k_add_region(Area, AreaSize, 3, 5);
+    return Kept;
+}
+extern "C" void lm_texts_return(uint32_t number, const uint32_t saved[2]) {
+    const uint32_t file = Loaded();
+    if (const uint32_t e = file ? Entry(file, number) : 0) { wr32(e + 8, saved[0]); wr32(e + 12, saved[1]); }
+}
 
 // ui.cpp, on the game's thread each frame: the message file as loaded, once
 extern "C" void lm_texts_frame(void) {
@@ -176,7 +220,7 @@ extern "C" void lm_texts_frame(void) {
         for (size_t i = 0; i < nedits; i++) if (edits[i].message == number || edits[i].message == -1) any |= Apply(all, edits[i]);
         if (!any) continue;
         const std::string b = Build(all);
-        if (at + b.size() + 16 > Area + AreaSize) break;
+        if (at + b.size() + 16 > Lent) break;
         std::memcpy(g_mem + at, b.data(), b.size());
         wr32(e + 12, static_cast<uint32_t>(b.size()));
         wr32(e + 8, at - file);

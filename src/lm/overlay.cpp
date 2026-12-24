@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <span>
 #include <utility>
@@ -578,133 +579,40 @@ void Overlay::DrawNamePrompt(float scale, bool appearing) {
     }
 }
 
-void Overlay::StartAmiiboMenu() {
+void Overlay::SetAmiibo(int mask) {
     {
         std::scoped_lock lock{mutex};
-        amiibo_pick = {player.amiibo_luigi, player.amiibo_boo, player.amiibo_toad, player.amiibo_mario};
+        player.amiibo_luigi = (mask & 1) != 0; player.amiibo_boo = (mask & 2) != 0;
+        player.amiibo_toad = (mask & 4) != 0; player.amiibo_mario = (mask & 8) != 0;
+        player.Publish();
     }
-    amiibo_row = 0;
-    amiibo_state = 1;
-    SetVisible(true);
+    Act(OverlayAction::Kind::Player);   // (saved: the host's)
 }
 
-int Overlay::AmiiboMenuResult() {
-    int state = amiibo_state.load();
-    if (state == 1 && !visible.load()) state = 3;   // (closed another way: F1, Back + Start)
-    if (state < 2) return 0;
-    amiibo_state = 0;
-    return state == 2 ? 1 : 2;
+void Overlay::SetCheckPicture(int width, int height, std::vector<std::uint8_t> rgba) {
+    if (width <= 0 || height <= 0 || rgba.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u) return;
+    check_w = width; check_h = height;
+    check_rgba = std::move(rgba);
 }
 
-/* The lab's amiibo entry: on the 3DS the game asks for an amiibo on the NFC reader, which a PC has none of. Here the game's four
-   amiibo functions as switches (what reading a Luigi, Boo, Toad or Mario amiibo there does; lm/amiibo.cpp), in the menu's look:
-   up and down choose one, left and right (or a click) turn it off and on, Confirm keeps them (the settings, as the launcher's
-   AMIIBO rows), Cancel leaves them as they were; either goes back to the lab (2026-12-23, the user: "when you select the amiibo
-   have it pull up a menu that lists the 4 amiibo behaviors as switches on/off in game. with the bottom have a cross/A for
-   confirm and circle/B for backing out of the menu/Cancel") */
-void Overlay::DrawAmiiboMenu(float scale, bool appearing) {
-    static constexpr const char* names[4] = {"Luigi", "Boo", "Toad", "Mario"};
-    static constexpr const char* does[4] = {
-        "A chance to revive once when Luigi's Health reaches zero, and the furniture a Speedy Spirit hides in lights up.",
-        "The map shows where up to three Boos that escaped capture are.",
-        "Talk to Toad to have Luigi's Health restored.",
-        "The mansion's Poison Mushrooms become Super Mushrooms, which restore Health."};
-    (void)appearing;
-    const auto key = [](std::initializer_list<ImGuiKey> keys) {
-        for (const ImGuiKey k : keys) if (ImGui::IsKeyPressed(k, true)) return true;
-        return false;
-    };
-    if (key({ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow})) amiibo_row = (amiibo_row + 3) % 4;
-    if (key({ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow})) amiibo_row = (amiibo_row + 1) % 4;
-    if (key({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow})) amiibo_pick[amiibo_row] = false;
-    if (key({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow})) amiibo_pick[amiibo_row] = true;
-    if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) amiibo_pick[amiibo_row] = !amiibo_pick[amiibo_row];
-    // (the menu's choose and back: ImGui's right and bottom face buttons, overlay_host.cpp's PadKey)
-    bool ok = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
-    bool cancel = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-
+// The game's check into the font's texture (ImGui's own rectangle there), before the renderer makes it
+void Overlay::PackCheckPicture() {
+    if (check_rgba.empty() || check_rect >= 0) return;
     ImGuiIO& io = ImGui::GetIO();
-    const float pad = 26.f * scale, width = std::min(io.DisplaySize.x - 40.f * scale, 760.f * scale);
-    ImGui::SetNextWindowPos({io.DisplaySize.x * .5f, io.DisplaySize.y * .5f}, ImGuiCond_Always, {.5f, .5f});
-    ImGui::SetNextWindowSize({width, 0.f}, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad, pad * .8f});
-    ImGui::Begin("##amiibomenu", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
-                 ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize);
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    {
-        const ImVec2 a = ImGui::GetWindowPos(), b{a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight()};
-        draw->PushClipRectFullScreen();
-        draw->ChannelsSplit(2);
-        draw->ChannelsSetCurrent(0);
-        Theme::Panel(draw, a, b, 22.f * scale, Theme::PanelTop, Theme::PanelBottom, Theme::Fade(Theme::Accent, .75f), 1.5f * scale);
-        draw->ChannelsSetCurrent(1);
-        draw->PopClipRect();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Accent);
-    ImGui::SetWindowFontScale(1.25f);
-    ImGui::TextUnformatted("amiibo");
-    ImGui::SetWindowFontScale(1.f);
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    const float inner = ImGui::GetContentRegionAvail().x, gap = 8.f * scale;
-    for (int i = 0; i < 4; ++i) {
-        ImGui::PushID(i);
-        const ImVec2 top = ImGui::GetCursorScreenPos();
-        const float h = ImGui::GetFrameHeight(), switch_w = h * 1.75f;
-        // the row: its name, what it does under it, its switch at the right
-        ImGui::BeginGroup();
-        ImGui::PushStyleColor(ImGuiCol_Text, i == amiibo_row ? Theme::Chosen : IM_COL32(255, 255, 255, 255));
-        ImGui::TextUnformatted(names[i]);
-        ImGui::PopStyleColor();
-        ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim);
-        ImGui::PushTextWrapPos(top.x + inner - switch_w - gap * 2.f - ImGui::GetWindowPos().x);
-        ImGui::SetWindowFontScale(.82f);
-        ImGui::TextWrapped("%s", does[i]);
-        ImGui::SetWindowFontScale(1.f);
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-        ImGui::EndGroup();
-        const float bottom = ImGui::GetItemRectMax().y;
-        // a click on the row turns it off or on (its switch's own click does the same)
-        ImGui::SetCursorScreenPos({top.x + inner - switch_w, top.y + (bottom - top.y - h) * .5f});
-        if (OnOff("##on", &amiibo_pick[i])) amiibo_row = i;
-        ImGui::SetCursorScreenPos(top);
-        ImGui::SetNextItemAllowOverlap();
-        if (ImGui::InvisibleButton("##row", {inner - switch_w - gap, bottom - top.y})) { amiibo_row = i; amiibo_pick[i] = !amiibo_pick[i]; }
-        if (i == amiibo_row) {   // (the chosen row: a light band behind it, as the game's menus mark theirs)
-            draw->ChannelsSetCurrent(0);
-            draw->AddRectFilled({top.x - gap, top.y - gap * .5f}, {top.x + inner + gap, bottom + gap * .5f}, Theme::Fade(Theme::Accent, .16f), 10.f * scale);
-            draw->ChannelsSetCurrent(1);
-        }
-        ImGui::SetCursorScreenPos({top.x, bottom + gap * 1.5f});
-        ImGui::PopID();
-    }
-    {   // the foot: a fading rule, then Confirm and Cancel with the buttons that do them
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        Theme::Rule(draw, at.x, at.x + inner, at.y, Theme::Fade(Theme::Accent, .45f));
-        ImGui::Dummy({0.f, gap});
-        const std::string yes = ButtonGlyphs::Keys("{MenuChoose} Confirm"), no = ButtonGlyphs::Keys("{MenuBack} Cancel");
-        const float yes_w = ImGui::CalcTextSize(yes.c_str()).x, no_w = ImGui::CalcTextSize(no.c_str()).x, space = 40.f * scale;
-        ImGui::SetCursorScreenPos({at.x + (inner - yes_w - no_w - space) * .5f, ImGui::GetCursorScreenPos().y});
-        if (ImGui::Selectable(no.c_str(), false, 0, {no_w, 0.f})) cancel = true;
-        ImGui::SameLine(0.f, space);
-        if (ImGui::Selectable(yes.c_str(), false, 0, {yes_w, 0.f})) ok = true;
-    }
-    draw->ChannelsMerge();
-    ImGui::End();
-    ImGui::PopStyleVar();
-    if (ok || cancel) {
-        if (ok) {
-            std::scoped_lock lock{mutex};
-            player.amiibo_luigi = amiibo_pick[0]; player.amiibo_boo = amiibo_pick[1];
-            player.amiibo_toad = amiibo_pick[2]; player.amiibo_mario = amiibo_pick[3];
-            player.Publish();
-        }
-        amiibo_state = ok ? 2 : 3;
-        SetVisible(false);   // (the settings saved: Act(Player))
-    }
+    const int id = io.Fonts->AddCustomRectRegular(check_w, check_h);
+    io.Fonts->Build();
+    unsigned char* pixels = nullptr;
+    int tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &tw, &th);
+    const ImFontAtlasCustomRect* r = io.Fonts->GetCustomRectByIndex(id);
+    if (!pixels || !r || !r->IsPacked()) return;
+    for (int y = 0; y < check_h; y++)
+        std::memcpy(pixels + (static_cast<std::size_t>(r->Y + y) * static_cast<std::size_t>(tw) + r->X) * 4u,
+                    check_rgba.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(check_w) * 4u, static_cast<std::size_t>(check_w) * 4u);
+    ImVec2 uv0, uv1;
+    io.Fonts->CalcCustomRectUV(r, &uv0, &uv1);
+    check_uv[0] = uv0.x; check_uv[1] = uv0.y; check_uv[2] = uv1.x; check_uv[3] = uv1.y;
+    check_rect = id;
 }
 
 void Overlay::SetEmulatorSettings(const EmulatorSettings& settings) {
@@ -834,6 +742,7 @@ void Overlay::Init(const OverlayHook::VulkanContext& vulkan) {
         LOG_ERROR(Frontend, "Settings overlay: initialization failed");
         return;
     }
+    PackCheckPicture();
     {
         // Upload the font now; NewFrame would otherwise submit from inside command recording.
         std::scoped_lock lock{*vulkan.queue_mutex};
@@ -846,6 +755,7 @@ void Overlay::Init(const OverlayHook::VulkanContext& vulkan) {
 void Overlay::InitOpenGL() {
 #ifdef LM_OPENGL
     ImGui::SetCurrentContext(context);
+    PackCheckPicture();
     if (!ImGui_ImplOpenGL3_Init("#version 330 core")) {
         LOG_ERROR(Frontend, "Settings overlay: OpenGL initialization failed");
         return;
@@ -1007,6 +917,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     if (!launching && !building) {
         DrawHint(scale, static_cast<float>(width), static_cast<float>(height));
         DrawFrames(static_cast<float>(width), static_cast<float>(height));
+        DrawAmiiboChecks(static_cast<float>(width), static_cast<float>(height));
         // (the buttons of the Game Boy Horror's pages beside it went: 2026-12-23, the user: "turn off your helper text in
         // the game when you press select")
     }
@@ -1021,7 +932,6 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
             ImGui::SetNextWindowFocus();
         }
         if (name_state.load() == 1) DrawNamePrompt(scale, !was_visible);
-        else if (amiibo_state.load() == 1) DrawAmiiboMenu(scale, !was_visible);
         else DrawMenu(scale, !was_visible);
     }
     was_visible = show;
@@ -1084,6 +994,42 @@ void Overlay::DrawFrames(float width, float height) {
     frame(P::map_frame_x.load(std::memory_order_relaxed), P::map_frame_y.load(std::memory_order_relaxed), P::map_frame_w.load(std::memory_order_relaxed),
           P::map_frame_h.load(std::memory_order_relaxed), P::map_frame_alpha.load(std::memory_order_relaxed));
     if (lm_call_inset(call, src)) frame(call[0], call[1], call[2], call[3], 1.f);
+}
+
+/* The lab's amiibo list (ui.cpp: the game's own menu, its rows the four amiibo functions): a check box at each row's end, the
+   game's check in it while that function is on (the lab's achievements' I_Check_00, from the player's game files), as solid as
+   its row. The box is the game's letters' look: a white rim inside their dark border (2026-12-23, the user: "there is either a
+   checkbox or slider that the X confirm clicks on or off. I know for a fact the game has both checkboxes from achievements") */
+extern "C" void video_top_rect(float w, float h, float out[4]);   // runtime/video.c: the top screen in the window, either layout
+void Overlay::DrawAmiiboChecks(float width, float height) {
+    namespace P = Presentation;
+    float view[4];
+    video_top_rect(width, height, view);
+    const float unit = view[3] / 240.f, cx = view[0] + view[2] / 2.f, cy = view[1] + view[3] / 2.f;
+    if (unit <= 0.f) return;
+    const int on = P::amiibo.load(std::memory_order_relaxed);
+    auto* draw = ImGui::GetBackgroundDrawList();
+    for (int i = 0; i < 4; i++) {
+        const float a = std::clamp(P::amiibo_check_alpha[i].load(std::memory_order_relaxed), 0.f, 1.f);
+        if (a <= .004f) continue;
+        const ImVec2 c{cx + P::amiibo_check_x[i].load(std::memory_order_relaxed) * unit, cy + P::amiibo_check_y[i].load(std::memory_order_relaxed) * unit};
+        const auto alpha = [&](float k) { return static_cast<int>(std::clamp(k * a, 0.f, 1.f) * 255.f + .5f); };
+        const float half = 6.f * unit, round = 2.f * unit;
+        const ImVec2 lo{c.x - half, c.y - half}, hi{c.x + half, c.y + half};
+        draw->AddRectFilled(lo, hi, IM_COL32(10, 52, 34, alpha(.55f)), round);
+        draw->AddRect(lo, hi, IM_COL32(36, 44, 58, alpha(.9f)), round, 0, 3.4f * unit);
+        draw->AddRect(lo, hi, IM_COL32(255, 255, 255, alpha(1.f)), round, 0, 1.5f * unit);
+        if (!(on & (1 << i))) continue;
+        const float s = 9.5f * unit;   // (the check over the box, as a tick: larger, a little up and to the right)
+        const ImVec2 at{c.x + 1.5f * unit, c.y - 2.f * unit};
+        if (check_rect >= 0) {
+            draw->AddImage(ImGui::GetIO().Fonts->TexID, {at.x - s, at.y - s}, {at.x + s, at.y + s}, {check_uv[0], check_uv[1]}, {check_uv[2], check_uv[3]}, IM_COL32(255, 255, 255, alpha(1.f)));
+        } else {   // (no game files to take it from: one drawn in its colors)
+            const ImVec2 p[3] = {{at.x - .55f * s, at.y + .05f * s}, {at.x - .15f * s, at.y + .5f * s}, {at.x + .6f * s, at.y - .45f * s}};
+            draw->AddPolyline(p, 3, IM_COL32(20, 70, 20, alpha(1.f)), 0, .42f * s);
+            draw->AddPolyline(p, 3, IM_COL32(90, 230, 60, alpha(1.f)), 0, .24f * s);
+        }
+    }
 }
 
 /// The launcher's backdrop, in shapes of its own: a clouded night sky with a moon, the mansion on its hill with lights that come and

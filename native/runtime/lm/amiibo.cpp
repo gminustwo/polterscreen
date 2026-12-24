@@ -13,7 +13,9 @@
 // (read with the test reader, PWR_NFC_AMIIBO: Luigi gave 3, Boo 4, Toad 8, Mario 16; each read once a play: "This amiibo has
 // already been read"). The game empties the word and its copy at the title ("amiibo exchanges will be reset": 0x38A1B0).
 // Here each function on keeps its bit set, and Luigi's revive is given once a play: when the word and its copy are found
-// empty (the game's start, the title), as a Luigi amiibo read then would.
+// empty (the game's start, the title), as a Luigi amiibo read then would. The lab's amiibo list (ui.cpp) switches them while
+// playing: one turned off has its bits taken out of the word and its copy (Luigi's revive with it), and Luigi turned on there
+// gives the revive, as reading a Luigi amiibo there did.
 #include <atomic>
 #include <cstdint>
 #include "lm.h"
@@ -32,6 +34,14 @@ extern "C" int lm_amiibo_placed(unsigned char id[8]) { (void)id; return 0; }
 // The game's thread, each frame (ui.cpp)
 extern "C" void lm_amiibo_frame(void) {
     const int on = LM::Presentation::amiibo.load(std::memory_order_relaxed);
+    static int was = -1;   // (the functions on the frame before; -1 the first)
+    const int off = was < 0 ? 0 : was & ~on, now_on = was < 0 ? 0 : on & ~was;
+    was = on;
+    const auto bits = [](int which) {
+        return (which & 1 ? SpeedySpirits | Revive : 0u) | (which & 2 ? Boos : 0u) | (which & 4 ? ToadHeals : 0u) | (which & 8 ? SuperMushrooms : 0u);
+    };
+    if (off) for (const uint32_t at : {Record + Read, Record + Kept}) wr32(at, rd32(at) & ~bits(off));
+    if (now_on & 1) wr32(Record + Read, rd32(Record + Read) | Revive);
     if (!on) return;
     const uint32_t keep = (on & 1 ? SpeedySpirits : 0u) | (on & 2 ? Boos : 0u) | (on & 4 ? ToadHeals : 0u) | (on & 8 ? SuperMushrooms : 0u);
     uint32_t read = rd32(Record + Read);

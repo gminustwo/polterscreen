@@ -152,18 +152,15 @@ struct State {
     bool pause = false;          // the pause menu (Cm_Pose_T, its options' page too, with Cm_Pose_B under it)
     bool picture = false;        // the gallery's portrait looked at (Lb_GalleryPicture_B)
     bool save = false;           // the save screen (Cm_Save_T, with Cm_FileSelect_B under it)
-    bool amiibo = false;         // the lab's amiibo screen (Lb_Amiibo_B, asking for one on the NFC reader, with Cm_Dialog)
+    uint32_t labo = 0;           // the lab's touch-screen view (Lb_Labo_B: its menu's buttons, Back and Confirm)
+    uint32_t message_body = 0;   // the message box's body (Cm_Message: E. Gadd's words and the choices under them)
+    uint32_t message_view = 0;
     float pause_bottom = 0.f;    // ...the bottom of its menu's box (its pixels, y up from the screen's middle)
     float hud_shown = 0.f;       // how solid the HUD is (the game fades it out in its scenes)
 } st;
 std::atomic<bool> in_play{false}, panel_up{false};
 std::atomic<bool> want_open{false};
 std::atomic<bool> phone_up{false}, dialog_up{false}, zoomed{false};
-/* The lab's amiibo entry: the port's switches in place of the game's screen asking for an amiibo (overlay.cpp DrawAmiiboMenu).
-   0 none; 1 the switches up (the game scanning behind them, its screen not drawn); 2 they closed: the game's Back pressed for it
-   until its screen is gone */
-std::atomic<int> amiibo_menu{0};
-std::atomic<bool> amiibo_screen{false};   // (st.amiibo, for the input's thread)
 bool PWR_NFC_TEST() { static const bool on = std::getenv("PWR_NFC_AMIIBO") != nullptr; return on; }   // (services.c's test reader)
 std::atomic<int> gbh_page{-1};     // the Game Boy Horror's page: 0 the map, 1 the items, 2 the ghosts, 3 the gallery's; -1 none
 // the touch-screen views drawn this frame, where (for the mouse): the last one's place
@@ -687,6 +684,241 @@ bool Under(uint32_t root, uint32_t pane) {
     return false;
 }
 
+/* ---- The lab's amiibo entry as a list of the game's own ----
+   On the 3DS the entry asks for an amiibo on the NFC reader, which a PC has none of. Here choosing it turns the lab's menu into
+   the game's four amiibo functions (lm/amiibo.cpp) in the same box, words, font, glove and sounds: up and down move the game's
+   own cursor, the choose button (Cross, A) turns the row's function on or off (a check box at the row's end with the game's
+   check in it: overlay.cpp DrawAmiiboChecks), Back goes back to the lab's menu with amiibo chosen; E. Gadd's box says what the
+   row's function does, the lab's "To Title Screen" says the game's "Back". The game is never told amiibo was chosen: its menu
+   waits all along (2026-12-23, the user: "when you click amiibo, the same green box appears, and in the game's own font it
+   lists Luigi, Boo, Toad, and Mario like you have. with the pointing glove and everything. in the bluegreen box at the top
+   still has egadd's face and the text displays what you said. and there is either a checkbox or slider that the X confirm
+   clicks on or off").
+   The game's pieces: the message box (Cm_Message's body; 0x49E7B4 + 4 holds where it is) keeps its count of choices at +0x3F34
+   and its choice unit at +0x17A0 (made by 0x3A1570): +8 its state (2: waiting for a choice), +0x23B8 the cursor, its rows from
+   +0x10, 0x3F4 each (+4 the row's pane, +8 its text). 0x3A17E0 (unit, count, cursor) opens the unit again with that many rows
+   (its box sized for them by its own animation); 0x3A1774 (unit, row) moves the cursor without a sound. A text pane's text (its
+   object at +0x160: +8 the font, +0x68 the message) is laid out from a message by 0x29165C (text, message, font, 0); the
+   port's words are lent a message's number for that call (texts.cpp lm_texts_lend). 0x299000 plays a sound (0x10002F1: the
+   menus' choose). (PWR_NFC_AMIIBO, services.c's test reader: the game's own amiibo screen, as on the 3DS) */
+namespace Ami {
+constexpr GameAddr Holder{0x49E7B4}, OpenRows{0x3A17E0}, SetCursor{0x3A1774}, SetText{0x29165C}, Sound{0x299000};
+constexpr uint32_t BoxCount = 0x3F34, Unit = 0x17A0, UnitState = 0x08, Cursor = 0x23B8, Rows = 0x10, RowSize = 0x3F4, RowPane = 0x04, RowText = 0x08;
+constexpr uint32_t Glove = 0x1BBC + 0x3EC;   // the unit's glove (0x398C78): 0 put away (opening the unit brings it in), 1 coming, 2 there
+constexpr uint32_t TextObject = 0x160, TextFont = 0x08, TextMessage = 0x68, None = 0xFFFFFFFF;
+constexpr uint32_t Entry = 501;      // the lab's "amiibo"
+constexpr uint32_t BackWords = 4;    // the game's "(B) Back"
+constexpr uint32_t Choose = 0x10002F1;
+constexpr const char* Names[4] = {"Luigi", "Boo", "Toad", "Mario"};
+constexpr const char* Does[4] = {   // (E. Gadd's box: two lines, 330 of its units wide)
+    "Revive once when Health reaches zero,\nand Speedy Spirit furniture lights up.",
+    "The map shows where up to three\nBoos that escaped capture are.",
+    "Talk to Toad to have Luigi's\nHealth restored.",
+    "Poison Mushrooms become Super\nMushrooms, which restore Health."};
+enum Ask { Open = 1, Switch = 2, Leave = 3 };   // (a click's row: + (row + 1) << 4)
+}
+struct AmiiboList {   // (kept in the game's memory, lm_texts_kept: a save state has it as the game's menu was then)
+    bool on = false;
+    uint32_t box = 0, count = 0, back = 0;                                 // the message box; its count of choices and cursor before
+    uint32_t rows[4]{}, row_words[4]{};                                    // the rows' text panes; their messages before
+    uint32_t say = 0, say_words = Ami::None, label = 0, label_words = Ami::None;   // E. Gadd's text, the lab's "To Title Screen"
+    uint32_t note = 0, note_words = Ami::None;   // the lab's description of its entries (the touch screen's, seen in 3DS mode)
+    int told = -1;                                                         // the row E. Gadd's box is about
+} ami;
+std::atomic<int> ami_ask{0};                             // the input's (Ami::Ask), taken on the game's thread
+std::atomic<bool> ami_ready{false}, ami_on{false};       // amiibo chosen in the lab's menu; the list up
+struct AmiNow { float x[4], y[4], a[4]; } ami_now{};     // the check boxes drawn this frame (P::amiibo_check_*)
+struct AmiRects { float back[4], confirm[4]; bool on, touch; };   // the lab's Back and Confirm: in the view's pixels (240 high) from
+                                                                  // its middle, or (touch) in the touch screen's (3DS mode)
+AmiRects ami_rects_now{}, ami_rects{};                   // (ami_rects: targets_lock)
+
+// a function of the game's, called from a hook
+uint32_t Call(CPU* c, uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0) {
+    const CPU at = *c;
+    c->r[0] = a0; c->r[1] = a1; c->r[2] = a2; c->r[3] = a3;
+    c->r[14] = EXIT_MAGIC; c->r[15] = fn; c->thumb = 0;
+    rt_run(c);
+    const uint32_t r0 = c->r[0];
+    const uint64_t ticks = c->ticks, budget = c->budget;
+    *c = at;
+    c->ticks = ticks; c->budget = budget;
+    return r0;
+}
+uint32_t Words(uint32_t pane) { return Mapped(pane) && rd32(pane) == TextMethods ? rd32(pane + Ami::TextObject + Ami::TextMessage) : Ami::None; }
+// a text pane laid out again: from message `number`, or from `words` lent that number
+void Say(CPU* c, uint32_t pane, uint32_t number, const char* words) {
+    if (!Mapped(pane) || rd32(pane) != TextMethods || number == Ami::None) return;
+    const uint32_t text = pane + Ami::TextObject;
+    uint32_t saved[2];
+    if (words && !lm_texts_lend(number, words, saved)) return;
+    Call(c, Ami::SetText, text, number, rd32(text + Ami::TextFont), 0);
+    if (words) lm_texts_return(number, saved);
+}
+uint32_t RowText(uint32_t unit, uint32_t i) { return rd32(unit + Ami::Rows + Ami::RowSize * i + Ami::RowText); }
+constexpr uint32_t AmiMagic = 0x4C494D41;   // "AMIL"
+void AmiLoad() {
+    const uint32_t at = lm_texts_kept();
+    ami = {};
+    if (rd32(at) != AmiMagic) return;
+    ami.on = true;
+    ami.box = rd32(at + 4); ami.count = rd32(at + 8); ami.back = rd32(at + 12);
+    for (uint32_t i = 0; i < 4; i++) { ami.rows[i] = rd32(at + 16 + 4 * i); ami.row_words[i] = rd32(at + 32 + 4 * i); }
+    ami.say = rd32(at + 48); ami.say_words = rd32(at + 52); ami.label = rd32(at + 56); ami.label_words = rd32(at + 60);
+    ami.told = static_cast<int>(rd32(at + 64));
+    ami.note = rd32(at + 68); ami.note_words = rd32(at + 72);
+}
+void AmiStore() {
+    const uint32_t at = lm_texts_kept();
+    if (!ami.on) { wr32(at, 0); return; }
+    wr32(at + 4, ami.box); wr32(at + 8, ami.count); wr32(at + 12, ami.back);
+    for (uint32_t i = 0; i < 4; i++) { wr32(at + 16 + 4 * i, ami.rows[i]); wr32(at + 32 + 4 * i, ami.row_words[i]); }
+    wr32(at + 48, ami.say); wr32(at + 52, ami.say_words); wr32(at + 56, ami.label); wr32(at + 60, ami.label_words);
+    wr32(at + 64, static_cast<uint32_t>(ami.told));
+    wr32(at + 68, ami.note); wr32(at + 72, ami.note_words);
+    wr32(at, AmiMagic);
+}
+
+void AmiOpen(CPU* c, uint32_t box) {
+    const uint32_t unit = box + Ami::Unit;
+    ami = {};
+    ami.box = box; ami.count = rd32(box + Ami::BoxCount); ami.back = g_mem[unit + Ami::Cursor];
+    for (uint32_t i = 0; i < 4; i++) { ami.rows[i] = RowText(unit, i); ami.row_words[i] = Words(ami.rows[i]); }
+    ami.say = st.message_view ? Find(st.message_view, "T_Messege_00") : 0;
+    ami.say_words = Words(ami.say);
+    if (const uint32_t r = st.labo ? Find(st.labo, "P_ButtonReturn_00") : 0) { int left = 100; ami.label = Find(r, Hash("T_Button_00"), left); }
+    ami.label_words = Words(ami.label);
+    if (const uint32_t d = st.labo ? Find(st.labo, "P_Description_00") : 0) { int left = 100; ami.note = Find(d, Hash("T_Description_00"), left); }
+    ami.note_words = Words(ami.note);
+    Call(c, Ami::Sound, Ami::Choose);
+    for (int i = 0; i < 4; i++) Say(c, ami.rows[i], ami.row_words[i], Ami::Names[i]);
+    if (ami.label_words != Ami::None) Say(c, ami.label, Ami::BackWords, nullptr);
+    wr32(box + Ami::BoxCount, 4);
+    /* (the glove to the first row first: opening with fewer rows hides the rows left out, and all under them, the glove there too;
+       then it comes in again with the rows) */
+    Call(c, Ami::SetCursor, unit, 0);
+    g_mem[unit + Ami::Glove] = 0;
+    Call(c, Ami::OpenRows, unit, 4, 0, 0);
+    ami.on = true;
+    ami_on.store(true);
+    AmiStore();
+    std::fprintf(stderr, "[state] the lab's amiibo list\n");
+}
+void AmiLeave(CPU* c) {
+    for (int i = 0; i < 4; i++) Say(c, ami.rows[i], ami.row_words[i], nullptr);
+    Say(c, ami.say, ami.say_words, nullptr);
+    Say(c, ami.label, ami.label_words, nullptr);
+    Say(c, ami.note, ami.note_words, nullptr);
+    wr32(ami.box + Ami::BoxCount, ami.count);
+    g_mem[ami.box + Ami::Unit + Ami::Glove] = 0;
+    Call(c, Ami::OpenRows, ami.box + Ami::Unit, ami.count, ami.back, 0);
+    ami = {};
+    ami_on.store(false);
+    AmiStore();
+    std::fprintf(stderr, "[state] the lab's menu (from the amiibo list)\n");
+}
+// the game's thread, each frame (CollectHook): what the input asked, E. Gadd's words for the row the cursor is on
+void AmiFrame(CPU* c) {
+    const uint32_t holder = rd32(Ami::Holder + 4);
+    const uint32_t box = Mapped(holder) ? rd32(holder) : 0;
+    const bool up = box && Mapped(box) && box == st.message_body && st.labo;
+    const uint32_t unit = box + Ami::Unit;
+    AmiLoad();
+    if (ami.on && (!up || box != ami.box)) { ami = {}; AmiStore(); }   // (gone from under it: the game's own doing)
+    ami_on.store(ami.on);
+    const int ask = ami_ask.exchange(0);
+    if (!ami.on) {
+        const uint32_t cursor = up ? g_mem[unit + Ami::Cursor] : 7;
+        const bool ready = !PWR_NFC_TEST() && up && g_mem[unit + Ami::UnitState] == 2 && cursor < 7 && Words(RowText(unit, cursor)) == Ami::Entry;
+        ami_ready.store(ready);
+        if ((ask & 15) == Ami::Open && ready) AmiOpen(c, box);
+        return;
+    }
+    ami_ready.store(false);
+    if ((ask & 15) == Ami::Leave) { AmiLeave(c); return; }
+    if ((ask & 15) == Ami::Switch) {
+        const int cursor = g_mem[unit + Ami::Cursor], row = (ask >> 4) ? (ask >> 4) - 1 : cursor;
+        if (row >= 0 && row < 4) {
+            if (row != cursor) Call(c, Ami::SetCursor, unit, static_cast<uint32_t>(row));
+            lm_amiibo_set(P::amiibo.load(std::memory_order_relaxed) ^ (1 << row));
+            Call(c, Ami::Sound, Ami::Choose);
+        }
+    }
+    if (const int now = g_mem[unit + Ami::Cursor]; now != ami.told && now < 4) {   // (the lab's own description too: it sets its entry's as the cursor moves)
+        Say(c, ami.say, ami.say_words, Ami::Does[now]);
+        Say(c, ami.note, Words(ami.note), Ami::Does[now]);
+        ami.told = now;
+        AmiStore();
+    }
+    // (the lab sets its buttons' words again as its cursor moves: Back kept)
+    if (ami.label_words != Ami::None && Words(ami.label) != Ami::BackWords) Say(c, ami.label, Ami::BackWords, nullptr);
+}
+// a pane's place from its view's middle, y up, and its scale, by its own and its parents' (3DS mode: the port draws nothing moved)
+void Local(uint32_t pane, uint32_t root, float out[3]) {
+    float x = 0.f, y = 0.f, s = 1.f;
+    for (uint32_t q = pane; Mapped(q) && q != root; q = rd32(q + Parent)) {   // (a pane's scale is its children's places' too)
+        const float qs = std::fabs(Rf(q + ScaleX));
+        x = Rf(q + X) + x * qs; y = Rf(q + Y) + y * qs; s *= qs;
+    }
+    out[0] = x; out[1] = y; out[2] = s;
+}
+// after the message box's draw (3DS mode: before, by its panes' own places): its rows' check boxes, at their bands' right ends
+void AmiChecks(bool drawn) {
+    if (!ami.on) return;
+    const uint32_t unit = ami.box + Ami::Unit;
+    const float k = Squeeze();
+    for (int i = 0; i < 4; i++) {
+        const uint32_t row = rd32(unit + Ami::Rows + Ami::RowSize * static_cast<uint32_t>(i) + Ami::RowPane);
+        int left = 100;
+        const uint32_t band = Mapped(row) ? Find(row, Hash("W_MesChoice_00"), left) : 0;
+        if (!band) continue;
+        float at[3] = {(Rf(band + WorldX) - 200.f) / k, 120.f - Rf(band + WorldY), 1.f};
+        if (!drawn) Local(band, st.message_view + Root, at);
+        ami_now.x[i] = at[0] + Rf(band + Width) * at[2] / 2.f - 12.f;
+        ami_now.y[i] = -at[1];
+        ami_now.a[i] = static_cast<float>(g_mem[row + WorldAlpha]) / 255.f;
+    }
+}
+// 3DS mode: Back's and Confirm's places to touch on the touch screen, as the game has them
+void AmiTouchButtons() {
+    if (!ami.on || !st.labo) return;
+    const auto rect = [&](const char* button, float out[4]) {
+        const uint32_t b = Find(st.labo, button);
+        int left = 100;
+        const uint32_t t = b ? Find(b, Hash("B_Button_00"), left) : 0;
+        if (!t) return;
+        float at[3];
+        Local(t, st.labo + Root, at);
+        const float w = Rf(t + Width) * at[2], h = Rf(t + Height) * at[2];
+        static constexpr float from[3] = {0.f, .5f, 1.f};
+        out[0] = 160.f + at[0] - w * from[std::min<uint32_t>(g_mem[t + AnchorX], 2)];
+        out[1] = 120.f - at[1] - h * from[std::min<uint32_t>(g_mem[t + AnchorY], 2)];
+        out[2] = w; out[3] = h;
+    };
+    rect("P_ButtonReturn_00", ami_rects_now.back);
+    rect("P_ButtonDecade_00", ami_rects_now.confirm);
+    ami_rects_now.on = ami_rects_now.touch = true;
+}
+// after the lab's buttons' draw (where Place put them): Back's and Confirm's places to touch (the game's own), for the mouse
+void AmiButtons(uint32_t view, const PlaceOf& at, float k) {
+    if (!ami.on) return;
+    const auto rect = [&](const char* button, float out[4]) {
+        const uint32_t b = Find(view, button);
+        int left = 100;
+        const uint32_t t = b ? Find(b, Hash("B_Button_00"), left) : 0;
+        if (!t) return;
+        float sx = at.scale, sy = at.scale;   // (its size as drawn: the scales above it, the bar's under the list too)
+        for (uint32_t q = t; Mapped(q) && q != view + Root; q = rd32(q + Parent)) { sx *= std::fabs(Rf(q + ScaleX)); sy *= std::fabs(Rf(q + ScaleY)); }
+        const float w = Rf(t + Width) * sx, h = Rf(t + Height) * sy;
+        static constexpr float from[3] = {0.f, .5f, 1.f};   // (its place is its anchor's corner: left or top, middle, right or bottom)
+        out[0] = (Rf(t + WorldX) - 200.f) / k - w * from[std::min<uint32_t>(g_mem[t + AnchorX], 2)];
+        out[1] = Rf(t + WorldY) - 120.f - h * from[std::min<uint32_t>(g_mem[t + AnchorY], 2)];
+        out[2] = w; out[3] = h;
+    };
+    rect("P_ButtonReturn_00", ami_rects_now.back);
+    rect("P_ButtonDecade_00", ami_rects_now.confirm);
+    ami_rects_now.on = true;
+}
+
 void ViewHook(CPU* c) {
     static bool inside;
     if (inside || !lm_single()) return;
@@ -695,9 +927,6 @@ void ViewHook(CPU* c) {
     const std::string_view name = Name(view);
     const float k = Squeeze();
     kept.clear(); scaled.clear();
-    /* the game's amiibo screen: the port's switches are shown in its place (its box on the top screen, the Game Boy Horror under),
-       it drawn unseen (not left out: then the game took its Back now and then only, its screen not having come in) */
-    const bool unseen = st.amiibo && !PWR_NFC_TEST() && (name == "Cm_Dialog" || name == "Lb_Amiibo_B" || name == "Cm_GBH_B" || name == "Cm_GBHFrame_B");
     if (g_mem[view + Screen] == 0) {
         if (name == "Cm_Hud_T") {
             if (!P::show_hud.load(std::memory_order_relaxed) || st.open)
@@ -734,8 +963,8 @@ void ViewHook(CPU* c) {
         if (name == "Cm_SystemHUD" || name == "Cm_Search_T") Hide(Find(view, "P_Gyro_00"));
         { int left = 4000; Texts(root, 1.f, 1.f, left); }
         Dirty(root);
-        if (unseen) { Hide(root); Dirty(root); }
         inside = true; Run(c); inside = false;
+        if (name == "Cm_Message") AmiChecks(true);
         PutBack();
         if (name == "Cm_Hud_T" && !st.open) { const uint32_t p = Find(view, "N_HUD_00"); st.hud_shown = p ? g_mem[p + (P::show_hud.load(std::memory_order_relaxed) ? WorldAlpha : Alpha)] / 255.f : 0.f; }
         Dirty(root);
@@ -769,9 +998,9 @@ void ViewHook(CPU* c) {
     Dirty(root);
     const uint8_t screen = g_mem[context + 0x1018];
     g_mem[context + 0x1018] = 0;
-    if (unseen) { Hide(root); Dirty(root); }
     inside = true; Run(c); inside = false;
     g_mem[context + 0x1018] = screen;
+    if (name == "Lb_Labo_B") AmiButtons(view, at, k);
     PutBack();
     moved.push_back(view);
     if (!at.map) {
@@ -821,7 +1050,7 @@ void Look() {   // the screens that are up
                 if (std::find(std::begin(Never), std::end(Never), name) == std::end(Never)) parts[k].push_back(v);
                 if (name == "Cm_GBHPhone_B") { s.phone = true; const uint32_t r = Find(v, "N_Phone_00"); s.call = r && g_mem[r + WorldAlpha] == 0; continue; }
                 if (name == "Cm_OptionBright") s.bright = true;
-                if (name == "Lb_Amiibo_B") s.amiibo = true;
+                if (name == "Lb_Labo_B") s.labo = v;
                 if (name == "Lb_GalleryPicture_B") s.picture = true;
                 if (name == "Cm_Save_T") s.save = true;
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
@@ -834,7 +1063,7 @@ void Look() {   // the screens that are up
                     s.pause_bottom = m && b ? Rf(m + Y) + Rf(b + Y) - Rf(b + Height) * std::fabs(Rf(b + ScaleY)) / 2.f + 24.f : 0.f;
                 }
                 if (name == "Cm_Hud_T") s.hud = true;
-                else if (name.substr(0, 10) == "Cm_Message") s.message = true;
+                else if (name.substr(0, 10) == "Cm_Message") { s.message = true; s.message_body = body; s.message_view = v; }
                 else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
             }
         }
@@ -864,8 +1093,6 @@ void CollectHook(CPU* c) {
             g_mem[st.gbh_body + GbhPageAsked] = 0;
     }
     phone_up.store(st.phone, std::memory_order_relaxed);
-    amiibo_screen.store(st.amiibo, std::memory_order_relaxed);
-    if (int none = 0; st.amiibo && !PWR_NFC_TEST() && amiibo_menu.compare_exchange_strong(none, 1)) lm_amiibo_menu_start();   // (the test reader: its own)
     P::call_up.store(st.call && !st.open, std::memory_order_relaxed);
     gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
     in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
@@ -876,7 +1103,20 @@ void CollectHook(CPU* c) {
         if (std::fabs(want - shift) < .002f) shift = want;
         g_pica_world_shift = shift;
     }
-    if (!lm_single()) { P::map_frame_alpha.store(0.f, std::memory_order_relaxed); return; }
+    AmiFrame(c);
+    ami_now = {};
+    ami_rects_now = {};
+    if (!lm_single()) {   // (3DS mode: the game draws its screens as it does; the amiibo list's boxes by its panes' own places)
+        P::map_frame_alpha.store(0.f, std::memory_order_relaxed);
+        AmiChecks(false);
+        AmiTouchButtons();
+        for (int i = 0; i < 4; i++) {
+            P::amiibo_check_x[i].store(ami_now.x[i], std::memory_order_relaxed); P::amiibo_check_y[i].store(ami_now.y[i], std::memory_order_relaxed);
+            P::amiibo_check_alpha[i].store(ami_now.a[i], std::memory_order_relaxed);
+        }
+        { std::lock_guard<std::mutex> hold(targets_lock); ami_rects = ami_rects_now; }
+        return;
+    }
     panel_now.on = false;
     map_now = {};
     inside = true;
@@ -891,6 +1131,11 @@ void CollectHook(CPU* c) {
     P::map_frame_x.store(map_now.x, std::memory_order_relaxed); P::map_frame_y.store(map_now.y, std::memory_order_relaxed);
     P::map_frame_w.store(map_now.w, std::memory_order_relaxed); P::map_frame_h.store(map_now.h, std::memory_order_relaxed);
     P::map_frame_alpha.store(map_now.alpha, std::memory_order_relaxed);
+    for (int i = 0; i < 4; i++) {
+        P::amiibo_check_x[i].store(ami_now.x[i], std::memory_order_relaxed); P::amiibo_check_y[i].store(ami_now.y[i], std::memory_order_relaxed);
+        P::amiibo_check_alpha[i].store(ami_now.a[i], std::memory_order_relaxed);
+    }
+    { std::lock_guard<std::mutex> hold(targets_lock); ami_rects = ami_rects_now; }
     panel_up.store(panel_shown.on, std::memory_order_relaxed);
     Return(c);
 }
@@ -977,17 +1222,23 @@ const Target* Next(const std::vector<Target>& all, const Target* from, int dx, i
 }
 }  // namespace
 
-// overlay_host.cpp: the switches closed (confirmed or not): the game goes back from its screen
-extern "C" void lm_amiibo_menu_closed(void) { amiibo_menu.store(2); }
-
 extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) {
     static uint32_t was; static int repeat;
-    if (amiibo_menu.load() == 1) { *buttons = 0; *cx = *cy = 0; was = 0; return 0; }   // (the switches up: nothing of the controller's to the game)
-    if (amiibo_menu.load() == 2) {   // the game's Back, held 6 VBlanks, again each 2 s while its amiibo screen stays (5 s at most)
-        static int calls;
-        if (!amiibo_screen.load() && calls > 6) { amiibo_menu.store(0); calls = 0; }
-        else if (++calls > 300) { amiibo_menu.store(0); calls = 0; }
-        else { *buttons = calls % 120 < 6 ? B : 0; *cx = *cy = 0; was = *buttons; return 0; }
+    {   /* the lab's amiibo list: the choose button and Back are its own, and the press that opens it; a button it took stays away
+           from the game until let go (else the game would see it pressed when given back) */
+        static uint32_t raw_was, taken;
+        const uint32_t raw = *buttons, down = raw & ~raw_was;
+        raw_was = raw;
+        taken &= raw;
+        if (ami_on.load()) {
+            if (down & A) ami_ask.store(Ami::Switch);
+            else if (down & B) ami_ask.store(Ami::Leave);
+            taken |= raw & (A | B);
+        } else if (ami_ready.load() && (down & A) && !lm_overlay_visible()) {
+            ami_ask.store(Ami::Open);
+            taken |= A;
+        }
+        *buttons &= ~taken;
     }
     const bool flat = std::abs(*cx) < 90 && std::abs(*cy) < 90;
     const uint32_t stick = flat ? 0 : std::abs(*cx) > std::abs(*cy) ? (*cx > 0 ? Right : Left) : (*cy > 0 ? Up : Down);
@@ -1044,6 +1295,32 @@ extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) 
     if (finger.held) { finger.held--; *x = finger.x; *y = finger.y; return 1; }
     if (finger.rest) finger.rest--;
     return 0;
+}
+
+// the mouse while the lab's amiibo list is up: its own (1), the game's touches none. A row turns its function on or off; the lab's
+// Back goes back, its Confirm is the choose button
+extern "C" int lm_amiibo_list_click(float wx, float wy, const float top[4], const float bottom[4], int pressed) {
+    if (!ami_on.load()) return 0;
+    if (!pressed || top[2] <= 0.f || top[3] <= 0.f) return 1;
+    const float vx = (wx - top[0] - top[2] / 2) * 240.f / top[3], vy = (wy - top[1] - top[3] / 2) * 240.f / top[3];
+    for (int i = 0; i < 4; i++) {
+        const float x = P::amiibo_check_x[i].load(std::memory_order_relaxed), y = P::amiibo_check_y[i].load(std::memory_order_relaxed);
+        if (P::amiibo_check_alpha[i].load(std::memory_order_relaxed) > .5f && std::fabs(vy - y) < 10.f && vx > x - 190.f && vx < x + 12.f) {
+            ami_ask.store(Ami::Switch | (i + 1) << 4);
+            return 1;
+        }
+    }
+    AmiRects r;
+    { std::lock_guard<std::mutex> hold(targets_lock); r = ami_rects; }
+    float px = vx, py = vy;   // (3DS mode: the touch screen's point)
+    if (r.touch) {
+        if (!bottom || bottom[2] <= 0.f || bottom[3] <= 0.f) return 1;
+        px = (wx - bottom[0]) * 320.f / bottom[2]; py = (wy - bottom[1]) * 240.f / bottom[3];
+    }
+    const auto in = [&](const float b[4]) { return r.on && px >= b[0] && px < b[0] + b[2] && py >= b[1] && py < b[1] + b[3]; };
+    if (in(r.back)) ami_ask.store(Ami::Leave);
+    else if (in(r.confirm)) ami_ask.store(Ami::Switch);
+    return 1;
 }
 
 // the mouse at (wx, wy) in a window of ww x wh: the touch screen's point under it, on the panel shown

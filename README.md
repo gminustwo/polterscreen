@@ -27,13 +27,15 @@ have been played. The rest of the mansion has not been tried yet.
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA, anisotropic filtering, video presets;
   Vulkan or OpenGL.
 - **HDR** (HDR10 or scRGB), with highlight and paper-white levels and a reset.
-- Widescreen, 16:10, ultrawide up to 32:9 and a 4:3 mode, a camera zoom, V-Sync, an FPS counter; stereoscopic 3D side by side.
+- Widescreen, 16:10, ultrawide up to 32:9 and a 4:3 mode, V-Sync, an FPS counter; stereoscopic 3D side by side.
   **3DS mode** shows both screens as the 3DS does, with the mouse as the stylus.
 - **The game's button pictures follow your device**: an Xbox controller's letters, a PlayStation controller's symbols, a Nintendo
   controller's letters or your keyboard's keys, as you have them bound.
 - A launcher, a settings menu (F1, or Back + Start on a controller), rebinding, rumble, save states (Back + RB saves, Back + LB
   loads), fast-forward (held), cheats (infinite health, infinite elements), a log of every play session, in-game updates, game
   mods, and texture packs in Azahar's format.
+- **amiibo without an amiibo**: the game's four amiibo functions (Luigi, Boo, Toad, Mario) as switches. The lab's **amiibo**
+  entry lists them in the game's own menu (the choose button turns one on or off), and the launcher's GAME tab has them too.
 - English, French and Spanish.
 
 ## Play
@@ -79,9 +81,9 @@ flashlight's behavior and how Luigi walks are the game's own options (its pause 
 The settings menu (F1, Back + Start) has these tabs:
 
 - **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the launcher: the game file, the
-  native code, the language, saves import, updates.
+  native code, the language, saves import, updates, and the amiibo functions (AMIIBO).
 - **DISPLAY**: video presets, fullscreen, the display the game opens on (with two or more connected), widescreen, ultrawide, fill
-  16:10, 4:3 mode, camera zoom, HDR, stereoscopic 3D, FXAA, smooth texture packs, brightness, contrast and saturation, internal
+  16:10, 4:3 mode, HDR, stereoscopic 3D, FXAA, smooth texture packs, brightness, contrast and saturation, internal
   resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90, 120, 144), V-Sync, the FPS counter, the menu's size; for
   slower computers, power-saving waits and the graphics API (Vulkan or OpenGL).
 - **HUD**: the HUD shown or hidden, its size, and whether it keeps to the middle 16:9 on ultrawide screens; the map in play (its
@@ -98,7 +100,7 @@ replaces go to `user/lm/save-backups/` first. Save states are in `user/states/` 
 ## Known issues
 
 - Most of the mansion has not been played in Polterscreen yet, its bosses and the results screens among it.
-- Co-op with Gooigi needs a second 3DS in the original, and is not available. Neither are amiibo.
+- Co-op with Gooigi needs a second 3DS in the original, and is not available.
 - With OpenGL (graphics without Vulkan 1.3), 60 FPS is the most that keeps up.
 - The save import has not been tried yet.
 
