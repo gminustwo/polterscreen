@@ -2490,9 +2490,13 @@ int video_frame(void) {
         case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: if (g_input_none) break;
             if (opt_select_layout == 1 && input_pad_control_now(e.cbutton.button) == C_SELECT) {
                 if (select_acts(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN)) next_layout(); break; }
-            if (opt_select_layout == 0 && input_pad_control_now(e.cbutton.button) == C_SELECT && select_in_combo(e.cbutton.button)) {
+            if (((opt_select_layout == 0 && input_pad_control_now(e.cbutton.button) == C_SELECT) || input_pad_control_now(e.cbutton.button) == C_GBH)
+                && select_in_combo(e.cbutton.button)) {
                 /* the game's Select (the stocked item) on a button in a combo (Back: the save states, Back + Start): a
-                   tap as it comes up, if no combo went off while it was down (select_tap) */
+                   tap as it comes up, if no combo went off while it was down (select_tap). The Game Boy Horror's button
+                   too (Back by default): a quick save's Back opened the Game Boy Horror, hidden while a scene played and
+                   over the view once it ended (2026-12-23, the user: "at 5:03 in the gameboy horror boxx appears on
+                   screen for some reason") */
                 if (select_acts(e.cbutton.button, e.type == SDL_CONTROLLERBUTTONDOWN)) {
                     input_pad_sdl(e.cbutton.button, 1);
                     select_tap_button = e.cbutton.button; select_tap_until = now_s() + 0.12;

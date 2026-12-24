@@ -62,7 +62,7 @@ have been played. The rest of the mansion has not been tried yet.
 | Walk sideways (hold); back | B (Circle) | Space |
 | Open, shake, talk | Y (Triangle) | R |
 | Search with the Game Boy Horror | X (Square) | V |
-| Open or put away the Game Boy Horror; answer its call | Back (View, Create, -) | M |
+| Open or put away the Game Boy Horror; answer its call | Back (View, Create, -), when let go | M |
 | In it: page | LB, RB | Left Shift, C |
 | In it: floor, zoom, choose | D-pad, A | 1 to 4, F |
 | Pause | Start | Tab |
