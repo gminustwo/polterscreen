@@ -39,6 +39,22 @@ void lm_ra_logout(void);
 void lm_ra_status(LmRaStatus* out);
 void lm_ra_earned(void);   // (lm/achievements.cpp) one was just earned
 
+// Logging in from a phone (lm/ra_phone.cpp): a code on the screen that its camera reads leads it to a page this computer
+// serves on its own network while the code is shown, where the name and password are typed (they go to lm_ra_login).
+enum { LM_RA_PHONE_OFF, LM_RA_PHONE_WAITING, LM_RA_PHONE_LOGGING_IN, LM_RA_PHONE_DONE, LM_RA_PHONE_FAILED };
+#define LM_RA_PHONE_MAX 177   // (a QR code's most squares a side)
+typedef struct {
+    int state;               // LM_RA_PHONE_*
+    int size;                // the code's squares a side (0: none yet)
+    int seconds_left;        // until the code goes
+    int addresses;           // this computer's addresses the code can lead to (another one: lm_ra_phone_start again)
+    char problem[160];       // why the last try failed, or why there is no code
+    uint8_t dark[LM_RA_PHONE_MAX * LM_RA_PHONE_MAX];   // the code's squares, row by row (size * size of them)
+} LmRaPhone;
+void lm_ra_phone_start(void);            // again while the code is shown: a code for this computer's next address
+void lm_ra_phone_stop(void);
+void lm_ra_phone_now(LmRaPhone* out);    // asked for every frame the code is shown: unasked for 3 s, the page closes
+
 #ifdef __cplusplus
 }
 #endif

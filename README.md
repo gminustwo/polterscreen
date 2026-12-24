@@ -17,10 +17,11 @@ have been played. The rest of the mansion has not been tried yet.
 
 ## Features
 
-- **One screen.** The game's camera sees your display's whole shape and draws the rooms out to its edges. The HUD keeps its shape
+- **One screen.** The game's camera sees your display's whole shape and draws the rooms out to its edges, and stops as far
+  from a room's or a hallway's ends as a wide view needs, so it doesn't look past their walls. The HUD keeps its shape
   in the corners. Menus that used both 3DS screens are one picture.
 - **The Game Boy Horror without touching**: its map is always in a corner of the view (which corner, how large and how solid are
-  settings), Luigi's face on it following him through each room; one button opens it whole, and the controller changes its page and floor, zooms, moves the zoomed map and chooses
+  settings); one button opens it whole, and the controller changes its page and floor, zooms, moves the zoomed map and chooses
   ghosts and items. The mouse presses its buttons too.
 - **Aim your way**: the right stick, the mouse, or the gyro of a controller that has one (all four directions).
 - **30 FPS as the game runs it, or 60, 90, 120 and 144 FPS** by frame interpolation (pictures between the game's frames).
@@ -45,8 +46,9 @@ have been played. The rest of the mansion has not been tried yet.
   names, descriptions and points), earned as they happen in play and not while a cheat is on, with a notice when one is
   earned and an **ACHIEVEMENTS** tab listing them. They are kept in `user/lm/achievements.ini`, and log in to
   RetroAchievements at the top of that tab (in the launcher or in game) to have them sent to your account, to the GameCube
-  set in Casual mode, as RetroAchievements allows for ports: ones earned before logging in or while offline go too. Only
-  the login's token is kept (`user/lm/retroachievements.txt`), not your password; Log out deletes it. Needs curl (part of
+  set in Casual mode, as RetroAchievements allows for ports: ones earned before logging in or while offline go too. Log in
+  with your name and password there, or with **Log in with your phone**: it shows a code for the phone's camera that opens
+  a page on this computer (the phone on the same network), to type them on the phone. Only the login's token is kept (`user/lm/retroachievements.txt`), not your password; Log out deletes it. Needs curl (part of
   Windows 10 and 11). 10 are tracked so far: the fire, water and ice medals, Mario's five things, and 5 and 50 Boos; the
   others show as not tracked yet.
 - English, French and Spanish.
@@ -198,5 +200,6 @@ the native *Super Mario 3D Land* and *Metroid: Samus Returns* ports: their recom
 ## License
 
 `native/` is GPL-3.0-or-later (`native/LICENSE`); `src/` and `tools/` are GPL-2.0-or-later (`license.txt`). Dear ImGui, AMD
-FidelityFX FSR 1 and RetroAchievements' rcheevos (`externals/rcheevos`) are MIT. *Luigi's Mansion* belongs to
+FidelityFX FSR 1, RetroAchievements' rcheevos (`externals/rcheevos`) and Project Nayuki's QR Code generator
+(`externals/qrcodegen`) are MIT. *Luigi's Mansion* belongs to
 Nintendo; this project contains none of it and is not affiliated with Nintendo.
