@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <ctime>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -992,6 +993,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
     } else {
         fps_bottom = 0.f;
     }
+    if (!launching) DrawAchievementToast(scale, static_cast<float>(width));
     if (show) {
         if (!was_visible) {
             ImGui::SetNextWindowFocus();
@@ -1032,6 +1034,9 @@ void Overlay::DrawHint(float scale, float width, float height) {
 }
 
 extern "C" void lm_view_layout(float w, float h, float top[4]);   // runtime/lm/screen.cpp: the view in the window
+extern "C" int lm_achievement_count(void);                         // runtime/lm/achievements.cpp
+extern "C" int lm_achievement_info(int i, const char** title, const char** description, int* points, int* tracked, long long* when);
+extern "C" int lm_achievement_toast(float* age);
 extern "C" int lm_call_inset(float dst[4], float src[4]);          // runtime/lm/ui.cpp: E. Gadd's picture during a call
 
 /// A black line around the map in the view's corner and around E. Gadd's picture there during a call, so neither just sits in
@@ -1602,6 +1607,85 @@ void Overlay::DrawTexturePacks(float label_width, const std::function<void()>& d
     DrawModsFooter(snapshot, packs_note);
 }
 
+/// An achievement just earned (runtime/lm/achievements.cpp): a card at the top of the window for six seconds, under the FPS
+/// counter when it is shown, sliding in and fading out; the menus' night panel, its name in their capitals.
+void Overlay::DrawAchievementToast(float scale, float width) {
+    float age = 0.f;
+    const int i = lm_achievement_toast(&age);
+    if (i < 0 || age > 6.5f) return;
+    const char *title = "", *description = "";
+    int points = 0, tracked = 0;
+    long long when = 0;
+    if (!lm_achievement_info(i, &title, &description, &points, &tracked, &when)) return;
+    const float in = std::clamp(age / .35f, 0.f, 1.f), out = std::clamp((6.5f - age) / .8f, 0.f, 1.f);
+    const float alpha = std::min(in * in * (3.f - 2.f * in), out);
+    if (alpha <= 0.f) return;
+    char head[64];
+    std::snprintf(head, sizeof head, points == 1 ? "ACHIEVEMENT  %d POINT" : "ACHIEVEMENT  %d POINTS", points);
+    const float big = 26.f * scale, small = 19.f * scale, cap = 15.f * scale, track = 2.f * scale, pad = 16.f * scale;
+    ImFont* font = ImGui::GetFont();
+    const float w = std::min(width - 40.f * scale, 640.f * scale), wrap = w - 2.f * pad;
+    const ImVec2 t = font->CalcTextSizeA(big, FLT_MAX, wrap, title), d = font->CalcTextSizeA(small, FLT_MAX, wrap, description);
+    const float h = pad + cap + 8.f * scale + t.y + 4.f * scale + d.y + pad;
+    const float x = (width - w) / 2.f, y = std::max(12.f * scale, fps_bottom + 8.f * scale) - (1.f - in) * 18.f * scale;
+    auto* draw = ImGui::GetForegroundDrawList();
+    Theme::Panel(draw, {x, y}, {x + w, y + h}, 10.f * scale, Theme::Fade(Theme::PanelTop, .96f * alpha),
+                 Theme::Fade(Theme::PanelBottom, .96f * alpha), Theme::Fade(Theme::Accent, alpha), 2.f * scale);
+    Theme::Text(draw, Theme::title_font, cap, {x + pad, y + pad + cap * .5f}, Theme::Fade(Theme::Chosen, alpha), head, track);
+    draw->AddText(font, big, {x + pad, y + pad + cap + 8.f * scale}, Theme::Fade(IM_COL32(244, 241, 255, 255), alpha), title,
+                  nullptr, wrap);
+    draw->AddText(font, small, {x + pad, y + pad + cap + 12.f * scale + t.y}, Theme::Fade(Theme::TextDim, alpha), description,
+                  nullptr, wrap);
+}
+
+/// The ACHIEVEMENTS page: the set's 49, earned ones lit with the day, the ones not tracked yet said so.
+void Overlay::DrawAchievements(const std::function<void()>& default_focus) {
+    const int n = lm_achievement_count();
+    int have = 0, points = 0, total = 0, tracked_count = 0;
+    for (int i = 0; i < n; ++i) {
+        const char *t, *d; int p, tr; long long when;
+        if (!lm_achievement_info(i, &t, &d, &p, &tr, &when)) continue;
+        total += p; tracked_count += tr;
+        if (when) { ++have; points += p; }
+    }
+    char line[512];
+    std::snprintf(line, sizeof line, "%d of %d earned, %d of %d points", have, n, points, total);
+    Section(line);
+    std::snprintf(line, sizeof line,
+                  "RetroAchievements' set for the GameCube game, earned here as it happens in play (not for what a save "
+                  "file already holds) and not while a cheat is on. %d of the %d are tracked so far.", tracked_count, n);
+    Note(line);
+    bool first = true;
+    for (int i = 0; i < n; ++i) {
+        const char *title, *description; int p, tracked; long long when;
+        if (!lm_achievement_info(i, &title, &description, &p, &tracked, &when)) continue;
+        ImGui::PushID(i);
+        const ImVec4 lit = ImGui::ColorConvertU32ToFloat4(Theme::Chosen), dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        ImGui::PushStyleColor(ImGuiCol_Text, when ? lit : dim);
+        char head[200];
+        std::snprintf(head, sizeof head, p == 1 ? "%s  (%d point)" : "%s  (%d points)", title, p);
+        ImGui::Selectable(head, false, ImGuiSelectableFlags_None);
+        ImGui::PopStyleColor();
+        if (first) { default_focus(); first = false; }
+        char state[64] = "not tracked yet";
+        if (when) {
+            const std::time_t at = static_cast<std::time_t>(when);
+            std::tm local{};
+#ifdef _WIN32
+            localtime_s(&local, &at);
+#else
+            localtime_r(&at, &local);
+#endif
+            std::strftime(state, sizeof state, "earned %Y-%m-%d", &local);
+        } else if (tracked) {
+            std::snprintf(state, sizeof state, "not earned yet");
+        }
+        std::snprintf(line, sizeof line, "%s  -  %s", description, state);
+        Note(line);
+        ImGui::PopID();
+    }
+}
+
 void Overlay::DrawFps(float scale, float width) {
     char label[32];
     std::snprintf(label, sizeof(label), "%.0f FPS", fps);
@@ -1633,7 +1717,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     bool emulator_changed = false;
 
     // An eighth page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
-    const int TabCount = l.report_tab ? 8 : 7;
+    const int TabCount = l.report_tab ? 9 : 8;
     if (tab >= TabCount) tab = 0;
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
         requested_tab = (tab + TabCount - 1) % TabCount;
@@ -1704,13 +1788,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     // PageUp / PageDown (above) or a click change it; focus stays in the page.
     if (requested_tab >= 0) tab = requested_tab;
     {
-        static constexpr const char* names[8] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "REPORT"};
+        static constexpr const char* names[9] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "ACHIEVEMENTS", "REPORT"};
         ImDrawList* draw = ImGui::GetWindowDrawList();
         float px = 17.f * scale, track = 2.5f * scale;
         const float pad = 14.f * scale, h = 36.f * scale;
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const float avail = ImGui::GetContentRegionAvail().x;
-        float widths[8], total = 0.f;
+        float widths[9], total = 0.f;
         for (int i = 0; i < TabCount; ++i) total += widths[i] = Theme::Measure(Theme::title_font, px, names[i], track);
         if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (the launcher's eight: smaller)
             const float k = std::max(.6f, room / total);
@@ -2351,7 +2435,11 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             Note("The fire, water or ice in the Poltergust 3000 never runs out.");
             end_tab_item();
         }
-        if (l.report_tab && tab_item("Report", 7)) {
+        if (tab_item("Achievements", 7)) {
+            DrawAchievements(default_focus);
+            end_tab_item();
+        }
+        if (l.report_tab && tab_item("Report", 8)) {
             if (fresh) {
                 Act(OverlayAction::Kind::LauncherReportLogs);   // (the logs as they are now)
                 report_logs_pending = l.report_logs.empty();     // (the game's menu reads them when the tab first opens)
