@@ -151,6 +151,8 @@ struct State {
                                  // with Cm_Pose_B under it)
     bool pause = false;          // the pause menu (Cm_Pose_T, its options' page too, with Cm_Pose_B under it)
     bool picture = false;        // the gallery's portrait looked at (Lb_GalleryPicture_B)
+    bool gallery = false;        // a page of the gallery's (Lb_Gallery*)
+    uint32_t dialog = 0;         // the game's box of words over the screen (Cm_Dialog's view)
     bool save = false;           // the save screen (Cm_Save_T, with Cm_FileSelect_B under it)
     uint32_t labo = 0;           // the lab's touch-screen view (Lb_Labo_B: its menu's buttons, Back and Confirm)
     uint32_t message_body = 0;   // the message box's body (Cm_Message: E. Gadd's words and the choices under them)
@@ -727,6 +729,21 @@ struct AmiiboList {   // (kept in the game's memory, lm_texts_kept: a save state
 } ami;
 std::atomic<int> ami_ask{0};                             // the input's (Ami::Ask), taken on the game's thread
 std::atomic<bool> ami_ready{false}, ami_on{false};       // amiibo chosen in the lab's menu; the list up
+
+/* The gallery's boxes of words (Cm_Dialog without choices: its buttons not shown) are not drawn, and closed for the player with
+   their A (once each, when the box waits for it: its arrow shown), as they would be read and closed: the Portrait Battle's
+   (message 271, over the portrait, its words drawn too large and running off the view) and any like it (2026-12-23, the user:
+   "you can remove the screen messaging that's overlaying the screen when looking at this stuff. it's not needed"). A box with
+   choices is shown as the game has it. */
+bool tip = false;                         // (the game's thread: the box not drawn this frame)
+std::atomic<bool> tip_waiting{false};     // ...and waiting for its A
+void TipFrame() {
+    tip = false;
+    if (!st.gallery || !st.dialog) { tip_waiting.store(false); return; }
+    const auto seen = [&](const char* name) { const uint32_t p = Find(st.dialog, name); return p && g_mem[p + Shown] && g_mem[p + WorldAlpha]; };
+    tip = !seen("P_Button_00") && !seen("P_Button_01");
+    tip_waiting.store(tip && seen("I_MesFeed_00"));
+}
 struct AmiNow { float x[4], y[4], a[4]; } ami_now{};     // the check boxes drawn this frame (P::amiibo_check_*)
 struct AmiRects { float back[4], confirm[4]; bool on, touch; };   // the lab's Back and Confirm: in the view's pixels (240 high) from
                                                                   // its middle, or (touch) in the touch screen's (3DS mode)
@@ -957,6 +974,7 @@ void ViewHook(CPU* c) {
             Set(root + Y, Rf(root + Y) - up);
         }
         if (name == "Cm_Search_T") SearchMask(view);
+        if (name == "Cm_Dialog" && tip) Hide(root);
         /* the hint at the view's bottom left while the Poltergust aims (the game's 3DS turned, the port's right stick) went
            (2026-12-23, the user: "when you use the vacuum the little R stick appears in the bottom left. Remove that icon
            altogether. its not needed") */
@@ -1052,6 +1070,8 @@ void Look() {   // the screens that are up
                 if (name == "Cm_OptionBright") s.bright = true;
                 if (name == "Lb_Labo_B") s.labo = v;
                 if (name == "Lb_GalleryPicture_B") s.picture = true;
+                if (name.substr(0, 10) == "Lb_Gallery") s.gallery = true;
+                if (name == "Cm_Dialog") s.dialog = v;
                 if (name == "Cm_Save_T") s.save = true;
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
                    stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
@@ -1104,6 +1124,7 @@ void CollectHook(CPU* c) {
         g_pica_world_shift = shift;
     }
     AmiFrame(c);
+    TipFrame();
     ami_now = {};
     ami_rects_now = {};
     if (!lm_single()) {   // (3DS mode: the game draws its screens as it does; the amiibo list's boxes by its panes' own places)
@@ -1239,6 +1260,11 @@ extern "C" int lm_ui_input(uint32_t* buttons, int* cx, int* cy, int* x, int* y) 
             taken |= A;
         }
         *buttons &= ~taken;
+    }
+    {   // the gallery's box not drawn: its A, pressed for the player (4 VBlanks, again after 1.5 s if it is still there)
+        static int calls;
+        if (tip_waiting.load()) { *buttons = (*buttons & ~A) | (calls % 90 < 4 ? A : 0u); calls++; }
+        else calls = 0;
     }
     const bool flat = std::abs(*cx) < 90 && std::abs(*cy) < 90;
     const uint32_t stick = flat ? 0 : std::abs(*cx) > std::abs(*cy) ? (*cx > 0 ? Right : Left) : (*cy > 0 ? Up : Down);
