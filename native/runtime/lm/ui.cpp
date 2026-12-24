@@ -322,6 +322,9 @@ bool Green(uint32_t pane, float high, float ox, float oy, int depth, float out[4
     return false;
 }
 void MapPanel(uint32_t view, const PlaceOf& at) {
+    /* (none over the pause menu: the game draws the map under it, its line was drawn over it; 2026-12-24, the user: "the
+       black bar you created shows up on this screen and shouldnt") */
+    if (st.pause) return;
     const uint32_t clip = Find(view, "N_MapScissoring_00");
     if (!clip) return;
     float l = -Rf(clip + Width) / 2.f, r = -l, t = Rf(clip + Height) / 2.f, b = -t;   // (y up, around its place)
@@ -443,16 +446,61 @@ void MapLuigi(uint32_t view) {
     if (!(box[3] - box[0] > 1.f && box[5] - box[2] > 1.f)) return;
     const float fx = (std::clamp(px, box[0], box[3]) - box[0]) / (box[3] - box[0]);
     const float fz = (std::clamp(pz, box[2], box[5]) - box[2]) / (box[5] - box[2]);
-    // from the cursor's middle (where the game has his face), in the cursor's parent, then in the face's (a pane's scale is
-    // its children's places' too)
+    /* his place from the cursor's middle, in the cursor's parent, then in the clip's; the face moved there from where the game
+       has it, in the face's parent (a pane's scale is its children's places' too). The game puts his face on its room's
+       middle, and the cursor on that room too, but in the first floor's hallways (the one highlight over all of them) the
+       cursor stays on the room he came from: there the face is the hallway's and the cursor the Ballroom's, 28 map units
+       apart, and his face stood that far left of him up the hall, and in the map's top left corner once the game had loaded
+       the next hallway ahead (2026-12-24, the user's clip: "the luigi tracker really does not work") */
     const float sw = std::fabs(Rf(cursor + ScaleX)), sh = std::fabs(Rf(cursor + ScaleY));
     float dx = rect.x + (fx - .5f) * rect.w * sw - cur.x, dy = rect.y + (.5f - fz) * rect.h * sh - cur.y;   // (the map's y up)
     for (uint32_t q = rd32(cursor + Parent); Mapped(q) && q != clip; q = rd32(q + Parent)) { dx *= Rf(q + ScaleX); dy *= Rf(q + ScaleY); }
+    const auto origin = [&](uint32_t pane, float& x, float& y) {   // (a pane's own place in the clip's)
+        x = y = 0.f;
+        for (uint32_t q = pane; Mapped(q) && q != clip; q = rd32(q + Parent)) { x = Rf(q + X) + x * Rf(q + ScaleX); y = Rf(q + Y) + y * Rf(q + ScaleY); }
+    };
+    float cx, cy, gx, gy;
+    origin(cursor, cx, cy);
+    origin(face, gx, gy);
+    dx += cx - gx; dy += cy - gy;
     float sx = 1.f, sy = 1.f;
     for (uint32_t q = rd32(face + Parent); Mapped(q) && q != clip; q = rd32(q + Parent)) { sx *= Rf(q + ScaleX); sy *= Rf(q + ScaleY); }
     if (std::fabs(sx) < 1e-4f || std::fabs(sy) < 1e-4f) return;
     Set(face + X, Rf(face + X) + dx / sx);
     Set(face + Y, Rf(face + Y) + dy / sy);
+}
+
+/* An achievement's banner (Cm_SystemHUD's P_Achievement_00: a green bar, I_ItemBG_00, its left end at the 3DS screen's,
+   sliding in from there, with its check and its name), from the view's left edge (or the middle 16:9's, as the HUD's
+   corners), and a rectangle: the bar's texture (I_CoinBG_00, the money's box's too) ends slanted at its top right. The bar
+   is drawn a little longer and clipped square at its end, by its parent made a clip rectangle that far (a clip is in the
+   screen's pixels: the root's squeeze k across), the parent moved left and the bar right by as much to put its middle
+   there (2026-12-24, the user: "have the achievement boxes from the game appear from the end of the screen for wide and
+   ultrawide. also have it just be a rectangle"). (PWR_LM_BANNER_AS_GAME=1: as the game has it) */
+constexpr float BannerLonger = 1.03f;   // (the bar's uniform part then reaches past its end as the game draws it)
+constexpr float BannerEnd = .955f;      // (that end, of the bar's own width: its last 10 of 228 are clear)
+void AchievementBanner(uint32_t view, float k) {
+    static const bool as_game = [] { const char* e = std::getenv("PWR_LM_BANNER_AS_GAME"); return e && *e == '1'; }();
+    if (as_game) return;
+    const uint32_t p = Find(view, "P_Achievement_00");
+    int left = 20;
+    const uint32_t bar = p ? Find(p, Hash("I_ItemBG_00"), left) : 0;
+    if (!bar || rd32(bar + Parent) != p || g_mem[bar + AnchorX] != 0 || g_mem[p + AnchorX] != 1 || k <= 0.f) return;
+    const float edge_w = P::hud_within_16_9.load(std::memory_order_relaxed) ? std::min(WideWidth(), 240.f * P::WideAspect) : WideWidth();
+    const float out = std::max(0.f, (edge_w - 400.f) / 2.f);
+    const float ps = std::fabs(Rf(p + ScaleX)), bs = std::fabs(Rf(bar + ScaleX));
+    if (ps < 1e-3f) return;
+    const float px = Rf(p + X) - out, bx = Rf(bar + X), w = Rf(bar + Width);
+    const float end = 200.f + k * (px + ps * (bx + bs * w * BannerEnd));   // (the bar's end in the screen's pixels)
+    const float l = -400.f, mid = (l + end) / 2.f;                         // (the clip from far past the left edge)
+    const float d = (200.f + k * px - mid) / k;                            // (the root's units)
+    Set(bar + Width, w * BannerLonger);
+    Set(p + X, px - d);
+    Set(bar + X, bx + d / ps);
+    Keep(p + Flags); wr16(p + Flags, rd16(p + Flags) | FlagClip);
+    Set(p + Width, end - l);
+    Set(p + Height, std::max(Rf(p + Height), 120.f));
+    Dirty(p); Dirty(bar);
 }
 
 // The panes of the HUD's corners, moved out to the view's edges (or the middle 16:9's) and sized by the player's HUD size.
@@ -1103,6 +1151,7 @@ void ViewHook(CPU* c) {
            (2026-12-23, the user: "when you use the vacuum the little R stick appears in the bottom left. Remove that icon
            altogether. its not needed") */
         if (name == "Cm_SystemHUD" || name == "Cm_Search_T") Hide(Find(view, "P_Gyro_00"));
+        if (name == "Cm_SystemHUD") AchievementBanner(view, k);
         { int left = 4000; Texts(root, 1.f, 1.f, left); }
         Dirty(root);
         inside = true; Run(c); inside = false;
