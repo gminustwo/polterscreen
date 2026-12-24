@@ -336,30 +336,116 @@ void MapPanel(uint32_t view, const PlaceOf& at) {
    game's table of rooms) put in the cursor's rectangle (2026-12-23, the user: "can you have the minimap actually track
    luigi's movement throughout the rooms?"). The map draws each room at a scale of its own (the Nursery about 61 world
    units a map unit, the hall beside it 51 across and 46 down), so each box goes to its own room's rectangle. The map's
-   room changes as a door opens, before Luigi is through it: his place is kept to the box, at the door's side of the room
-   he goes into. (PWR_LM_MAP_ROOM=1: on the room's middle, as the game has it) */
-constexpr uint32_t MapRoom = 0x49A91C;   // the room the map shows Luigi in (it and the cursor change as a door opens)
+   room changes as a door opens, before Luigi is through it, and also when the game loads a room ahead of him: in the
+   user's clip the Ballroom came 4.5 s before he went in (its load in his log), and his face sat on its edge while he went
+   up the hall (2026-12-24, the user: "sometimes hes jumped to other rooms ... very prominent in the hallway"). So the room
+   is now the one his place is in, and each room's rectangle comes from the map's own list of them (MapRects); his face
+   stays in a room until he is inside another's box. (PWR_LM_MAP_ROOM=1: on the room's middle, as the game has it;
+   PWR_LM_MAP_BY_DOOR=1: the room the game last opened or loaded, as before) */
+constexpr uint32_t MapRoom = 0x49A91C;   // the room the game last opened a door to or loaded ahead of Luigi
 constexpr uint32_t Rooms = 0x49B954;     // the rooms by number, 0x30 each: +0 the number (its low byte), +8 the box (min x y z, max x y z)
 constexpr uint32_t RoomCount = 80;
+constexpr uint32_t MapListed = 72;       // (rooms 72 and 73, off the map's edges, are on no floor's list)
+constexpr float FloorHeight = 550.f;     // (the floors' boxes: the basement -550 to 0, the first floor 0 to 550, ...)
 constexpr uint32_t Players = 0x49E6C4, PlayerPlace = 0xEA0;   // (the player's place: x, y, z; the map's up is -z)
+struct MapRect { float x, y, w, h; };    // (P_Map_00's space, as the cursor's: the middle, the size; y up)
+
+/* The map's rooms, as it draws them: a list of 68-byte entries (four colors, texture place, 0 0 1 1, the rectangle, a
+   word) on the pane after P_Map_00 (the list's start, count and room for more in a row), one for each room whose box
+   spans the floor, in the rooms' order (the first floor's 25: rooms 0-14, 16-23, 53 and 65; the second's 27: 2, 19,
+   24-47 and 64). Found by its looks, not a fixed place. */
+bool MapRects(uint32_t content, std::vector<MapRect>& out) {
+    out.clear();
+    static uint32_t at_pane, at_off;
+    const auto entry_ok = [](uint32_t e) { return Mapped(e) && Mapped(e + 67) && rd32(e + 32) == 0 && rd32(e + 36) == 0 && rd32(e + 40) == 0x3f800000 && rd32(e + 44) == 0x3f800000; };
+    const auto list_at = [&](uint32_t pane, uint32_t off) {
+        const uint32_t data = rd32(pane + off), n = rd32(pane + off + 4), room = rd32(pane + off + 8);
+        return n >= 8 && n <= 48 && room >= n && room <= 64 && entry_ok(data) && entry_ok(data + 68 * (n - 1)) ? n : 0u;
+    };
+    if (!(at_pane && Mapped(at_pane) && rd32(at_pane + Parent) == content && list_at(at_pane, at_off))) {
+        at_pane = 0;
+        const uint32_t n = rd32(content + 0x18), kids = rd32(content + 0x20);
+        for (uint32_t i = 0; i < n && i < 64 && Mapped(kids) && !at_pane; i++) {
+            const uint32_t p = rd32(kids + 4 * i);
+            if (!Mapped(p) || rd32(p + 8) != 0) continue;   // (unnamed)
+            for (uint32_t off = 0xF0; off < 0x400 && !at_pane; off += 4) if (list_at(p, off)) { at_pane = p; at_off = off; }
+        }
+        if (!at_pane) return false;
+    }
+    const uint32_t data = rd32(at_pane + at_off), n = list_at(at_pane, at_off);
+    for (uint32_t i = 0; i < n; i++) { const uint32_t e = data + 68 * i; out.push_back({Rf(e + 48), Rf(e + 52), Rf(e + 56), Rf(e + 60)}); }
+    return true;
+}
+// the rooms on a floor's list: those whose box spans the floor from lo to lo + FloorHeight
+void FloorRooms(float lo, std::vector<uint32_t>& out) {
+    out.clear();
+    for (uint32_t r = 0; r < MapListed; r++) {
+        const uint32_t e = Rooms + 0x30 * r;
+        if ((rd32(e) & 0xFF) == r && Rf(e + 12) <= lo + 1.f && Rf(e + 24) >= lo + FloorHeight - 1.f) out.push_back(r);
+    }
+}
+bool InBox(uint32_t room, float x, float z) {
+    const uint32_t e = Rooms + 0x30 * room;
+    return x >= Rf(e + 8) && x <= Rf(e + 20) && z >= Rf(e + 16) && z <= Rf(e + 28);
+}
+
 void MapLuigi(uint32_t view) {
     static const bool middle = [] { const char* e = std::getenv("PWR_LM_MAP_ROOM"); return e && *e == '1'; }();
+    static const bool by_door = [] { const char* e = std::getenv("PWR_LM_MAP_BY_DOOR"); return e && *e == '1'; }();
     if (middle) return;
-    const uint32_t room = rd32(MapRoom), entry = Rooms + 0x30 * room, player = rd32(Players);
-    if (room >= RoomCount || (rd32(entry) & 0xFF) != room || !Mapped(player)) return;
+    const uint32_t player = rd32(Players);
+    if (!Mapped(player)) return;
     const uint32_t clip = Find(view, "N_MapScissoring_00"), cursor = Find(view, "W_MapCursor_00"), mine = Find(view, "P_MyPosition_00");
     int left = 100;
     const uint32_t face = mine ? Find(mine, Hash("I_Luige_02"), left) : 0;
     if (!clip || !cursor || !face || !Mapped(rd32(cursor + Parent)) || !Mapped(rd32(face + Parent))) return;
+    const float px = Rf(player + PlayerPlace), py = Rf(player + PlayerPlace + 4), pz = Rf(player + PlayerPlace + 8);
+    const MapRect cur = {Rf(cursor + X), Rf(cursor + Y), Rf(cursor + Width), Rf(cursor + Height)};
+    // the room and its rectangle: by his place in the map's list; else (no list, or none fits) the game's room in the cursor's
+    static std::vector<MapRect> rects;
+    static std::vector<uint32_t> listed;
+    static uint32_t held = ~0u;
+    uint32_t room = ~0u;
+    MapRect rect = cur;
+    const uint32_t pmap = Find(view, "P_Map_00"), content = pmap ? rd32(pmap + Parent) : 0;
+    if (!by_door && Mapped(content) && MapRects(content, rects)) {
+        const float base = std::floor((py + 1.f) / FloorHeight) * FloorHeight;
+        bool fits = false;
+        for (const float lo : {base, base - FloorHeight, base + FloorHeight}) {   // (on the stairs the map may show the floor he left)
+            FloorRooms(lo, listed);
+            if (listed.size() != rects.size()) continue;
+            for (const MapRect& r : rects) if (std::fabs(r.x - cur.x) < .01f && std::fabs(r.y - cur.y) < .01f && std::fabs(r.w - cur.w) < .01f && std::fabs(r.h - cur.h) < .01f) fits = true;
+            if (fits) break;
+        }
+        if (fits) {
+            const auto at = [&](uint32_t r) { return (int)(std::find(listed.begin(), listed.end(), r) - listed.begin()); };
+            if (!(held < RoomCount && at(held) < (int)listed.size() && InBox(held, px, pz))) {
+                uint32_t best = ~0u; float best_area = 0.f;
+                for (const uint32_t r : listed) {
+                    if (!InBox(r, px, pz)) continue;
+                    const uint32_t e = Rooms + 0x30 * r;
+                    const float area = (Rf(e + 20) - Rf(e + 8)) * (Rf(e + 28) - Rf(e + 16));
+                    if (r == rd32(MapRoom)) { best = r; break; }
+                    if (best == ~0u || area < best_area) { best = r; best_area = area; }
+                }
+                if (best != ~0u) held = best;
+                else if (!(held < RoomCount && at(held) < (int)listed.size())) held = rd32(MapRoom);   // (between boxes: the room he was in)
+            }
+            if (held < RoomCount && at(held) < (int)listed.size()) { room = held; rect = rects[at(held)]; }
+        }
+    }
+    if (room == ~0u) { room = rd32(MapRoom); held = ~0u; }
+    const uint32_t entry = Rooms + 0x30 * room;
+    if (room >= RoomCount || (rd32(entry) & 0xFF) != room) return;
     float box[6];
     for (int i = 0; i < 6; i++) box[i] = Rf(entry + 8 + 4 * i);
     if (!(box[3] - box[0] > 1.f && box[5] - box[2] > 1.f)) return;
-    const float fx = (std::clamp(Rf(player + PlayerPlace), box[0], box[3]) - box[0]) / (box[3] - box[0]);
-    const float fz = (std::clamp(Rf(player + PlayerPlace + 8), box[2], box[5]) - box[2]) / (box[5] - box[2]);
-    // from the room's middle (where the game has his face), in the cursor's parent, then in the face's (a pane's scale is its
-    // children's places' too)
-    const float w = Rf(cursor + Width) * std::fabs(Rf(cursor + ScaleX)), h = Rf(cursor + Height) * std::fabs(Rf(cursor + ScaleY));
-    float dx = (fx - .5f) * w, dy = (.5f - fz) * h;   // (the map's y up)
+    const float fx = (std::clamp(px, box[0], box[3]) - box[0]) / (box[3] - box[0]);
+    const float fz = (std::clamp(pz, box[2], box[5]) - box[2]) / (box[5] - box[2]);
+    // from the cursor's middle (where the game has his face), in the cursor's parent, then in the face's (a pane's scale is
+    // its children's places' too)
+    const float sw = std::fabs(Rf(cursor + ScaleX)), sh = std::fabs(Rf(cursor + ScaleY));
+    float dx = rect.x + (fx - .5f) * rect.w * sw - cur.x, dy = rect.y + (.5f - fz) * rect.h * sh - cur.y;   // (the map's y up)
     for (uint32_t q = rd32(cursor + Parent); Mapped(q) && q != clip; q = rd32(q + Parent)) { dx *= Rf(q + ScaleX); dy *= Rf(q + ScaleY); }
     float sx = 1.f, sy = 1.f;
     for (uint32_t q = rd32(face + Parent); Mapped(q) && q != clip; q = rd32(q + Parent)) { sx *= Rf(q + ScaleX); sy *= Rf(q + ScaleY); }
@@ -1150,7 +1236,10 @@ void CollectHook(CPU* c) {
             g_mem[st.gbh_body + GbhPageAsked] = 0;
     }
     phone_up.store(st.phone, std::memory_order_relaxed);
-    P::call_up.store(st.call && !st.open, std::memory_order_relaxed);
+    /* (the Game Boy Horror itself shown too: its phone's view stays, answered, through the save screen a call leads to, and
+       the touch screen's copy showed there in the map's corner over the file's panel; 2026-12-24, the user's save state:
+       "theres something weird going on") */
+    P::call_up.store(st.call && st.gbh && !st.open, std::memory_order_relaxed);
     gbh_page.store(st.gbh ? g_mem[st.gbh_body + GbhPage] : -1, std::memory_order_relaxed);
     in_play.store(st.hud && !st.message && !st.other_lower && !st.open, std::memory_order_relaxed);
     {   /* the world beside the gallery's portrait panel (see PictureSide), eased in and out over about a fifth of a second */
