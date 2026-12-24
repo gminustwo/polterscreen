@@ -1521,8 +1521,22 @@ int video_init(int scale) {
             while (scale > 1 && (cw[opt_layout] * scale > ub.w || chh[opt_layout] * scale + ub.h / 20 > ub.h)) scale--;
     }
 #endif
-    const int win_w = opt_layout == L_SINGLE ? (int)lroundf(SCR_H * scale * opt_window_aspect) : cw[opt_layout] * scale;   /* single: 16:9 (1280x720 at 3) */
-    const int win_h = chh[opt_layout] * scale;
+    int win_w = opt_layout == L_SINGLE ? (int)lroundf(SCR_H * scale * opt_window_aspect) : cw[opt_layout] * scale;   /* single: 16:9 (1280x720 at 3) */
+    int win_h = chh[opt_layout] * scale;
+#if !defined(__ANDROID__) && !defined(__SWITCH__)
+    /* the single layout's window (the launcher's, the game's): its aspect (16:9) at four fifths of the display's usable
+       height, within nine tenths of its width, where that is larger than the scale's: 1280x720 was a third of a 4K
+       display's width (2026-12-24, the user: "the game should by default open in a widescreen format instead of tiny").
+       Test runs (PWR_TEST_PAD) keep the scale's: they set their own size. */
+    if (opt_layout == L_SINGLE && !getenv("PWR_TEST_PAD")) {
+        SDL_Rect ub; const int d = display_chosen();
+        if (!SDL_GetDisplayUsableBounds(d >= 0 ? d : 0, &ub) && ub.w > 0 && ub.h > 0) {
+            int h = (int)lroundf(ub.h * .8f), w = (int)lroundf(h * opt_window_aspect);
+            if (w > (int)(ub.w * .9f)) { w = (int)(ub.w * .9f); h = (int)lroundf(w / opt_window_aspect); }
+            if (h > win_h) { win_w = w; win_h = h; }
+        }
+    }
+#endif
     /* auto: Vulkan where it has 1.3, else OpenGL, else Vulkan without 1.3 (its presenter scales on the CPU) */
     int vk = -1;
 #ifdef LM_OPENGL

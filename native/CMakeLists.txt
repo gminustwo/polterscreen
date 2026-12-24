@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(lm_native C CXX)
-set(LM_NATIVE_VERSION "0.0.1h")   # the launcher shows it; the native code's module.json records it
+set(LM_NATIVE_VERSION "0.0.1i")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry, so an
 # older build folder never keeps another.
@@ -209,6 +209,16 @@ if (LM_OPENGL)
     list(APPEND LM_GL_SOURCES runtime/video_gl.c runtime/gl_load.c runtime/pica_gl.c)
 endif()
 
+# The settings menu's fonts (externals/fonts, SIL Open Font License) as C initializer lists for src/lm/overlay.cpp
+set(LM_FONTS_OUT ${CMAKE_CURRENT_BINARY_DIR}/fonts)
+foreach(font Creepster VarelaRound)
+  add_custom_command(OUTPUT ${LM_FONTS_OUT}/${font}.inc
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${LM_FONTS_OUT}
+    COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/../externals/fonts/${font}-Regular.ttf -DOUT=${LM_FONTS_OUT}/${font}.inc
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/bin2inc.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../externals/fonts/${font}-Regular.ttf ${CMAKE_CURRENT_SOURCE_DIR}/cmake/bin2inc.cmake
+    VERBATIM)
+endforeach()
 set(LM_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/motion.c runtime/ir.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
@@ -221,6 +231,7 @@ set(LM_NATIVE_SOURCES
   runtime/lm/launcher.cpp runtime/lm/discord.cpp runtime/lm/retroach.cpp runtime/lm/rcheevos_unity.c
   runtime/lm/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/lm/overlay.cpp
+  ${LM_FONTS_OUT}/Creepster.inc ${LM_FONTS_OUT}/VarelaRound.inc
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
   ${SHO}/present.vert.inc ${SHO}/present.frag.inc
   ${SHO}/fsr_easu.frag.inc ${SHO}/fsr_rcas.frag.inc ${SHO}/pica_nd.frag.inc
