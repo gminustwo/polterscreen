@@ -573,17 +573,19 @@ extern "C" void rt_run(CPU* c) {
     }
 }
 
-// PWR_LM_WATCH=<hex guest address>@<s>[:rw] (a test, Windows: finding what writes a value, for cheats): from that time on
+// PWR_LM_WATCH=<hex guest address>@<s>[:rw][:game][:zero][:change] (a test, Windows: finding what writes a value, for
+// cheats; PWR_LM_WATCH_STACK=1 adds the guest thread's lr and the code addresses on its stack): from that time on
 // the test clock (input.c lm_test_clock), a hardware write watchpoint on the word there, in every thread: each of the
 // first 40 writes logs the recompiled function that made it (the handler at or below the writing instruction) and the
 // value. With :rw, reads too (the first 400 accesses: what uses a value, a camera's aspect for its culling).
 extern "C" double lm_test_clock(double t0);   // (input.c)
+extern "C" struct KThread* k_current(void);   // (kernel.c)
 #ifdef _WIN32
 #include <tlhelp32.h>
 namespace {
 std::vector<std::pair<uintptr_t, uint32_t>> watch_handlers;   // (host handler address, guest pc), sorted
 uint32_t watch_guest;
-bool watch_rw, watch_game, watch_zero;
+bool watch_rw, watch_game, watch_zero, watch_change;
 std::atomic<int> watch_told{0};
 LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
     if (x->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(x->ContextRecord->Dr6 & 1)) return EXCEPTION_CONTINUE_SEARCH;
@@ -598,6 +600,13 @@ LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
         std::memcpy(&v, g_mem + watch_guest, 4);
         if (v) return EXCEPTION_CONTINUE_EXECUTION;
     }
+    if (watch_change) {   // (:change) only the writes that change it
+        static uint32_t was = 0xDEADBEEF;
+        uint32_t v;
+        std::memcpy(&v, g_mem + watch_guest, 4);
+        if (v == was) return EXCEPTION_CONTINUE_EXECUTION;
+        was = v;
+    }
     if (watch_told.fetch_add(1) < (watch_rw ? 400 : 40)) {
         const uintptr_t at = at0;
         auto it = std::upper_bound(watch_handlers.begin(), watch_handlers.end(), std::make_pair(at, 0xffffffffu));
@@ -605,8 +614,19 @@ LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* x) {
         const uintptr_t off = it == watch_handlers.begin() ? 0 : at - std::prev(it)->first;
         uint32_t v;
         std::memcpy(&v, g_mem + watch_guest, 4);
-        std::fprintf(stderr, "watch: %08x %s (now %08x) in the function at %06x (+0x%zx in its handler)\n", watch_guest, watch_rw ? "accessed" : "written", v, fn,
+        std::fprintf(stderr, "watch: %08x %s (now %08x) in the function at %06x (+0x%zx in its handler)", watch_guest, watch_rw ? "accessed" : "written", v, fn,
                      static_cast<size_t>(off));
+        if (const char* e = std::getenv("PWR_LM_WATCH_STACK"); e && *e == '1') {   // (the guest thread's lr and the code addresses on its stack)
+            if (const CPU* t = reinterpret_cast<const CPU*>(k_current())) {   // (a KThread starts with its CPU)
+                std::fprintf(stderr, " lr %08x stack", t->r[14]);
+                for (uint32_t i = 0; i < 64; i++) {
+                    uint32_t w;
+                    std::memcpy(&w, g_mem + t->r[13] + 4 * i, 4);
+                    if (w >= 0x100000 && w < 0x427000 && (w & 3) == 0) std::fprintf(stderr, " %x", w);
+                }
+            }
+        }
+        std::fprintf(stderr, "\n");
     }
     return EXCEPTION_CONTINUE_EXECUTION;
 }
@@ -649,6 +669,7 @@ extern "C" void lm_watch_tick(void) {
         at = *end == '@' ? std::atof(end + 1) : 0.0;
         watch_rw = std::strstr(e, ":rw") != nullptr; watch_game = std::strstr(e, ":game") != nullptr;
         watch_zero = std::strstr(e, ":zero") != nullptr;
+        watch_change = std::strstr(e, ":change") != nullptr;
         for (uint32_t i = 0; i < arm_handlers.size(); ++i)
             if (arm_handlers[i]) watch_handlers.push_back({reinterpret_cast<uintptr_t>(arm_handlers[i]), module->text_base + 4 * i});
         for (auto& [pc, h] : thumb_handlers) watch_handlers.push_back({reinterpret_cast<uintptr_t>(h), pc});

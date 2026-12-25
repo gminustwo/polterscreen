@@ -140,6 +140,7 @@ uint32_t lm_achievement_set_id(int i);      /* its achievement in RetroAchieveme
 void lm_ra_start(const char *settings_path, int game);   /* lm/retroach.cpp (src/lm/retroach.h): RetroAchievements */
 void lm_player_frame(void);         /* the game's thread, each frame: the cheats made, the player read for the rumble */
 struct CPU;
+void lm_run_now(struct CPU *c);     /* lm/camera.cpp: from a call hook, the hooked function run to its return now */
 int lm_game_hook(struct CPU *c);
 
 /* ---- texture packs (textures.cpp; Azahar's custom textures, as the emulator-based build loads them) ---- */

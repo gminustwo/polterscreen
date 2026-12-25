@@ -66,6 +66,9 @@ struct PlayerSettings {
     // Cheats (lm/cheats.h)
     bool infinite_health = false;
     bool infinite_element = false;
+    bool fast_walk = false;
+    bool no_fright = false;
+    bool instant_capture = false;
     // The game's amiibo functions, on without an amiibo (lm/amiibo.cpp): each as a Luigi, Boo, Toad or Mario amiibo read in
     // the lab does
     bool amiibo_luigi = false;

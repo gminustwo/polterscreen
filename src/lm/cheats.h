@@ -14,6 +14,9 @@ namespace LM::Cheats {
 enum Flag : u32 {
     InfiniteHealth = 1 << 0,  ///< Luigi loses no health
     InfiniteElement = 1 << 1, ///< The element in the Poltergust 3000 (fire, water, ice) never runs out
+    FastWalk = 1 << 2,        ///< Luigi walks twice as fast
+    NoFright = 1 << 3,        ///< Luigi doesn't flinch when a ghost appears
+    InstantCapture = 1 << 4,  ///< A ghost in the Poltergust's pull loses all its health at once
 };
 
 inline std::atomic<u32> enabled{0};
