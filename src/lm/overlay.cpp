@@ -476,7 +476,7 @@ void PlayerSettings::Publish() const {
     Cheats::enabled = (s.infinite_health ? Cheats::InfiniteHealth : 0u) |
                       (s.infinite_element ? Cheats::InfiniteElement : 0u) |
                       (s.fast_walk ? Cheats::FastWalk : 0u) | (s.no_fright ? Cheats::NoFright : 0u) |
-                      (s.instant_capture ? Cheats::InstantCapture : 0u);
+                      (s.instant_capture ? Cheats::InstantCapture : 0u) | (s.biff_down ? Cheats::BiffDown : 0u);
 }
 
 Overlay::Overlay() {
@@ -2693,6 +2693,10 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             row("Instant capture");
             player_changed |= OnOff("##capture", &p.instant_capture);
             Note("A ghost the Poltergust 3000 is pulling loses all its health at once and is caught.");
+            row("Biff Atlas without the punching bags");
+            player_changed |= OnOff("##biff", &p.biff_down);
+            Note("Biff Atlas, the weightlifter in the Rec Room, falls down as if a punching bag hit him, and again each time "
+                 "he gets up, so you can vacuum him without the punching bags.");
             end_tab_item();
         }
         if (tab_item("Achievements", 7)) {

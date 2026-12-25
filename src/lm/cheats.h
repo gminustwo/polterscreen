@@ -17,6 +17,7 @@ enum Flag : u32 {
     FastWalk = 1 << 2,        ///< Luigi walks twice as fast
     NoFright = 1 << 3,        ///< Luigi doesn't flinch when a ghost appears
     InstantCapture = 1 << 4,  ///< A ghost in the Poltergust's pull loses all its health at once
+    BiffDown = 1 << 5,        ///< Biff Atlas goes down as a punching bag's last hit would put him, each time he is up
 };
 
 inline std::atomic<u32> enabled{0};

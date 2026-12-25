@@ -30,6 +30,7 @@
 //   It is called through a thunk (0x180F5C: this - 0x1E0) that runs into it with no call between: both are hooked.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include "lm.h"
@@ -125,6 +126,43 @@ void BooHook(CPU* c) {
     Wf(b + BooStep, 1.f);
 }
 
+// Biff Atlas (the Rec Room's weightlifter): his logic (class table 0x45F4E8) runs a state machine, the next state at +0xC
+// and the one now at +0xE. While he lifts (2, 3) and goes at Luigi (8 to 10) his state's update asks 0x28E020(logic, lifting)
+// whether a punching bag hit him: one of the room's three bags (records at 0x4C3C60, 0x20 each: where it is, then +0x18 its
+// swing, a hit while 14 < swing < 24) within 200 across of his body. A hit counts on his +0x234: short of the byte at
+// 0x494381 (3) it staggers him (state 11), the last knocks him down (12, the barbell dropped), the state the Poltergust can
+// take him in (12 to 4 once it pulls him, 6 caught; 13 when he gets away). With the cheat his update (0x171338, the table's
+// +0x20) runs, in those states, with the first bag's record as a bag swinging into him from 100 away on the far side from
+// Luigi and the hits one short: the game's own last hit, so he goes down, then lies dazed (12 to 4, about 4 s), there to
+// be caught, no punching bag needed; the record is put back after. He is knocked toward Luigi: away from him, as the
+// room's own bags knock him, the barbell he drops lies between them. (2026-12-25, the user: "add in some cheat for this one boss ghost to get him to
+// become suckable").
+constexpr GameAddr BiffUpdate{0x171338}, BiffClass{0x45F4E8}, Bags{0x4C3C60}, BiffParams{0x494380};
+constexpr uint32_t StateNext = 0xC, StateNow = 0xE, BiffHits = 0x234, HitsNeeded = 1, BagSwing = 0x18, BagSize = 0x20;
+constexpr uint32_t GhostBody = 0xB08, Place = 0x4C;
+void BiffHook(CPU* c) {
+    static bool inside;
+    const uint32_t b = c->r[0];
+    if (inside || !On(C::BiffDown) || !k_region_state(b) || rd32(b) != static_cast<uint32_t>(BiffClass)) return;
+    const int now = static_cast<int16_t>(rd16(b + StateNow)), next = static_cast<int16_t>(rd16(b + StateNext));
+    if (next != -1 || !(now == 2 || now == 3 || (now >= 8 && now <= 10))) return;
+    const uint32_t ghost = rd32(b + 4), body = k_region_state(ghost) ? rd32(ghost + GhostBody) : 0u;
+    const uint32_t luigi = rd32(Players);
+    if (!k_region_state(body) || luigi < 0x100000 + Summary || !k_region_state(luigi)) return;
+    const float x = Rf(body + Place), y = Rf(body + Place + 4), z = Rf(body + Place + 8);
+    float dx = x - Rf(luigi - Summary + Place), dz = z - Rf(luigi - Summary + Place + 8);
+    const float d = std::sqrt(dx * dx + dz * dz);
+    if (d > 1.f) { dx /= d; dz /= d; } else { dx = 0.f; dz = 1.f; }
+    uint8_t was[BagSize];
+    std::memcpy(was, g_mem + Bags, BagSize);
+    Wf(Bags, x + dx * 100.f); Wf(Bags + 4, y); Wf(Bags + 8, z + dz * 100.f);
+    wr32(Bags + BagSwing, 20);
+    const uint32_t need = g_mem[BiffParams + HitsNeeded];
+    if (need > 0 && g_mem[b + BiffHits] + 1u < need) g_mem[b + BiffHits] = static_cast<uint8_t>(need - 1);
+    inside = true; lm_run_now(c); inside = false;
+    std::memcpy(g_mem + Bags, was, BagSize);
+}
+
 void Hook(GameAddr at, uint32_t first, void (*fn)(CPU*), const char* what) {
     if (rd32(at) == first) {
         if (!rt_add_call_hook(at, fn)) std::fprintf(stderr, "lm: cheats: no room for the hook on %s: that cheat does nothing\n", what);
@@ -140,6 +178,7 @@ extern "C" void lm_cheats_install(void) {
     Hook(Hold, 0xE92D4FF0u, HoldHook, "the Poltergust's hold");        // push {r4-r11, lr}
     Hook(BooDrain, 0xE92D5FF0u, BooHook, "a Boo's drain");             // push {r4-r12, lr}
     Hook(BooDrainThunk, 0xE2400E1Eu, BooHook, "a Boo's drain (its thunk)");   // sub r0, r0, #0x1E0
+    Hook(BiffUpdate, 0xE92D4FF0u, BiffHook, "Biff Atlas's update");    // push {r4-r11, lr}
 }
 extern "C" void lm_cheats_reset(void) {}
 extern "C" int lm_game_hook(CPU*) { return 0; }
