@@ -23,7 +23,11 @@
 //   1 the game sucks the ghost in and catches it); for a player's hold that health is put at 0 at once. The portrait
 //   ghosts and bosses lose health only that way (2026-12-24, the user's state at Mr. Luggs, held at 89: "on the boss ghost
 //   im on now it doesn't work"). Others in the Poltergust's pull (0x311288(poltergust, ...)) also lose health there (their
-//   body's +0x150), by the Poltergust's power (+4) a frame: that runs with the power huge.
+//   body's +0x150), by the Poltergust's power (+4) a frame: that runs with the power huge. And a Boo keeps its own
+//   (+0x428; 2026-12-25, the user's state, a Boo in the Kitchen: "im capturing a boo but the cheat isnt working for that
+//   either"): while it is pulled its drain (0x180F64(boo), the Boo's own method) takes 1 off it each time its time (+0x430)
+//   runs out and its step (+0x478) reaches 1, and the Boo is caught at 0; the drain is set to take that last 1 at once.
+//   It is called through a thunk (0x180F5C: this - 0x1E0) that runs into it with no call between: both are hooked.
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -110,9 +114,21 @@ void HoldHook(CPU* c) {
     if (static_cast<int16_t>(rd16(r + HoldHealth)) > 0) wr16(r + HoldHealth, 0);
 }
 
+constexpr GameAddr BooDrain{0x180F64}, BooDrainThunk{0x180F5C};   // (the thunk: from the Boo's second base, at +0x1E0)
+constexpr uint32_t BooThunkOffset = 0x1E0;
+constexpr uint32_t BooHealth = 0x428, BooTime = 0x430, BooStep = 0x478;
+void BooHook(CPU* c) {
+    const uint32_t b = c->r[0] - (c->r[15] == BooDrainThunk ? BooThunkOffset : 0u);
+    if (!On(C::InstantCapture) || !k_region_state(b + BooStep)) return;
+    if (static_cast<int32_t>(rd32(b + BooHealth)) > 1) wr32(b + BooHealth, 1);
+    Wf(b + BooTime, 0.f);
+    Wf(b + BooStep, 1.f);
+}
+
 void Hook(GameAddr at, uint32_t first, void (*fn)(CPU*), const char* what) {
-    if (rd32(at) == first) rt_add_call_hook(at, fn);
-    else std::fprintf(stderr, "lm: cheats: %s not found (%08x at %08x): that cheat does nothing\n", what, rd32(at), static_cast<uint32_t>(at));
+    if (rd32(at) == first) {
+        if (!rt_add_call_hook(at, fn)) std::fprintf(stderr, "lm: cheats: no room for the hook on %s: that cheat does nothing\n", what);
+    } else std::fprintf(stderr, "lm: cheats: %s not found (%08x at %08x): that cheat does nothing\n", what, rd32(at), static_cast<uint32_t>(at));
 }
 }  // namespace
 
@@ -122,6 +138,8 @@ extern "C" void lm_cheats_install(void) {
     Hook(Reaction, 0xE92D4070u, ReactionHook, "the player's reactions");   // push {r4-r6, lr}
     Hook(Pull, 0xE92D4FF3u, PullHook, "the Poltergust's pull");        // push {r0, r1, r4-r11, lr}
     Hook(Hold, 0xE92D4FF0u, HoldHook, "the Poltergust's hold");        // push {r4-r11, lr}
+    Hook(BooDrain, 0xE92D5FF0u, BooHook, "a Boo's drain");             // push {r4-r12, lr}
+    Hook(BooDrainThunk, 0xE2400E1Eu, BooHook, "a Boo's drain (its thunk)");   // sub r0, r0, #0x1E0
 }
 extern "C" void lm_cheats_reset(void) {}
 extern "C" int lm_game_hook(CPU*) { return 0; }
