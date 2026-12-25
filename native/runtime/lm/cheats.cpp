@@ -18,9 +18,12 @@
 // - frights: a ghost appearing sends the player a message (handled at 0x2C0800) that starts reaction 3, the flinch (the
 //   BIKU animations), through 0x2B283C(controller, reaction, ...); that reaction is left out for a player's controller
 //   (the player's +0x8CC), the others (pushes, grabs, a fall) as they are.
-// - capture: the Poltergust's pull (0x311288(poltergust, ...)) drains each held ghost's health (its body's +0x150) by the
-//   Poltergust's power (+4) a frame, to 0 at least, and catches it once below 1; it runs with that power huge, so the
-//   first frame of a pull takes all of it and the next one catches the ghost, the game's own way.
+// - capture, two ways. A ghost the Poltergust holds has a record of the hold (0x321E44(record) each frame: +0xC the one
+//   holding, +0x10 the ghost's body, +0x8C the health it is going down to, by 1 a tick while the player pulls away; below
+//   1 the game sucks the ghost in and catches it); for a player's hold that health is put at 0 at once. The portrait
+//   ghosts and bosses lose health only that way (2026-12-24, the user's state at Mr. Luggs, held at 89: "on the boss ghost
+//   im on now it doesn't work"). Others in the Poltergust's pull (0x311288(poltergust, ...)) also lose health there (their
+//   body's +0x150), by the Poltergust's power (+4) a frame: that runs with the power huge.
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -98,6 +101,15 @@ void PullHook(CPU* c) {
     Wf(power, was);
 }
 
+constexpr GameAddr Hold{0x321E44};
+constexpr uint32_t HoldDone = 0x48, HoldBy = 0xC, HoldGhost = 0x10, HoldHealth = 0x8C, HoldOver = 6;
+void HoldHook(CPU* c) {
+    const uint32_t r = c->r[0];
+    if (!On(C::InstantCapture) || !k_region_state(r) || g_mem[r + HoldDone] || g_mem[r + HoldOver]) return;
+    if (PlayerOf(rd32(r + HoldBy)) < 0 || !k_region_state(rd32(r + HoldGhost))) return;
+    if (static_cast<int16_t>(rd16(r + HoldHealth)) > 0) wr16(r + HoldHealth, 0);
+}
+
 void Hook(GameAddr at, uint32_t first, void (*fn)(CPU*), const char* what) {
     if (rd32(at) == first) rt_add_call_hook(at, fn);
     else std::fprintf(stderr, "lm: cheats: %s not found (%08x at %08x): that cheat does nothing\n", what, rd32(at), static_cast<uint32_t>(at));
@@ -109,6 +121,7 @@ extern "C" void lm_cheats_install(void) {
     Hook(Move, 0xE92D4030u, MoveHook, "the mover");                    // push {r4, r5, lr}
     Hook(Reaction, 0xE92D4070u, ReactionHook, "the player's reactions");   // push {r4-r6, lr}
     Hook(Pull, 0xE92D4FF3u, PullHook, "the Poltergust's pull");        // push {r0, r1, r4-r11, lr}
+    Hook(Hold, 0xE92D4FF0u, HoldHook, "the Poltergust's hold");        // push {r4-r11, lr}
 }
 extern "C" void lm_cheats_reset(void) {}
 extern "C" int lm_game_hook(CPU*) { return 0; }
