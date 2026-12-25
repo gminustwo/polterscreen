@@ -66,6 +66,9 @@ void PlayerSettings::Load(const std::string& path) {
     flag("stereo_swap", stereo_swap);
     flag("infinite_health", infinite_health);
     flag("infinite_element", infinite_element);
+    flag("fast_walk", fast_walk);
+    flag("no_fright", no_fright);
+    flag("instant_capture", instant_capture);
     flag("amiibo_luigi", amiibo_luigi);
     flag("amiibo_boo", amiibo_boo);
     flag("amiibo_toad", amiibo_toad);
@@ -122,6 +125,9 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("stereo_swap", stereo_swap);
     flag("infinite_health", infinite_health);
     flag("infinite_element", infinite_element);
+    flag("fast_walk", fast_walk);
+    flag("no_fright", no_fright);
+    flag("instant_capture", instant_capture);
     flag("amiibo_luigi", amiibo_luigi);
     flag("amiibo_boo", amiibo_boo);
     flag("amiibo_toad", amiibo_toad);

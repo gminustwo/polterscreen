@@ -475,7 +475,8 @@ void PlayerSettings::Publish() const {
     FrameRate::target = s.frame_rate;
     Cheats::enabled = (s.infinite_health ? Cheats::InfiniteHealth : 0u) |
                       (s.infinite_element ? Cheats::InfiniteElement : 0u) |
-                      0u;
+                      (s.fast_walk ? Cheats::FastWalk : 0u) | (s.no_fright ? Cheats::NoFright : 0u) |
+                      (s.instant_capture ? Cheats::InstantCapture : 0u);
 }
 
 Overlay::Overlay() {
@@ -2683,6 +2684,15 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             row("Infinite elements");
             player_changed |= OnOff("##element", &p.infinite_element);
             Note("The fire, water or ice in the Poltergust 3000 never runs out.");
+            row("Walk twice as fast");
+            player_changed |= OnOff("##fastwalk", &p.fast_walk);
+            Note("Luigi walks at twice his speed, with the Poltergust on too.");
+            row("No frights");
+            player_changed |= OnOff("##nofright", &p.no_fright);
+            Note("Luigi doesn't flinch when a ghost appears, so he can move and act at once.");
+            row("Instant capture");
+            player_changed |= OnOff("##capture", &p.instant_capture);
+            Note("A ghost the Poltergust 3000 is pulling loses all its health at once and is caught.");
             end_tab_item();
         }
         if (tab_item("Achievements", 7)) {

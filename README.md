@@ -35,8 +35,8 @@ have been played. The rest of the mansion has not been tried yet.
 - **The game's button pictures follow your device**: an Xbox controller's letters, a PlayStation controller's symbols, a Nintendo
   controller's letters or your keyboard's keys, as you have them bound.
 - A launcher, a settings menu (F1, or Back + Start on a controller), rebinding, rumble, save states (Back + RB saves, Back + LB
-  loads), fast-forward (held), cheats (infinite health, infinite elements), a log of every play session, in-game updates, game
-  mods, and texture packs in Azahar's format.
+  loads), fast-forward (held), cheats (infinite health, infinite elements, walking twice as fast, no frights when a ghost
+  appears, instant capture), a log of every play session, in-game updates, game mods, and texture packs in Azahar's format.
 - The launcher and the game open in a 16:9 window sized to your display (or fullscreen, with the DISPLAY tab's Fullscreen).
   The menu fills it: its tabs along a bar across the top, the page's rows on the left, what the chosen row does on a card
   at the right.

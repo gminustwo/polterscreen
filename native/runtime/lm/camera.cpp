@@ -41,9 +41,11 @@ void Wf(uint32_t a, float f) { std::memcpy(g_mem + a, &f, 4); }
 
 // Runs the hooked function at once with the main camera's field of view narrowed or widened by the zoom, in play, and puts the
 // game's own back afterwards, so the zoom never stays in the game's camera. False when there is no zoom to apply.
+}  // namespace
+
 // Runs the hooked function at once, to its return, and goes on from there: what it did is done, the hook's caller sees it
-// returned (its r0 kept).
-void RunNow(CPU* c) {
+// returned (its r0 kept). A hook that uses it is entered again by the run: it has to let that one through.
+extern "C" void lm_run_now(CPU* c) {
     const CPU at = *c;
     c->r[14] = EXIT_MAGIC;
     rt_run(c);
@@ -53,6 +55,9 @@ void RunNow(CPU* c) {
     c->r[0] = r0; c->ticks = ticks; c->budget = budget;
     c->thumb = c->r[14] & 1; c->r[15] = c->r[14] & ~1u;
 }
+
+namespace {
+void RunNow(CPU* c) { lm_run_now(c); }
 
 bool RunZoomed(CPU* c, uint32_t cam) {
     const float zoom = P::zoom.load(std::memory_order_relaxed);

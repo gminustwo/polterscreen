@@ -1,6 +1,26 @@
-// The CHEATS tab (lm/cheats.h), and what of the player the controller's rumble follows (rumble.cpp), read on the game's thread each
-// frame (ui.cpp). The game's two players are at 0x49E6C4: Luigi and, in co-op, Gooigi. In each: health and the most of it (+0x48,
-// +0x4A, 16 bits), the element in the Poltergust (+0x5C: 1 none, then fire, water, ice) and how much of it is left (+0x50).
+// The CHEATS tab (lm/cheats.h), made on the game's thread, and what of the player the controller's rumble follows (rumble.cpp).
+//
+// The game's two players (Luigi and, in co-op, Gooigi): 0x49E6C4 points at a summary the game makes of each every frame
+// (0x2BC8FC), 0x944 into the player's own object: health and the most of it (+0x48, +0x4A, 16 bits), the element in the
+// Poltergust (+0x5C: 1 none, then fire, water, ice) and how much of it is left (+0x50, 0 to 1). It makes them from the
+// player's own: health +0x150 and its most +0x11E8, the element +0x13BE and what is left +0x13C0 (of the tank's size, the
+// int at Params + 0xAC). The cheats change those (2026-12-24: the summary's, which the two first cheats wrote, are made
+// again from them each frame).
+//
+// The rest (2026-12-24, the user: "add cheats that 2x luigis walkspeed. give infinite health. infinite energy (ice/fire). he
+// doesn't get spooked by hallway ghosts" ... "just have it turn off the fright code" ... "add an instant capture type of
+// cheat that takes the ghosts health down to 0"), each a hook on the game's function:
+// - health: the player's damage (0x2B9544(player, damage)) takes none; the flash and the push of a hit stay.
+// - walking: the walk (0x32BC70) makes the player's velocity (+0x74), the stick's push against friction, and the mover
+//   (0x3622BC(object)) moves it by that velocity, then out of the walls. For a player as usual (not in a reaction: hit,
+//   grabbed, flinching), the mover runs with the velocity across the floor doubled, put back after: twice as far a frame,
+//   the walls as they were, and the speed the game keeps (and goes on from) its own.
+// - frights: a ghost appearing sends the player a message (handled at 0x2C0800) that starts reaction 3, the flinch (the
+//   BIKU animations), through 0x2B283C(controller, reaction, ...); that reaction is left out for a player's controller
+//   (the player's +0x8CC), the others (pushes, grabs, a fall) as they are.
+// - capture: the Poltergust's pull (0x311288(poltergust, ...)) drains each held ghost's health (its body's +0x150) by the
+//   Poltergust's power (+4) a frame, to 0 at least, and catches it once below 1; it runs with that power huge, so the
+//   first frame of a pull takes all of it and the next one catches the ghost, the game's own way.
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -11,31 +31,107 @@
 extern "C" uint32_t k_region_state(uint32_t addr);   // kernel.c
 
 namespace {
-constexpr GameAddr Players{0x49E6C4};
-constexpr uint32_t Health = 0x48, MostHealth = 0x4A, ElementLeft = 0x50, Element = 0x5C;
+namespace C = LM::Cheats;
+constexpr GameAddr Players{0x49E6C4}, Params{0x49E560};
+constexpr uint32_t Summary = 0x944;   // (the summary's place in the player)
+constexpr uint32_t Health = 0x48, MostHealth = 0x4A;   // (in the summary: what the rumble follows)
+constexpr uint32_t OwnHealth = 0x150, OwnMostHealth = 0x11E8, OwnElement = 0x13BE, OwnElementLeft = 0x13C0, Controller = 0x8CC;
+constexpr uint32_t TankSize = 0xAC;   // (in Params)
 std::atomic<int> health_now{-1}, health_most{0};
+
+float Rf(uint32_t a) { float f; std::memcpy(&f, g_mem + a, 4); return f; }
+void Wf(uint32_t a, float f) { std::memcpy(g_mem + a, &f, 4); }
+bool On(uint32_t flag) { return (C::enabled.load(std::memory_order_relaxed) & flag) != 0; }
+
+// the player (0 Luigi, 1 Gooigi) that `object` is, or -1
+int PlayerOf(uint32_t object) {
+    for (uint32_t i = 0; i < 2; i++) {
+        const uint32_t s = rd32(Players + 4 * i);
+        if (s >= 0x100000 + Summary && k_region_state(s) && object == s - Summary) return static_cast<int>(i);
+    }
+    return -1;
+}
+int PlayerOfController(uint32_t controller) {
+    for (uint32_t i = 0; i < 2; i++) {
+        const uint32_t s = rd32(Players + 4 * i);
+        if (s >= 0x100000 + Summary && k_region_state(s) && controller == rd32(s - Summary + Controller)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+constexpr GameAddr Damage{0x2B9544};
+void DamageHook(CPU* c) {
+    if (On(C::InfiniteHealth) && PlayerOf(c->r[0]) >= 0) c->r[1] = 0;
+}
+
+constexpr GameAddr Move{0x3622BC};
+constexpr uint32_t Velocity = 0x74, Speed = 0x70, ReactionNow = 0x31E;   // (the controller's: 1 as usual, 2 in a reaction)
+void MoveHook(CPU* c) {
+    static bool inside;   // (lm_run_now comes in here again)
+    const uint32_t p = c->r[0];
+    if (inside || !On(C::FastWalk) || PlayerOf(p) < 0) return;
+    const uint32_t controller = rd32(p + Controller);
+    if (!k_region_state(controller) || g_mem[controller + ReactionNow] != 1) return;
+    const float x = Rf(p + Velocity), z = Rf(p + Velocity + 8), speed = Rf(p + Speed);
+    Wf(p + Velocity, x * 2.f); Wf(p + Velocity + 8, z * 2.f);
+    inside = true; lm_run_now(c); inside = false;
+    Wf(p + Velocity, x); Wf(p + Velocity + 8, z); Wf(p + Speed, speed);
+}
+
+constexpr GameAddr Reaction{0x2B283C};
+constexpr uint32_t Fright = 3;
+void ReactionHook(CPU* c) {
+    if (!On(C::NoFright) || c->r[1] != Fright || PlayerOfController(c->r[0]) < 0) return;
+    c->thumb = c->r[14] & 1;   // (returns at once: the reaction never starts)
+    c->r[15] = c->r[14] & ~1u;
+}
+
+constexpr GameAddr Pull{0x311288};
+void PullHook(CPU* c) {
+    static bool inside;
+    const uint32_t power = c->r[0] + 4;
+    if (inside || !On(C::InstantCapture) || !k_region_state(power)) return;
+    const float was = Rf(power);
+    if (!(was > 0.f)) return;
+    Wf(power, 1e6f);
+    inside = true; lm_run_now(c); inside = false;
+    Wf(power, was);
+}
+
+void Hook(GameAddr at, uint32_t first, void (*fn)(CPU*), const char* what) {
+    if (rd32(at) == first) rt_add_call_hook(at, fn);
+    else std::fprintf(stderr, "lm: cheats: %s not found (%08x at %08x): that cheat does nothing\n", what, rd32(at), static_cast<uint32_t>(at));
+}
 }  // namespace
 
-extern "C" void lm_cheats_install(void) {}
+extern "C" void lm_cheats_install(void) {
+    Hook(Damage, 0xE92D43F0u, DamageHook, "the player's damage");      // push {r4-r9, lr}
+    Hook(Move, 0xE92D4030u, MoveHook, "the mover");                    // push {r4, r5, lr}
+    Hook(Reaction, 0xE92D4070u, ReactionHook, "the player's reactions");   // push {r4-r6, lr}
+    Hook(Pull, 0xE92D4FF3u, PullHook, "the Poltergust's pull");        // push {r0, r1, r4-r11, lr}
+}
 extern "C" void lm_cheats_reset(void) {}
 extern "C" int lm_game_hook(CPU*) { return 0; }
 extern "C" void lm_cheats_frame(double) {}
 
 extern "C" void lm_player_frame(void) {
-    const uint32_t on = LM::Cheats::enabled.load(std::memory_order_relaxed);
-    static float full[2]; static uint8_t had[2];
     for (uint32_t i = 0; i < 2; i++) {
-        const uint32_t p = rd32(Players + 4 * i);
-        if (p < 0x100000 || !k_region_state(p)) { if (!i) health_now.store(-1, std::memory_order_relaxed); had[i] = 0; continue; }
-        const int now = static_cast<int16_t>(rd16(p + Health)), most = static_cast<int16_t>(rd16(p + MostHealth));
-        if (on & LM::Cheats::InfiniteHealth && now > 0 && most > 0 && now < most && most <= 999) wr16(p + Health, static_cast<uint32_t>(most));
-        if (!i) { health_now.store(now, std::memory_order_relaxed); health_most.store(most, std::memory_order_relaxed); }
-        // the element: kept at the most there has been of it since it was drawn in
-        const uint8_t kind = g_mem[p + Element];
-        float left; std::memcpy(&left, g_mem + p + ElementLeft, 4);
-        if (kind != had[i] || !(left >= 0.f)) { had[i] = kind; full[i] = left; }
-        if (left > full[i]) full[i] = left;
-        else if (on & LM::Cheats::InfiniteElement && kind >= 2 && kind <= 4 && left < full[i]) std::memcpy(g_mem + p + ElementLeft, &full[i], 4);
+        const uint32_t s = rd32(Players + 4 * i);
+        if (s < 0x100000 + Summary || !k_region_state(s)) { if (!i) health_now.store(-1, std::memory_order_relaxed); continue; }
+        const uint32_t p = s - Summary;
+        if (On(C::InfiniteHealth)) {   // (besides the damage taken none: whatever else lowers it)
+            const int now = static_cast<int16_t>(rd16(p + OwnHealth)), most = static_cast<int16_t>(rd16(p + OwnMostHealth));
+            if (now > 0 && most > 0 && now < most && most <= 999) wr16(p + OwnHealth, static_cast<uint32_t>(most));
+        }
+        if (On(C::InfiniteElement)) {   // (fire, water or ice: the tank kept full)
+            const uint8_t kind = g_mem[p + OwnElement];
+            const float full = static_cast<float>(static_cast<int32_t>(rd32(Params + TankSize)));
+            if (kind >= 2 && kind <= 4 && full > 0.f && Rf(p + OwnElementLeft) < full) Wf(p + OwnElementLeft, full);
+        }
+        if (!i) {
+            health_now.store(static_cast<int16_t>(rd16(s + Health)), std::memory_order_relaxed);
+            health_most.store(static_cast<int16_t>(rd16(s + MostHealth)), std::memory_order_relaxed);
+        }
     }
 }
 extern "C" int lm_player_health(int* most) { *most = health_most.load(std::memory_order_relaxed); return health_now.load(std::memory_order_relaxed); }
