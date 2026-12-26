@@ -140,9 +140,8 @@ replaces go to `user/lm/save-backups/` first. Save states are in `user/states/` 
 
 - Most of the mansion has not been played in Polterscreen yet, its bosses and the results screens among it.
 - Co-op has been played in the lab and the Foyer so far, not yet through the rest of the mansion.
-- On a Steam Deck, the first time something new appears (a room, an effect), the Deck can stop for several seconds while it
-  builds its shaders; in co-op the other player's game then ends the connection. The Deck's frame interpolation (60 FPS and
-  up) is also too slow there for now: play co-op on a Deck at 30 FPS.
+- On a Steam Deck, the first few seconds in a room you haven't been to run slower while the Deck builds its shaders (they
+  are kept for the next time). Its frame interpolation (60 FPS and up) is too slow there for now: play at 30 FPS on a Deck.
 - With OpenGL (graphics without Vulkan 1.3), 60 FPS is the most that keeps up.
 - The save import has not been tried yet.
 
