@@ -83,6 +83,7 @@ uint32_t pica_texel(uint32_t addr, int fmt, int w, int x, int y);
 void pica_decode_level(uint32_t addr, int fmt, uint32_t w, uint32_t h, uint32_t *out);   /* a level as pica_texel, rows bottom-up */
 extern const int pica_tex_bpp[14];
 extern uint32_t pica_vs_prog[4096 + 128], pica_vs_version;   /* vertex shader program + swizzles, bumped on upload */
+#define PICA_VSGEN_REC 13   /* a vertex shader translation's registers (pica_vsgen.c: its recipe, saved in pwr_shaders.bin) */
 extern V4 pica_vs_cf[96];
 int pica_fetch_attrs(uint32_t index, V4 *attr);
 void pica_fetch_attrs_n(const uint32_t *index, uint32_t count, V4 *out);   /* pica_num_attrs() vec4 per vertex */

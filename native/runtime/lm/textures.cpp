@@ -434,12 +434,20 @@ void Trace(u32 w, u32 h, int fmt, u64 hash, u64 key) {
     std::fputc('\n', stderr);
 }
 
-void Worker() {
+// The workers that load textures ahead (Preload textures): all of them, but one on a processor of 8 threads or fewer
+// (2026-12-26: a Steam Deck's processor and graphics share 15 W, and three workers decoding the 4x pack drew so much of
+// it that the graphics slowed to a third, the file select at 7-9 FPS for its first seconds; the textures the game draws
+// still have all of them)
+unsigned PreloadWorkers(unsigned n) { return std::thread::hardware_concurrency() <= 8 ? 1u : n; }
+unsigned preload_workers = 1;
+
+void Worker(unsigned index) {
     // below the game's threads: a PNG decode is never in a hurry (the game's own texture shows meanwhile)
     k_background_thread();
+    const bool ahead = index < preload_workers;
     std::unique_lock<std::mutex> guard(lock);
     for (;;) {
-        wake.wait(guard, [] { return !queue.empty() || !hash_jobs.empty() || !prefetch.empty() || !dump_jobs.empty(); });
+        wake.wait(guard, [ahead] { return !queue.empty() || !hash_jobs.empty() || (ahead && !prefetch.empty()) || !dump_jobs.empty(); });
         if (!hash_jobs.empty()) {   // a texture's legacy hash (lm_texture_find): its pack hash, then its PNG
             HashJob job = std::move(hash_jobs.front());
             hash_jobs.pop_front();
@@ -452,27 +460,28 @@ void Worker() {
             if (key) Request(key);
             continue;
         }
-        if (queue.empty() && !prefetch.empty()) {   // a texture ahead (Preload textures), when none the game draws waits
-            const u64 key = prefetch.front();
+        u64 key;
+        if (queue.empty() && ahead && !prefetch.empty()) {   // a texture ahead (Preload textures), when none the game draws waits
+            key = prefetch.front();   // (decoded here, not queued: only the workers ahead load ahead)
             prefetch.pop_front();
-            if (preloading) Request(key);
             if (prefetch.empty() && preloading) {
                 using namespace std::chrono;
                 const double s = duration<double>(steady_clock::now().time_since_epoch()).count() - preload_t0;
-                std::fprintf(stderr, "lm: texture packs: the last of %zu textures queued ahead %.1f s after the start\n", preload_total, s);
+                std::fprintf(stderr, "lm: texture packs: the last of %zu textures taken ahead %.1f s after the start\n", preload_total, s);
             }
-            continue;
-        }
-        if (queue.empty()) {   // a texture to dump, when no pack needs anything
+            if (!preloading || images[key].state != State::Idle) continue;
+            images[key].state = State::Queued;
+        } else if (queue.empty()) {   // a texture to dump, when no pack needs anything
             HashJob job = std::move(dump_jobs.front());
             dump_jobs.pop_front();
             guard.unlock();
             if (dumping.load()) Dump(job);
             guard.lock();
             continue;
+        } else {
+            key = queue.front();
+            queue.pop_front();
         }
-        const u64 key = queue.front();
-        queue.pop_front();
         Image& image = images[key];   // (elements of an unordered_map stay where they are)
         if (image.state == State::Ready) {   // the pixels kept: their upload prepared again (lm_texture_take)
             // stage_queued stays set until it is done (lm_texture_take waits for it); cleared, this entry is stale
@@ -519,7 +528,8 @@ void Worker() {
 void StartWorkers() {   // (the main thread: the game's start, or dumping turned on)
     if (!workers.empty()) return;
     const unsigned n = std::clamp(std::thread::hardware_concurrency() / 2 - 1, 2u, 4u);
-    for (unsigned i = 0; i < n; ++i) workers.emplace_back(Worker).detach();
+    preload_workers = PreloadWorkers(n);
+    for (unsigned i = 0; i < n; ++i) workers.emplace_back(Worker, i).detach();
 }
 
 } // namespace

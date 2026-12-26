@@ -8,8 +8,11 @@
  * the program, swizzles, entry point, permutation and output map.
  * Compiles run on background threads (2026-11-02: one took 250-360 ms with the optimizer, 11-22 ms without, and the
  * game froze for it the first time an effect such as a shot appeared): the GLSL is generated on the GX thread (it reads
- * the registers), the draw uses the interpreter until the module is ready. Unoptimized SPIR-V (level 0): the driver
- * optimizes it anyway. PWR_VSGEN_SYNC=1 compiles on the spot as before, PWR_VSGEN_OPT=<0-2> sets the level.
+ * the registers), the draw uses the interpreter until the module is ready. Optimized SPIR-V (level 2) since 2026-12-26:
+ * unoptimized (0, "the driver optimizes it anyway") took the Steam Deck's driver (RADV) 0.8-1.2 s for each pipeline with a
+ * translated shader, 0.3-0.6 s optimized, and it builds every pipeline a shader is used in again; the optimizer's own
+ * time is once a shader, on these threads, saved after. PWR_VSGEN_SYNC=1 compiles on the spot as before,
+ * PWR_VSGEN_OPT=<0-2> sets the level.
  * The OpenGL renderer (pica_gl.c) takes the same translation as GLSL 3.30 text (pica_vsgen_glsl) and compiles it itself:
  * the raw attribute bytes are a texture buffer there, read from word d.perm.w on. */
 #include "pica_int.h"
@@ -29,7 +32,12 @@
 #include <string.h>
 #include <time.h>
 
-#define R(i) pica_regs[i]
+/* What generate() reads: the registers, the program memory, the attribute count. Live but for pica_vsgen_rebuild, which
+   points them at a saved translation's recipe (gen_lock held) */
+static const uint32_t *gen_regs = pica_regs, *gen_prog = pica_vs_prog; static int gen_nattr;
+static pthread_mutex_t gen_lock = PTHREAD_MUTEX_INITIALIZER;   /* generate() and its text buffer */
+#define R(i) gen_regs[i]
+static int gen_num_attrs(void) { return gen_nattr ? gen_nattr : pica_num_attrs(); }
 
 /* ---- libshaderc C API (subset), resolved with dlsym ---- */
 typedef void *sc_compiler, *sc_options, *sc_result;
@@ -45,11 +53,13 @@ static const char *(*sc_result_get_bytes)(sc_result);
 static int (*sc_result_get_compilation_status)(sc_result);
 static const char *(*sc_result_get_error_message)(sc_result);
 static void (*sc_result_release)(sc_result);
+static void (*sc_compiler_release)(sc_compiler);
+static void (*sc_compile_options_release)(sc_options);
 static sc_compiler compiler; static sc_options options;
 static int sc_state = -1;
-static int vsgen_opt(void) {   /* shaderc's optimization level: 0 (none) unless PWR_VSGEN_OPT says otherwise */
+static int vsgen_opt(void) {   /* shaderc's optimization level: 2 (performance) unless PWR_VSGEN_OPT says otherwise */
     static int lv = -1;
-    if (lv < 0) { const char *o = getenv("PWR_VSGEN_OPT"); lv = o ? atoi(o) : 0; if (lv < 0 || lv > 2) lv = 0; }
+    if (lv < 0) { const char *o = getenv("PWR_VSGEN_OPT"); lv = o ? atoi(o) : 2; if (lv < 0 || lv > 2) lv = 2; }
     return lv;
 }
 
@@ -77,6 +87,8 @@ static int shaderc_load(void) {
     SYM(sc_result_get_compilation_status, "shaderc_result_get_compilation_status");
     SYM(sc_result_get_error_message, "shaderc_result_get_error_message");
     SYM(sc_result_release, "shaderc_result_release");
+    SYM(sc_compiler_release, "shaderc_compiler_release");
+    SYM(sc_compile_options_release, "shaderc_compile_options_release");
     #undef SYM
     compiler = sc_compiler_initialize(); options = sc_compile_options_initialize();
     if (!compiler || !options) return 0;
@@ -97,8 +109,8 @@ static void emit(const char *fmt, ...) {
     }
 }
 
-#define prog pica_vs_prog
-#define swz (pica_vs_prog + 4096)
+#define prog gen_prog
+#define swz (gen_prog + 4096)
 
 static const char *comp = "xyzw";
 /* source operand expression */
@@ -266,7 +278,7 @@ static int generate_flat(void) {
     olen = 0;
     emit_header();
     emit("void main() {\n");
-    uint32_t nattr = (uint32_t)pica_num_attrs();
+    uint32_t nattr = (uint32_t)gen_num_attrs();
     uint64_t perm = (uint64_t)R(0x2BB) | (uint64_t)R(0x2BC) << 32;
     for (int i = 0; i < 16; i++) emit("  vec4 v%d = vec4(0, 0, 0, 1), r%d = vec4(0), o%d = vec4(0);\n", i, i, i);
     for (uint32_t a = 0; a < nattr && a < 12; a++) emit("  v%u = fetch(%uu);\n", (uint32_t)(perm >> (4 * a)) & 15, a);
@@ -478,7 +490,7 @@ static int generate_structured(void) {
     for (int i = 0; i < nregions; i++) emit("int f%u_%u();\n", regions[i].start, regions[i].end);
     for (int i = 0; i < nregions; i++) { emit("int f%u_%u() {\n", regions[i].start, regions[i].end); region_body(regions[i].start, regions[i].end); emit("}\n"); }
     emit("void main() {\n");
-    uint32_t nattr = (uint32_t)pica_num_attrs();
+    uint32_t nattr = (uint32_t)gen_num_attrs();
     uint64_t perm = (uint64_t)R(0x2BB) | (uint64_t)R(0x2BC) << 32;
     for (uint32_t a = 0; a < nattr && a < 12; a++) emit("  v%u = fetch(%uu);\n", (uint32_t)(perm >> (4 * a)) & 15, a);
     emit("  f%u_4096();\n", entry);
@@ -494,18 +506,62 @@ static int generate(void) {
 }
 
 /* ---- cache ---- */
-typedef struct { uint64_t key; VkShaderModule mod; uint32_t *spv; size_t spv_size; int pending; } Entry;   /* spv: kept for the shader seed */
+/* A translation's recipe (2026-12-26): what generate() reads, so that a saved shader can be generated again by another
+   build's generator instead of being dropped with its pipelines (pwr_shaders.bin; a Steam Deck's start after an update
+   built the file select's pipelines again while the player waited) and so that a list moves between computers. rec: 2BA,
+   2BB, 2BC, 2BD, 04F, 050-056, the attribute count; prog: the program memory, kept once (Luigi's Mansion has a handful). */
+typedef struct { uint64_t hash; uint32_t w[4096 + 128]; } Prog;
+static Prog **progs; static int nprogs, progcap;   /* (each its own allocation, never freed: pica_vk.c reads them unlocked) */
+typedef struct { uint64_t key; VkShaderModule mod; uint32_t *spv; size_t spv_size; int pending; int prog; uint32_t rec[PICA_VSGEN_REC]; } Entry;   /* spv: kept for the shader seed */
 static Entry *cache; static int ncache, cap;
 static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;   /* the compile threads and the seed (pica_vk.c) use the cache too */
 unsigned g_vsgen_compiled, g_vsgen_failed;
-static void cache_add_locked(uint64_t key, VkShaderModule mod, const void *spv, size_t size, int pending) {
+static void cache_add_locked(uint64_t key, VkShaderModule mod, const void *spv, size_t size, int pending, int pi, const uint32_t *rec) {
     if (ncache == cap) { cap = cap ? cap * 2 : 64; cache = realloc(cache, (size_t)cap * sizeof *cache); }
     Entry *e = &cache[ncache++];
-    e->key = key; e->mod = mod; e->spv = NULL; e->spv_size = 0; e->pending = pending;
+    e->key = key; e->mod = mod; e->spv = NULL; e->spv_size = 0; e->pending = pending; e->prog = rec ? pi : -1;
+    if (rec) memcpy(e->rec, rec, sizeof e->rec); else memset(e->rec, 0, sizeof e->rec);
     if (mod && spv && size && (e->spv = malloc(size))) { memcpy(e->spv, spv, size); e->spv_size = size; }
 }
-static void cache_add(uint64_t key, VkShaderModule mod, const void *spv, size_t size) {
-    pthread_mutex_lock(&cache_lock); cache_add_locked(key, mod, spv, size, 0); pthread_mutex_unlock(&cache_lock);
+static void cache_add(uint64_t key, VkShaderModule mod, const void *spv, size_t size, int pi, const uint32_t *rec) {
+    pthread_mutex_lock(&cache_lock); cache_add_locked(key, mod, spv, size, 0, pi, rec); pthread_mutex_unlock(&cache_lock);
+}
+static uint64_t mix(uint64_t h, uint64_t v) { h ^= v; h *= 0x100000001B3ull; h ^= h >> 31; return h; }
+static uint64_t prog_hash_of(const uint32_t *w) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < 4096 + 128; i++) h = mix(h, w[i]);
+    return h;
+}
+/* the translation's key: the program memory's hash and the recipe's registers */
+static uint64_t key_of(uint64_t ph, const uint32_t *rec) {
+    uint64_t key = mix(mix(mix(mix(mix(ph, rec[0] & 0xffff), rec[1]), rec[2]), rec[3]), (rec[12] - 1) | (rec[4] & 7) << 8);
+    for (int i = 0; i < 7; i++) key = mix(key, rec[5 + i]);
+    return key;
+}
+static void rec_live(uint32_t *rec) {
+    rec[0] = pica_regs[0x2BA]; rec[1] = pica_regs[0x2BB]; rec[2] = pica_regs[0x2BC]; rec[3] = pica_regs[0x2BD]; rec[4] = pica_regs[0x04F];
+    for (int i = 0; i < 7; i++) rec[5 + i] = pica_regs[0x050 + i];
+    rec[12] = (uint32_t)pica_num_attrs();
+}
+/* the program memory's index, added when new (cache_lock held) */
+static int prog_add_locked(uint64_t hash, const uint32_t *w) {
+    for (int i = 0; i < nprogs; i++) if (progs[i]->hash == hash && !memcmp(progs[i]->w, w, sizeof progs[i]->w)) return i;
+    if (nprogs == progcap) { Prog **n = realloc(progs, (size_t)(progcap ? progcap * 2 : 8) * sizeof *progs); if (!n) return -1; progs = n; progcap = progcap ? progcap * 2 : 8; }
+    Prog *p = malloc(sizeof *p);
+    if (!p) return -1;
+    p->hash = hash; memcpy(p->w, w, sizeof p->w);
+    progs[nprogs] = p;
+    return nprogs++;
+}
+int pica_vsgen_prog_add(const uint32_t *w) {
+    const uint64_t h = prog_hash_of(w);
+    pthread_mutex_lock(&cache_lock); const int i = prog_add_locked(h, w); pthread_mutex_unlock(&cache_lock);
+    return i;
+}
+int pica_vsgen_prog_count(void) { pthread_mutex_lock(&cache_lock); int n = nprogs; pthread_mutex_unlock(&cache_lock); return n; }
+const uint32_t *pica_vsgen_prog_words(int i) {
+    pthread_mutex_lock(&cache_lock); const uint32_t *w = i >= 0 && i < nprogs ? progs[i]->w : NULL; pthread_mutex_unlock(&cache_lock);
+    return w;
 }
 /* the shader seed (pica_vk.c): a generated shader's key and SPIR-V by its module; a module from saved SPIR-V */
 int pica_vsgen_lookup(VkShaderModule mod, uint64_t *key) {
@@ -517,19 +573,23 @@ int pica_vsgen_lookup(VkShaderModule mod, uint64_t *key) {
 }
 int pica_vsgen_count(void) { pthread_mutex_lock(&cache_lock); int n = ncache; pthread_mutex_unlock(&cache_lock); return n; }
 /* the generator's source (CMake hashes pica_vsgen.c) and the optimization level: saved SPIR-V from another generator is
-   dropped (pwr_shaders.bin), a rebuild of anything else keeps it */
+   generated again from its recipe (pica_vsgen_rebuild), a rebuild of anything else keeps it */
 #ifndef LM_VSGEN_SHA256
 #define LM_VSGEN_SHA256 __DATE__ " " __TIME__
 #endif
 const char *pica_vsgen_build(void) { static char b[48]; snprintf(b, sizeof b, "vsgen %.24s O%d%s", LM_VSGEN_SHA256, vsgen_opt(), vsgen_flat() ? " flat" : ""); return b; }
-int pica_vsgen_get(int i, uint64_t *key, const uint32_t **spv, size_t *size) {
+/* entry i: its key, SPIR-V and recipe (*prog -1: none) */
+int pica_vsgen_get(int i, uint64_t *key, const uint32_t **spv, size_t *size, int *pi, uint32_t *rec) {
     int ok = 0;
     pthread_mutex_lock(&cache_lock);
-    if (i >= 0 && i < ncache && cache[i].spv) { *key = cache[i].key; *spv = cache[i].spv; *size = cache[i].spv_size; ok = 1; }   /* (spv is never freed) */
+    if (i >= 0 && i < ncache && cache[i].spv) {
+        *key = cache[i].key; *spv = cache[i].spv; *size = cache[i].spv_size; ok = 1;   /* (spv is never freed) */
+        *pi = cache[i].prog; memcpy(rec, cache[i].rec, sizeof cache[i].rec);
+    }
     pthread_mutex_unlock(&cache_lock);
     return ok;
 }
-VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *spv, size_t size) {
+VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *spv, size_t size, int pi, const uint32_t *rec) {
     pthread_mutex_lock(&cache_lock);
     for (int i = 0; i < ncache; i++) if (cache[i].key == key) { VkShaderModule m = cache[i].pending ? VK_NULL_HANDLE : cache[i].mod; pthread_mutex_unlock(&cache_lock); return m; }
     pthread_mutex_unlock(&cache_lock);
@@ -537,7 +597,55 @@ VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *sp
     VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = spv };
     VkShaderModule mod = VK_NULL_HANDLE;
     if (vkCreateShaderModule(dev, &ci, NULL, &mod)) return VK_NULL_HANDLE;
-    cache_add(key, mod, spv, size);
+    cache_add(key, mod, spv, size, pi, rec);
+    return mod;
+}
+/* A saved translation generated and compiled again from its recipe (pwr_shaders.bin from another generator); the
+   seed's threads call it at once: the text is made one at a time, the compiles side by side. VK_NULL_HANDLE when the
+   recipe does not give the key (another game's memory, a damaged file) or it fails. */
+VkShaderModule pica_vsgen_rebuild(VkDevice dev, uint64_t key, int pi, const uint32_t *rec) {
+    static pthread_mutex_t load_lock = PTHREAD_MUTEX_INITIALIZER;   /* (the seed's threads at once; the GX thread waits for them) */
+    pthread_mutex_lock(&load_lock); const int loaded = shaderc_load(); pthread_mutex_unlock(&load_lock);
+    if (!loaded) return VK_NULL_HANDLE;
+    const uint32_t *w = pica_vsgen_prog_words(pi);
+    if (!w || rec[12] < 1 || rec[12] > 16) return VK_NULL_HANDLE;
+    pthread_mutex_lock(&cache_lock); const uint64_t ph = progs[pi]->hash; pthread_mutex_unlock(&cache_lock);
+    if (key_of(ph, rec) != key) return VK_NULL_HANDLE;
+    char *text = NULL; size_t len = 0;
+    pthread_mutex_lock(&gen_lock);
+    {
+        static uint32_t regs[0x300];
+        memset(regs, 0, sizeof regs);
+        regs[0x2BA] = rec[0]; regs[0x2BB] = rec[1]; regs[0x2BC] = rec[2]; regs[0x2BD] = rec[3]; regs[0x04F] = rec[4];
+        for (int i = 0; i < 7; i++) regs[0x050 + i] = rec[5 + i];
+        gen_regs = regs; gen_prog = w; gen_nattr = (int)rec[12];
+        if (!generate() && (text = malloc(olen ? olen : 1))) { memcpy(text, out, olen); len = olen; }
+        gen_regs = pica_regs; gen_prog = pica_vs_prog; gen_nattr = 0;
+    }
+    pthread_mutex_unlock(&gen_lock);
+    if (!text) return VK_NULL_HANDLE;
+    sc_compiler c = sc_compiler_initialize(); sc_options o = sc_compile_options_initialize();
+    VkShaderModule mod = VK_NULL_HANDLE;
+    if (c && o) {
+        sc_set_target_env(o, 0 /* vulkan */, vsgen_env());
+        sc_set_optimization_level(o, vsgen_opt());
+        sc_result r = sc_compile_into_spv(c, text, len, 0 /* vertex */, "pica_vs_gen.vert", "main", o);
+        if (r && sc_result_get_compilation_status(r) == 0) {
+            VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sc_result_get_length(r), .pCode = (const uint32_t *)sc_result_get_bytes(r) };
+            if (!vkCreateShaderModule(dev, &ci, NULL, &mod)) {
+                pthread_mutex_lock(&cache_lock);
+                int have = 0;
+                for (int i = 0; i < ncache && !have; i++) if (cache[i].key == key) have = 1;
+                if (!have) { cache_add_locked(key, mod, ci.pCode, ci.codeSize, 0, pi, rec); g_vsgen_compiled++; }
+                pthread_mutex_unlock(&cache_lock);
+                if (have) { vkDestroyShaderModule(dev, mod, NULL); mod = pica_vsgen_preload(dev, key, NULL, 0, -1, NULL); }
+            }
+        } else fprintf(stderr, "vsgen: a saved shader's recompile failed: %s\n", r ? sc_result_get_error_message(r) : "(no result)");
+        if (r) sc_result_release(r);
+    }
+    if (o) sc_compile_options_release(o);
+    if (c) sc_compiler_release(c);
+    free(text);
     return mod;
 }
 
@@ -603,26 +711,22 @@ static void vs_enqueue(VkDevice dev, uint64_t key, const char *glsl, size_t len)
 }
 
 static uint32_t prog_hash_version = UINT32_MAX; static uint64_t prog_hash;
-static uint64_t mix(uint64_t h, uint64_t v) { h ^= v; h *= 0x100000001B3ull; h ^= h >> 31; return h; }
 
 /* the translation's key for the current registers: the program, swizzles, entry point, permutation and output map */
 uint64_t pica_vsgen_key(void) {
-    if (prog_hash_version != pica_vs_version) {
-        uint64_t h = 0xcbf29ce484222325ull;
-        for (int i = 0; i < 4096 + 128; i++) h = mix(h, pica_vs_prog[i]);
-        prog_hash = h; prog_hash_version = pica_vs_version;
-    }
-    uint64_t key = mix(mix(mix(mix(mix(prog_hash, R(0x2BA) & 0xffff), R(0x2BB)), R(0x2BC)), R(0x2BD)), (uint32_t)(pica_num_attrs() - 1) | (R(0x04F) & 7) << 8);
-    for (int i = 0; i < 7; i++) key = mix(key, R(0x050 + i));
-    return key;
+    if (prog_hash_version != pica_vs_version) { prog_hash = prog_hash_of(pica_vs_prog); prog_hash_version = pica_vs_version; }
+    uint32_t rec[PICA_VSGEN_REC]; rec_live(rec);
+    return key_of(prog_hash, rec);
 }
 
 /* OpenGL (pica_gl.c): the current registers' translation as GLSL 3.30, with CLIP_Z(z, w) defined as clip_z; 0 ok (the
    text stays valid until the next call), -1 when it cannot be generated (the interpreter then). GX thread. */
 int pica_vsgen_glsl(const char *clip_z, const char **text, size_t *len) {
+    pthread_mutex_lock(&gen_lock);   /* (the text stays the caller's: nothing else generates while OpenGL draws) */
     gl_clip_z = clip_z;
     const int failed = generate();
     gl_clip_z = NULL;
+    pthread_mutex_unlock(&gen_lock);
     static int trace = -1; if (trace < 0) trace = getenv("PWR_VSGEN_TRACE") != NULL;
     if (trace) fprintf(stderr, "vsgen: %016llx %s (OpenGL)\n", (unsigned long long)pica_vsgen_key(), failed ? "not generated" : gen_form);
     if (failed) return -1;
@@ -646,13 +750,17 @@ VkShaderModule pica_vsgen_module(VkDevice dev) {
         return m;
     }
     pthread_mutex_unlock(&cache_lock);
+    pthread_mutex_lock(&gen_lock);   /* (held while the text is used below) */
     int gen_failed = generate();
     { static int trace = -1; if (trace < 0) trace = getenv("PWR_VSGEN_TRACE") != NULL;
       if (trace) fprintf(stderr, "vsgen: %016llx %s\n", (unsigned long long)key, gen_failed ? "not generated" : gen_form); }
     if (gen_failed) {
-        pthread_mutex_lock(&cache_lock); g_vsgen_failed++; cache_add_locked(key, VK_NULL_HANDLE, NULL, 0, 0); pthread_mutex_unlock(&cache_lock);
+        pthread_mutex_unlock(&gen_lock);
+        pthread_mutex_lock(&cache_lock); g_vsgen_failed++; cache_add_locked(key, VK_NULL_HANDLE, NULL, 0, 0, -1, NULL); pthread_mutex_unlock(&cache_lock);
         return VK_NULL_HANDLE;
     }
+    uint32_t rec[PICA_VSGEN_REC]; rec_live(rec);   /* the recipe, for the shader seed */
+    const int pi = pica_vsgen_prog_add(pica_vs_prog);
     {   /* PWR_VSGEN_DUMP=<hex entry point> (a test): that program's translation written to vsgen_<entry>_<key>.glsl */
         static long want = -2; if (want == -2) { const char *e = getenv("PWR_VSGEN_DUMP"); want = e ? strtol(e, NULL, 16) : -1; }
         if (want >= 0 && (long)(R(0x2BA) & 0xffff) == want) {
@@ -662,8 +770,9 @@ VkShaderModule pica_vsgen_module(VkDevice dev) {
     }
     static int sync = -1; if (sync < 0) sync = getenv("PWR_VSGEN_SYNC") != NULL;
     if (!sync) {
-        pthread_mutex_lock(&cache_lock); cache_add_locked(key, VK_NULL_HANDLE, NULL, 0, 1); pthread_mutex_unlock(&cache_lock);
+        pthread_mutex_lock(&cache_lock); cache_add_locked(key, VK_NULL_HANDLE, NULL, 0, 1, pi, rec); pthread_mutex_unlock(&cache_lock);
         vs_enqueue(dev, key, out, olen);
+        pthread_mutex_unlock(&gen_lock);
         return VK_NULL_HANDLE;
     }
     VkShaderModule mod = VK_NULL_HANDLE;
@@ -671,13 +780,14 @@ VkShaderModule pica_vsgen_module(VkDevice dev) {
     if (r && sc_result_get_compilation_status(r) == 0) {
         VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sc_result_get_length(r), .pCode = (const uint32_t *)sc_result_get_bytes(r) };
         if (vkCreateShaderModule(dev, &ci, NULL, &mod)) mod = VK_NULL_HANDLE;
-        else { cache_add(key, mod, sc_result_get_bytes(r), sc_result_get_length(r)); g_vsgen_compiled++; sc_result_release(r); extern void pica_vk_seed_dirty(void); pica_vk_seed_dirty(); return mod; }
+        else { pthread_mutex_unlock(&gen_lock); cache_add(key, mod, sc_result_get_bytes(r), sc_result_get_length(r), pi, rec); g_vsgen_compiled++; sc_result_release(r); extern void pica_vk_seed_dirty(void); pica_vk_seed_dirty(); return mod; }
     } else {
         fprintf(stderr, "vsgen: compile failed: %s\n", r ? sc_result_get_error_message(r) : "(no result)");
         if (getenv("PWR_VK_TRACE")) fprintf(stderr, "%.*s\n", (int)olen, out);
     }
+    pthread_mutex_unlock(&gen_lock);
     if (r) sc_result_release(r);
     g_vsgen_failed++;
-    cache_add(key, VK_NULL_HANDLE, NULL, 0);   /* failures are cached too (interpreter fallback) */
+    cache_add(key, VK_NULL_HANDLE, NULL, 0, -1, NULL);   /* failures are cached too (interpreter fallback) */
     return mod;
 }
