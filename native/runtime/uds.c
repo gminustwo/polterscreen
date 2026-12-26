@@ -365,6 +365,10 @@ static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t 
         break;
     case M_JOIN:
         if (st == US_HOST && n >= 7 + NODE_SIZE) {
+            {   /* PWR_UDS_DROP_JOINS=<n>: tests: the first n requests lost, as on the user's Wi-Fi (net_join) */
+                static int drop = -1; if (drop < 0) drop = getenv("PWR_UDS_DROP_JOINS") ? atoi(getenv("PWR_UDS_DROP_JOINS")) : 0;
+                if (drop > 0) { drop--; fprintf(stderr, "uds: (test) a join request dropped, %d more to drop\n", drop); break; }
+            }
             int id = 0;
             for (int i = 1; i < MAX_NODES && !id; i++)   /* (the same player again: its slot) */
                 if (u.peer_seen[i] > 0 && u.peers[i].sin_addr.s_addr == from->sin_addr.s_addr && u.peers[i].sin_port == from->sin_port) id = i + 1;
@@ -804,7 +808,11 @@ static int net_leave(void) {
     return 1;
 }
 /* the network NetworkInfo ni names (its host's address from a search) joined as type (1 a player, 2 a spectator):
-   waits up to 5 s for the host's answer (22 s for an online room, whose connection is made first). 1: joined */
+   waits up to 10 s for the host's answer, asking again every half second (22 s for an online room, whose connection is
+   made first, asking every second). 1: joined. (2026-12-26: the user's Steam Deck found their PC's room on their Wi-Fi
+   and its 5 requests in 5 s never reached the PC, whose log had nothing; the same join a minute later went at once.
+   A timeout now says whether the host's announcements still came meanwhile: heard, the requests were lost on their way
+   to it) */
 static int net_join(const uint8_t *ni, uint8_t type) {
     pthread_mutex_lock(&U);
     int k = 0;
@@ -819,16 +827,31 @@ static int net_join(const uint8_t *ni, uint8_t type) {
     const int online = known && uo_is_addr(&u.host);
     pthread_mutex_unlock(&U);
     int result = known ? 0 : -1;
-    for (int w = 0; known && w < (online ? 220 : 50) && !result; w++) {
+    const double t0 = now_s(); int sent = known;
+    for (int w = 0; known && w < (online ? 220 : 100) && !result; w++) {
         wait_ms(100);
         pthread_mutex_lock(&U); result = u.join_result;
-        if (!result && w % 10 == 9) { uint8_t body[7 + NODE_SIZE]; memcpy(body, u.mac, 6); body[6] = type; memcpy(body + 7, u.self, NODE_SIZE); send_to(&u.host, M_JOIN, body, sizeof body); }
+        if (!result && w % (online ? 10 : 5) == (online ? 9 : 4)) {
+            sent++; uint8_t body[7 + NODE_SIZE]; memcpy(body, u.mac, 6); body[6] = type; memcpy(body + 7, u.self, NODE_SIZE); send_to(&u.host, M_JOIN, body, sizeof body); }
         pthread_mutex_unlock(&U);
     }
     if (result != 1) {
         pthread_mutex_lock(&U); if (st_get() == US_CONNECTING) st_set(US_NOT_CONNECTED, REASON_NONE); pthread_mutex_unlock(&U);
-        fprintf(stderr, "uds: joining the network %s\n", !known ? "failed (its host is not known)" : result == -2 ? "failed (no connection to its host)" :
-                result < 0 ? "refused (it is full)" : "timed out");
+        char why[200] = "";
+        if (known && result == 0) {
+            pthread_mutex_lock(&U);
+            int b = 0; while (b < u.nbeacons && memcmp(u.beacons[b].netinfo, ni, 6)) b++;
+            const double heard = b < u.nbeacons ? now_s() - u.beacons[b].at : -1.0, took = now_s() - t0;
+            pthread_mutex_unlock(&U);
+            if (heard >= 0 && heard < 3.0)
+                snprintf(why, sizeof why, " after %d requests in %.0f s; its host's announcements still came (%.1f s before): this copy's requests were lost on the way to it (%s)",
+                         sent, took, heard, online ? "the room service" : "the local network, or a firewall on the host's computer");
+            else
+                snprintf(why, sizeof why, " after %d requests in %.0f s; nothing came from its host meanwhile either (its last announcement heard %.0f s before)",
+                         sent, took, heard);
+        }
+        fprintf(stderr, "uds: joining the network %s%s\n", !known ? "failed (its host is not known)" : result == -2 ? "failed (no connection to its host)" :
+                result < 0 ? "refused (it is full)" : "timed out", why);
         return 0;
     }
     return 1;
