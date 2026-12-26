@@ -108,6 +108,8 @@ void lm_texts_frame(void);         /* texts.cpp: the game's words about the 3DS'
 int  lm_texts_lend(uint32_t number, const char *words, uint32_t saved[2]);   /* texts.cpp: message `number` says `words` until returned */
 void lm_texts_return(uint32_t number, const uint32_t saved[2]);
 uint32_t lm_texts_kept(void);      /* texts.cpp: 256 bytes of the game's memory for the port's own (in save states) */
+int  lm_texts_plain(uint32_t number, char *out, int cap);   /* texts.cpp: a message's words, its codes left out (0: none) */
+uint32_t lm_texts_file(void);      /* texts.cpp: the message file loaded, or 0 */
 void lm_pad_combo_fired(void);     /* video.c: a save-state combo went off (its buttons do nothing else) */
 /* ---- the buttons' names and icons (glyphs.cpp, font_glyphs.cpp) ---- */
 int  lm_input_keyboard_active(void);   /* ...from the keyboard or the mouse */

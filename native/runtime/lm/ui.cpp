@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <vector>
 #include "lm.h"
+#include "lm/boos.h"
 #include "lm/presentation.h"
 #include "cpu.h"
 extern "C" {
@@ -1143,6 +1144,7 @@ void CollectHook(CPU* c) {
     lm_amiibo_frame();
     Look();
     lm_achievements_frame(st.mansion);
+    lm_boos_frame(st.mansion || st.labo);
     if (!st.gbh) want_open.store(false, std::memory_order_relaxed);
     {   // (opening and closing: about a sixth of a second at the game's 30 frames)
         const bool want = st.gbh && want_open.load(std::memory_order_relaxed);

@@ -26,6 +26,7 @@
 #include "lm/overlay.h"
 #include "lm/presentation.h"
 #include "lm/retroach.h"
+#include "lm/boos.h"
 
 namespace LM {
 namespace {
@@ -1919,6 +1920,72 @@ void Overlay::DrawAchievements(const std::function<void()>& default_focus) {
     }
 }
 
+/// The BOOS page (lm/boos.h): the file's 50 Boos, the mansion's 35 by floor then Boolossus, each with where it hides and a
+/// box checked once it is caught (2026-12-25, the user: "add a boo checklist tab to the menu that shows which boos you
+/// caught or didn't catch"). Names and rooms are the game's own words.
+void Overlay::DrawBoos(bool launcher, const std::function<void()>& default_focus) {
+    static LmBoo rows[LM_BOO_ROWS];
+    int caught = 0;
+    if (!lm_boos_get(rows, &caught)) {
+        Section("BOOS");
+        Note(launcher ? "Open this page in the game (F1, or Back + Start on a controller) to see which Boos the file you're "
+                        "playing has caught."
+                      : "Load a file to see which of its Boos are caught.");
+        return;
+    }
+    char line[256];
+    std::snprintf(line, sizeof line, "%d of 50 caught", caught);
+    Section(line);
+    const ImVec4 lit = ImGui::ColorConvertU32ToFloat4(Theme::Chosen), dim = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+    const ImVec4 text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float h = ImGui::GetFrameHeight(), box = h * .62f, spacing = ImGui::GetStyle().ItemSpacing.x;
+    bool focused = false;
+    std::string floor;
+    for (int i = 0; i < LM_BOO_ROWS; ++i) {
+        const LmBoo& b = rows[i];
+        const bool big = b.of > 1, done = b.caught >= b.of;
+        if (big || floor != b.floor) {   // a floor's heading, then Boolossus's own
+            floor = big ? std::string{} : b.floor;
+            if (big) Section(b.name);
+            else {
+                int have = 0, all = 0;
+                for (int j = i; j < LM_BOO_ROWS && rows[j].of == 1 && floor == rows[j].floor; ++j) { ++all; have += rows[j].caught; }
+                std::snprintf(line, sizeof line, "%s  -  %d of %d", b.floor, have, all);
+                Section(line);
+            }
+        }
+        ImGui::PushID(i);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        ImGui::Selectable("##boo", false, ImGuiSelectableFlags_None, {w, h});
+        if (!focused) { default_focus(); focused = true; }
+        // the name, where it hides (dim), and its box at the right: the theme's chosen color, checked, once caught
+        const float mid = at.y + h * .5f, ty = mid - ImGui::GetTextLineHeight() * .5f;
+        char name[96];
+        if (big) std::snprintf(name, sizeof name, "%s  (%d of %d)", b.name, b.caught, b.of);
+        else std::snprintf(name, sizeof name, "%s", b.name);
+        draw->AddText({at.x + spacing, ty}, ImGui::GetColorU32(done ? text : dim), name);
+        const char* where = b.room;   // (the floor: its heading's)
+        const float bx = at.x + w - spacing - box, wx = bx - spacing * 2.f - ImGui::CalcTextSize(where).x;
+        draw->AddText({wx, ty}, ImGui::GetColorU32(dim), where);
+        const ImVec2 b0{bx, mid - box * .5f}, b1{bx + box, mid + box * .5f};
+        const float t = std::max(1.f, box * .1f);
+        draw->AddRect(b0, b1, ImGui::GetColorU32(done ? lit : dim), box * .18f, 0, t);
+        if (done) {
+            draw->AddRectFilled(b0, b1, ImGui::GetColorU32(ImVec4{lit.x, lit.y, lit.z, .22f}), box * .18f);
+            const ImVec2 p0{bx + box * .22f, mid + box * .02f}, p1{bx + box * .43f, mid + box * .24f}, p2{bx + box * .8f, mid - box * .26f};
+            draw->AddLine(p0, p1, ImGui::GetColorU32(lit), t * 1.6f);
+            draw->AddLine(p1, p2, ImGui::GetColorU32(lit), t * 1.6f);
+        }
+        CardTitle(b.name);
+        if (big) std::snprintf(line, sizeof line, "%s split into %d Boos on the %s (%s). %d of them caught.", b.name, b.of, b.room, b.floor, b.caught);
+        else std::snprintf(line, sizeof line, "Hides in the %s (%s). %s", b.room, b.floor, done ? "Caught." : "Not caught yet.");
+        Note(line);
+        ImGui::PopID();
+    }
+}
+
 void Overlay::DrawFps(float scale, float width) {
     char label[32];
     std::snprintf(label, sizeof(label), "%.0f FPS", fps);
@@ -1949,8 +2016,8 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     bool player_changed = false;
     bool emulator_changed = false;
 
-    // An eighth page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
-    const int TabCount = l.report_tab ? 9 : 8;
+    // The last page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
+    const int TabCount = l.report_tab ? 10 : 9;
     if (tab >= TabCount) tab = 0;
     if (phone_code) {   // (the phone's code over the page: DrawPhoneCode)
     } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
@@ -2013,7 +2080,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     // the page.
     if (requested_tab >= 0) tab = requested_tab;
     {
-        static constexpr const char* names[9] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "ACHIEVEMENTS", "REPORT"};
+        static constexpr const char* names[10] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "ACHIEVEMENTS", "BOOS", "REPORT"};
         ImDrawList* draw = ImGui::GetWindowDrawList();
         {   // the bar: the panel's night, the theme's line under it with its glow
             const int start = draw->VtxBuffer.Size;
@@ -2042,7 +2109,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         float px = 19.f * scale, track = 2.5f * scale;
         const float pad = 14.f * scale, h = bar_h - 14.f * scale;
         const float x0 = margin + left_w + 24.f * scale, avail = view.x - margin - right_w - 24.f * scale - x0;
-        float widths[9], total = 0.f;
+        float widths[10], total = 0.f;
         for (int i = 0; i < TabCount; ++i) total += widths[i] = Theme::Measure(Theme::title_font, px, names[i], track);
         if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (a narrow view: smaller)
             const float k = std::max(.5f, room / total);
@@ -2703,7 +2770,11 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             DrawAchievements(default_focus);
             end_tab_item();
         }
-        if (l.report_tab && tab_item("Report", 8)) {
+        if (tab_item("Boos", 8)) {
+            DrawBoos(l.active, default_focus);
+            end_tab_item();
+        }
+        if (l.report_tab && tab_item("Report", 9)) {
             if (fresh) {
                 Act(OverlayAction::Kind::LauncherReportLogs);   // (the logs as they are now)
                 report_logs_pending = l.report_logs.empty();     // (the game's menu reads them when the tab first opens)
