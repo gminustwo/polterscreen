@@ -132,7 +132,7 @@ with its own copy of Polterscreen and of the game, over your network or over the
 
 ## Saves
 
-Saves are in `user/native-save/savedata/` (the game's own files, `GC_S00.bin` to `GC_S02.bin`). **Import saves...** in the
+Saves are in `user/native-save/polterscreen/savedata/` (the game's own files, `GC_S00.bin` to `GC_S02.bin`). **Import saves...** in the
 launcher brings them from a 3DS backup (Checkpoint, JKSM) or a 3DS emulator's folder (Azahar, Citra, Lime3DS); the saves it
 replaces go to `user/lm/save-backups/` first. Save states are in `user/states/` and load only into the build that made them.
 

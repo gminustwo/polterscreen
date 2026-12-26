@@ -20,7 +20,7 @@
  *   --preload-shaders=off   do not build the shaders of earlier sessions at start-up (pwr_shaders.bin)
  *   --settings    the player's settings (default user/lm/settings.ini, or ../lm/settings.ini from user/native)
  *   --texture-pack <folder>   a texture pack to use (repeatable, highest priority first; the launcher passes the enabled ones)
- * Save data goes to $PWR_SAVE_DIR (default user/native-save). PWR_TRACE=1 logs kernel calls and IPC.
+ * Save data goes to $PWR_SAVE_DIR (default user/native-save/polterscreen). PWR_TRACE=1 logs kernel calls and IPC.
  * The guest main thread runs on its own host thread; this thread owns the window and drives VBlank at 60 Hz. */
 #ifndef _WIN32
 #define _GNU_SOURCE   /* glibc's dladdr, Dl_info and REG_RIP (the crash report, crash_report) */
@@ -1028,7 +1028,8 @@ int main(int argc, char **argv) {
     /* (a first start has none yet: it is written there, never outside the program's own folder) */
     if (!settings) settings = !exists("user/lm/settings.ini") && exists("../lm/settings.ini") ? "../lm/settings.ini" : "user/lm/settings.ini";
     if (!getenv("PWR_SAVE_DIR")) {
-        snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
+        lm_save_own();   /* (the saves of before, into this game's own folder: launcher.cpp) */
+        snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", lm_save_default());
         putenv(save_path);
     }
     /* save sync (lm/save_sync.cpp), when the user folder has save_server.json: its look at the server starts now (unless

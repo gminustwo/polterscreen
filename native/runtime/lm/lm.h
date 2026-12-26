@@ -154,6 +154,10 @@ struct CPU;
 void lm_run_now(struct CPU *c);     /* lm/camera.cpp: from a call hook, the hooked function run to its return now */
 int lm_game_hook(struct CPU *c);
 
+/* ---- the saves' folder (launcher.cpp) ---- */
+const char *lm_save_default(void);   /* where the saves are when PWR_SAVE_DIR names no other: this game's own folder in user/native-save */
+void lm_save_own(void);              /* the saves of before copied there, once */
+
 /* ---- texture packs (textures.cpp; Azahar's custom textures, as the emulator-based build loads them) ---- */
 int  lm_textures_add_pack(const char *dir);   /* the enabled packs, highest priority first, before the game starts */
 void lm_textures_start(void);

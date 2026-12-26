@@ -1665,7 +1665,7 @@ void OpenFolder(const fs::path& dir) {
 // Luigi's Mansion keeps its three files in one save archive, GC_S00.bin, GC_S01.bin and GC_S02.bin, kept as they are everywhere: Azahar, Citra and Lime3DS in
 // sdmc/Nintendo 3DS/<0...>/<0...>/title/00040000/001d1900/data/00000001/ (beside a 00000001.metadata, the archive's
 // format, which is not needed here), Checkpoint and JKSM in their backups' folders, and the game here in
-// <user>/native-save/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the player chooses for one
+// <user>/native-save/polterscreen/savedata/ (fs.c, $PWR_SAVE_DIR). Import saves... looks under the folder the player chooses for one
 // holding those files, 12 folders deep at most (a worker thread), and offers the first: this game's title folder
 // first, then an installation's saves before its save-backups, then the newest; when there are none there, the user
 // folder it is in is searched. Once the player confirms, a copy of that folder takes the place of the saves here,
@@ -1683,7 +1683,7 @@ struct FoundSave {
 fs::path SaveFolder() {   // where the game keeps its saves, from the same working folder (main.c, fs.c)
     const char* dir = std::getenv("PWR_SAVE_DIR");
     std::error_code e;
-    return fs::absolute((dir && *dir ? FromUtf8(dir) : fs::path("user") / "native-save") / "savedata", e);
+    return fs::absolute((dir && *dir ? FromUtf8(dir) : fs::path(lm_save_default())) / "savedata", e);
 }
 
 // A path to compare: whole, with the system's separators (and in lower case on Windows), no separator at the end
@@ -1739,7 +1739,7 @@ FoundSave SaveAt(const fs::path& folder) {
 // cannot take long): this game's title first, then saves in use before backups, then the newest. Never the saves here.
 std::vector<FoundSave> FindSaves(const fs::path& start) {
     constexpr int MaxFolders = 20000, MaxDepth = 12;
-    const fs::path own = SaveFolder().parent_path();   // native-save: the saves here, and an import's leftovers there
+    const fs::path own = SaveFolder().parent_path();   // native-save/polterscreen: the saves here, and an import's leftovers there
     std::vector<FoundSave> found;
     const auto add = [&](FoundSave save) {
         if (Inside(save.folder, own)) return;
@@ -3676,6 +3676,7 @@ void Setup(bool own_log = true) {
     setenv("PYTHONUNBUFFERED", "1", 1); setenv("PYTHONUTF8", "1", 1); setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     unsetenv("PYTHONHOME"); unsetenv("PYTHONPATH");
 #endif
+    lm_save_own();   // (the saves of before, into this game's own folder)
 }
 
 #if defined(__ANDROID__) || defined(__SWITCH__)
@@ -3948,6 +3949,46 @@ bool SkipLauncher() {
 #endif
 
 } // namespace
+
+// This game's saves have a folder of their own, native-save/polterscreen. They were in native-save itself, as the other 3DS
+// ports' are: with two of them in one folder (the AppImages with a user/ beside them) both had the same savedata, and a game
+// that finds a save format there that is not its own formats it, which removes every file in it (3DNewLand's #62).
+// The saves of before are copied over once, and stay where they were; until that has worked they are used there.
+extern "C" const char* lm_save_default(void) {
+    std::error_code e;
+    if (!fs::exists("user/native-save/polterscreen", e) && SaveAt("user/native-save/savedata").files > 0) return "user/native-save";
+    return "user/native-save/polterscreen";
+}
+extern "C" void lm_save_own(void) {   // the launcher's start and the game's (from the folder user/ is in)
+    if (const char* dir = std::getenv("PWR_SAVE_DIR"); dir && *dir) return;   // (saves somewhere else: not these)
+    const fs::path shared = fs::path("user") / "native-save", own = shared / "polterscreen", made = shared / "polterscreen.new";
+    std::error_code e;
+    if (fs::exists(own, e) || SaveAt(shared / "savedata").files == 0) return;
+    fs::remove_all(made, e);
+    e.clear();
+    fs::create_directories(made / "savedata", e);
+    for (fs::directory_iterator it(shared / "savedata", e), end; !e && it != end; it.increment(e)) {
+        const std::string name = Lower(Utf8(it->path().filename()));
+        if (!(name == "gc_s00.bin" || name == "gc_s01.bin" || name == "gc_s02.bin")) continue;   // (GC_S00.bin to GC_S02.bin; the rest are other games')
+        fs::copy(it->path(), made / "savedata" / it->path().filename(), fs::copy_options::recursive, e);
+        if (e) break;
+    }
+    std::error_code x;
+    for (fs::recursive_directory_iterator it(made / "savedata", x), end; !e && !x && it != end; it.increment(x)) {   // as old as they were
+        std::error_code t;
+        if (!it->is_regular_file(t)) continue;
+        if (const auto when = fs::last_write_time(shared / "savedata" / fs::relative(it->path(), made / "savedata", t), t); !t) fs::last_write_time(it->path(), when, t);
+    }
+    x.clear();
+    if (!e && fs::is_directory(shared / "extdata", x)) fs::copy(shared / "extdata", made / "extdata", fs::copy_options::recursive, e);
+    if (!e) fs::rename(made, own, e);
+    if (e) {
+        std::fprintf(stderr, "saves: they could not be copied to a folder of this game's own (%s): used where they are, in user/native-save\n", e.message().c_str());
+        fs::remove_all(made, x);
+        return;
+    }
+    std::fprintf(stderr, "saves: copied from user/native-save/savedata to this game's own folder, user/native-save/polterscreen (the old copy stays)\n");
+}
 
 // main.c, when the program is started on its own: the launcher until it is closed (may_skip 0: --launcher, always),
 // or with Skip the launcher on, the game at once as the direct start plays it. 0 when closed normally.
