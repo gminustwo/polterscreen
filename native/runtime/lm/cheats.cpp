@@ -184,10 +184,17 @@ extern "C" void lm_cheats_reset(void) {}
 extern "C" int lm_game_hook(CPU*) { return 0; }
 extern "C" void lm_cheats_frame(double) {}
 
+// (only a player still there: its class's table first. A pointer kept past the player's end would have the cheats write
+// into freed memory the game may have given to something else; 2026-12-25, after the ending the title came up without its
+// logo and its file screen crashed on a heap block too small for what it held. Not shown to be this; a guard either way.)
+constexpr GameAddr PlayerClass{0x464EA8};
 extern "C" void lm_player_frame(void) {
     for (uint32_t i = 0; i < 2; i++) {
         const uint32_t s = rd32(Players + 4 * i);
-        if (s < 0x100000 + Summary || !k_region_state(s)) { if (!i) health_now.store(-1, std::memory_order_relaxed); continue; }
+        if (s < 0x100000 + Summary || !k_region_state(s) || rd32(s - Summary) != static_cast<uint32_t>(PlayerClass)) {
+            if (!i) health_now.store(-1, std::memory_order_relaxed);
+            continue;
+        }
         const uint32_t p = s - Summary;
         if (On(C::InfiniteHealth)) {   // (besides the damage taken none: whatever else lowers it)
             const int now = static_cast<int16_t>(rd16(p + OwnHealth)), most = static_cast<int16_t>(rd16(p + OwnMostHealth));

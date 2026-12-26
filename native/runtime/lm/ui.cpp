@@ -1208,8 +1208,25 @@ void CollectHook(CPU* c) {
     Return(c);
 }
 
+// a view still among the screens the game has up (its manager's bodies' lists), not one closed and freed since it was drawn
+bool Alive(uint32_t view) {
+    const uint32_t head = Manager + 0xC8;
+    int n = 0;
+    for (uint32_t b = rd32(head); b != head && Mapped(b) && n < 40; b = rd32(b), n++) {
+        const uint32_t body = rd32(b + 8);
+        if (!Mapped(body)) break;
+        for (int k = 0; k < 2; k++) {
+            const uint32_t count = std::min<uint32_t>(rd32(body + (k ? LowerCount : UpperCount)), 16), list = rd32(body + (k ? LowerList : UpperList));
+            for (uint32_t i = 0; i < count && Mapped(list); i++) if (rd32(list + 4 * i) == view) return true;
+        }
+    }
+    return false;
+}
+
 // The interface's next update: the moved views' matrices as on the touch screen again (the game's touch code reads them; its
-// draws of them are done)
+// draws of them are done). Only views still up: one closed since its draw is freed memory, which the game may already have
+// given to something else (2026-12-25: after the ending's save the title came up without its logo and its file screen
+// crashed: a heap block the title had been given was too small, its next block's header read as its list).
 void UpdateHook(CPU* c) {
     if (moved.empty()) return;
     static bool inside;
@@ -1218,6 +1235,11 @@ void UpdateHook(CPU* c) {
     const CPU at = *c;
     for (const uint32_t view : moved) {
         if (!Mapped(view)) continue;
+        if (!Alive(view)) {
+            static int told;
+            if (told++ < 20) std::fprintf(stderr, "lm: ui: a view closed since its draw (%08x), left alone\n", view);
+            continue;
+        }
         Dirty(view + Root);
         c->r[0] = view + Core; c->r[1] = CalculateArg; c->r[14] = EXIT_MAGIC; c->r[15] = Calculate; c->thumb = 0;
         rt_run(c);
