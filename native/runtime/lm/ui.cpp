@@ -976,6 +976,52 @@ void AmiButtons(uint32_t view, const PlaceOf& at, float k) {
     ami_rects_now.on = true;
 }
 
+/* The game's box of words over the scene (Cm_Dialog: an error, a question as "Is this OK?"). Its words are drawn at their font
+   size alone: neither its view's scale nor the squeeze of a wide view reaches them, so with the other views' text correction
+   (Texts) on them they stretched across a 21:9 view, a long question past both its edges (2026-12-26, the user, of "An error
+   has occurred and the connection was lost.": "resize that font", smaller). Every text in it is squeezed as the view is; the
+   message and its title smaller by DialogWords */
+constexpr float DialogWords = .72f;
+void DialogTexts(uint32_t pane, float k, int& left) {
+    if (!Mapped(pane) || left-- <= 0) return;
+    if (rd32(pane) == TextMethods) {
+        const uint32_t h = rd32(pane + NameHash);
+        const float f = h == Hash("T_Dialog_00") || h == Hash("T_Dialog_01") || h == Hash("T_Title_00") ? DialogWords : 1.f;
+        Set(pane + FontX, Rf(pane + FontX) * f * k); Set(pane + FontY, Rf(pane + FontY) * f);
+        Dirty(pane);
+    }
+    const uint32_t n = std::min<uint32_t>(rd32(pane + Children), 400), p = rd32(pane + ChildList);
+    if (n && !Mapped(p)) return;
+    for (uint32_t i = 0; i < n; i++) DialogTexts(rd32(p + 4 * i), k, left);
+}
+/* PWR_LM_TREE=<view>: that view's panes, once, as the game set them (PWR_LM_TREE_NAMES: a file of pane names, one a line, to
+   name them by; the panes keep only their names' hashes) */
+void TreeDump(uint32_t pane, int depth, int& left) {
+    if (!Mapped(pane) || left-- <= 0) return;
+    static std::vector<std::pair<uint32_t, std::string>> names = [] {
+        std::vector<std::pair<uint32_t, std::string>> v;
+        if (const char* f = std::getenv("PWR_LM_TREE_NAMES"))
+            if (FILE* in = std::fopen(f, "r")) {
+                char line[128];
+                while (std::fgets(line, sizeof line, in)) {
+                    std::string n(line); while (!n.empty() && (n.back() == '\n' || n.back() == '\r')) n.pop_back();
+                    if (!n.empty()) v.push_back({Hash(n), n});
+                }
+                std::fclose(in);
+            }
+        return v;
+    }();
+    const uint32_t h = rd32(pane + NameHash), m = rd32(pane);
+    std::string n = "?";
+    for (const auto& [k, s] : names) if (k == h) n = s;
+    std::fprintf(stderr, "tree: %*s%s (%s) %.0fx%.0f scale %.2f %.2f at %.1f %.1f, shown %d alpha %d\n", depth * 2, "", n.c_str(),
+                 m == PictureMethods ? "picture" : m == TextMethods ? "text" : "other", Rf(pane + Width), Rf(pane + Height),
+                 Rf(pane + ScaleX), Rf(pane + ScaleY), Rf(pane + X), Rf(pane + Y), g_mem[pane + Shown], g_mem[pane + Alpha]);
+    const uint32_t count = std::min<uint32_t>(rd32(pane + Children), 400), p = rd32(pane + ChildList);
+    if (count && !Mapped(p)) return;
+    for (uint32_t i = 0; i < count; i++) TreeDump(rd32(p + 4 * i), depth + 1, left);
+}
+
 void ViewHook(CPU* c) {
     static bool inside;
     if (inside || !lm_single()) return;
@@ -984,6 +1030,10 @@ void ViewHook(CPU* c) {
     const std::string_view name = Name(view);
     const float k = Squeeze();
     kept.clear(); scaled.clear();
+    if (static const char* tree = std::getenv("PWR_LM_TREE"); tree && name == tree) {
+        static int calls;   // (its 20th draw: past its opening animation)
+        if (++calls == 20) { int left = 400; TreeDump(root, 0, left); }
+    }
     if (g_mem[view + Screen] == 0) {
         if (name == "Cm_Hud_T") {
             if (!P::show_hud.load(std::memory_order_relaxed) || st.open)
@@ -1014,13 +1064,14 @@ void ViewHook(CPU* c) {
             Set(root + Y, Rf(root + Y) - up);
         }
         if (name == "Cm_Search_T") SearchMask(view);
+        if (name == "Cm_Dialog" && !listed) { int left = 400; DialogTexts(root, k, left); }
         if (name == "Cm_Dialog" && tip) Hide(root);
         /* the hint at the view's bottom left while the Poltergust aims (the game's 3DS turned, the port's right stick) went
            (2026-12-23, the user: "when you use the vacuum the little R stick appears in the bottom left. Remove that icon
            altogether. its not needed") */
         if (name == "Cm_SystemHUD" || name == "Cm_Search_T") Hide(Find(view, "P_Gyro_00"));
         if (name == "Cm_SystemHUD") AchievementBanner(view, k);
-        { int left = 4000; Texts(root, 1.f, 1.f, left); }
+        if (name != "Cm_Dialog") { int left = 4000; Texts(root, 1.f, 1.f, left); }   // (the box of words': DialogTexts)
         Dirty(root);
         inside = true; Run(c); inside = false;
         if (name == "Cm_Message") AmiChecks(true);
