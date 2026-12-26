@@ -517,7 +517,9 @@ float PauseRight() { const float s = PauseScale(); return WideWidth() / 2.f - Pa
 // As the pause menu (2026-12-22, the user: "change this configuration to be like our others"): the top screen's part (the
 // photo and "Save" / "Never mind", or "Saving..." and its spinner) on the left, the file's data (the touch screen's) on the
 // right, at one scale where the width decides, "B Back" and "A Confirm" under them higher and larger (their plates: Parts).
-// Narrower views (16:10, 4:3) keep the stack. (PWR_LM_SAVE_STACKED=1: stacked, as before)
+// From a 1.55:1 view as the pause menu (a narrower window keeps a 5:3 view, so stacked only with the 4:3 option) (2026-12-25,
+// the user's window at a 1.70:1 view: "this save is vertical and not like the horizontal it should be"; it was stacked below
+// 1.76). (PWR_LM_SAVE_STACKED=1: stacked, as before)
 constexpr float SaveW = 286.f, SaveTop = 104.f, SaveBottom = -87.f;   // the top screen's part as it shows (its pixels, y
                                 // up): the photo's top to the menu's box (334 by 126, its frame 24 clear a side; "Saving..."'s
                                 // spinner, in the menu's place, goes 9 lower)
@@ -525,7 +527,7 @@ constexpr float FileW = 284.f, FileTop = 118.f, FileBottom = -80.f;   // the fil
                                                                       // its box's foot
 float SaveScale() {   // the top part's scale side by side, 0: stacked
     static const bool stacked = [] { const char* e = std::getenv("PWR_LM_SAVE_STACKED"); return e && *e == '1'; }();
-    if (stacked || lm_view_aspect() < 1.76f) return 0.f;
+    if (stacked || lm_view_aspect() < 1.55f) return 0.f;
     return std::min({(WideWidth() - 3.f * MoveMargin) / (SaveW + FileW), (PauseRoomTop - MoveBottom()) / (SaveTop - SaveBottom), .85f});
 }
 float FileScale(float s) {   // the file's data: the width the top part leaves, as tall as the room allows
