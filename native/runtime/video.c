@@ -2447,6 +2447,37 @@ int video_frame(void) {
         }
     }
     if (!g_input_none) steam_controller_front(SDL_GetKeyboardFocus() != NULL);
+    static int test_click_now;   /* (the next mouse event is a test click's: the touch point it found logged) */
+    {   /* PWR_TEST_CLICK=<s>:<x>:<y>,...: a test click of the left mouse button at that run time (as the test pad's), at a
+           point of the window (its pixels), through SDL's own queue: as a player's mouse or a Steam Deck's touch screen
+           (a background window's posted clicks never reach it; PWR_TEST_TOUCH presses the touch screen itself) */
+        static int on = -1; static const char *script; static double t0; static int done;
+        extern double lm_test_clock(double t0);
+        if (on < 0) { script = getenv("PWR_TEST_CLICK"); on = script != NULL; t0 = now_s(); }
+        if (on) {
+            const double t = lm_test_clock(t0);
+            int i = 0;
+            for (const char *p = script; p && *p && i < 30; i++) {
+                char *end; const double at = strtod(p, &end);
+                if (end == p || *end != ':') break;
+                const int cx = (int)strtol(end + 1, &end, 10), cy = *end == ':' ? (int)strtol(end + 1, &end, 10) : 0;
+                for (int up = 0; up < 2; up++)
+                    if (!(done & (1 << (2 * i + up))) && t >= at + .15 * up) {
+                        SDL_Event m; SDL_zero(m);
+                        m.type = up ? SDL_MOUSEBUTTONUP : SDL_MOUSEBUTTONDOWN;
+                        m.button.windowID = SDL_GetWindowID(win); m.button.button = SDL_BUTTON_LEFT;
+                        m.button.state = up ? SDL_RELEASED : SDL_PRESSED; m.button.clicks = 1; m.button.x = cx; m.button.y = cy;
+                        SDL_PushEvent(&m);
+                        test_click_now = 1;
+                        done |= 1 << (2 * i + up);
+                        fprintf(stderr, "[input] test click %s at %d, %d\n", up ? "up" : "down", cx, cy);
+                    }
+                p = end;
+                while (*p && *p != ',') p++;
+                if (*p == ',') p++;
+            }
+        }
+    }
     while (stage_set(STAGE_MAIN, "reading the window's messages (SDL_PollEvent)"), SDL_PollEvent(&e)) {
         stage_set(STAGE_MAIN, "handling a window or controller event");
         if (e.type == SDL_QUIT) return 0;
@@ -2580,7 +2611,9 @@ int video_frame(void) {
                 int fx, fy;
                 const float top4[4] = {rt.x, rt.y, rt.on ? rt.w : 0.f, rt.h};
                 if (lm_amiibo_list_click((float)mx, (float)my, top4, NULL, e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)) { input_touch(0, -1, -1); break; }
-                if (lm_panel_touch((float)mx, (float)my, (float)eye_ww, (float)eye_wh, &fx, &fy)) input_touch(down, fx, fy);
+                const int on_panel = lm_panel_touch((float)mx, (float)my, (float)eye_ww, (float)eye_wh, &fx, &fy);
+                if (test_click_now) { test_click_now = 0; if (on_panel) fprintf(stderr, "[input] test click: the touch screen at %d, %d\n", fx, fy); else fprintf(stderr, "[input] test click: on no panel\n"); }
+                if (on_panel) input_touch(down, fx, fy);
                 else input_touch(0, -1, -1);
                 break;
             }
