@@ -5,6 +5,7 @@
 #include <cstring>
 #include "lm.h"
 #include "cpu.h"
+#include "release.h"
 
 extern "C" void lm_camera_install(void);   // camera.cpp
 extern "C" void lm_ui_install(void);       // ui.cpp
@@ -54,7 +55,28 @@ extern "C" void lm_hooklog_install(void) {
         });
     }
 }
+// The game's frame rate (its SetFrameRateMode: 0 a frame each VBlank, 1 each two with its time step following the VBlanks,
+// 2 and 3 each two or three VBlanks with a fixed step). Co-op asks for 3, 20 FPS (made for the 3DS's processor); it runs
+// at 2, 30 FPS, as alone, when both copies do (uds_coop30): the camera moved in steps of a twentieth of a second, which
+// frame interpolation smoothed less (2026-12-26, the user: "the online co-op had a lot of jitter")
+extern "C" int uds_coop30(void);   // uds.c
+namespace {
+const GameAddr FrameRateMode{0x2da0d4};
+const GameAddr CoopFlag{0x4a7d98};   // (1 in co-op: the game's own test for mode 3)
+void FrameRateHook(CPU* c) {
+    if (c->r[1] != 3 || rd8(CoopFlag) != 1) return;
+    const int to30 = uds_coop30();
+    static int last = -1;
+    if (to30 != last) {
+        last = to30;
+        std::fprintf(stderr, "[state] co-op's frame rate: %s\n", to30 ? "30 FPS (the game's 20 raised; both copies run it)"
+                                                                       : "the game's 20 FPS (the other copy keeps it, or no partner)");
+    }
+    if (to30) c->r[1] = 2;
+}
+}  // namespace
 extern "C" void lm_game_install(void) {
+    if (rd32(FrameRateMode) == 0xE92D4010u) rt_add_call_hook(FrameRateMode, FrameRateHook);   // push {r4, lr}
     lm_hooklog_install();
     lm_camera_install();
     lm_ui_install();

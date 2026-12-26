@@ -46,6 +46,7 @@ typedef struct {
     int zwrite;                       /* it writes depth (a mesh of the world, not an effect) */
     int vswap;                        /* paired with N-1's draw of the same mesh whose vertices were elsewhere: blended too */
     int scroll;                       /* the interface's, moved with a list's scroll: blended whole (mark_scroll) */
+    signed char rblock[96];           /* its rows' blocks that are a place (find_blocks): the block's first row, -1 none */
 } FiDraw;
 typedef struct { uint32_t va, n, off; } FiJump;   /* a command buffer a list jumped to (0x23C/0x23D): its bytes in the arena */
 typedef struct { double m[3][4]; } Aff;
@@ -605,6 +606,28 @@ static void mark_scroll(FiFrame *n, const FiFrame *p) {
    200 units or more, and well beyond the frame before's. Then the world is drawn as in N in the pictures between,
    as at 30 FPS. (PWR_FI_CUT_OLD=1: not, as before; PWR_FI_CUTLOG=1: each frame's change) */
 #define ROW_VIEW 70   /* this game's camera: c70-c72, the view's rows, the same in all the world's draws of a frame */
+/* rows r..r+2: their x, y and z across each other and of one length (a turn's rows, a move's: 1 0 0 x ..., or a turn
+   scaled alike in all three): that length squared; 0 none */
+static float rigid_rows(const V4 *c) {
+    const float l = c[0].x * c[0].x + c[0].y * c[0].y + c[0].z * c[0].z;
+    if (!(l > 1e-8f) || !isfinite(l)) return 0.f;
+    for (int a = 0; a < 3; a++) for (int b = a; b < 3; b++) {
+        const float dot = c[a].x * c[b].x + c[a].y * c[b].y + c[a].z * c[b].z;
+        if (!(fabsf(dot - (a == b ? l : 0.f)) < 2e-3f * l)) return 0.f;
+    }
+    return l;
+}
+/* A world draw's blocks of three rows that are a place: turned (and scaled alike) and moved, as c70-c72 (the camera's turn
+   and place), c20-c22 (1 0 0 -x ...: the camera's place taken off) or a mesh's place seen from the camera, in this game's
+   world shaders: each row's first block, -1 none (rigid_block, for the jumps in fi_draw_pre) */
+static void find_blocks(FiDraw *d) {
+    memset(d->rblock, -1, sizeof d->rblock);
+    if (!d->depth) return;
+    for (int s = 0; s + 3 <= 96;) {
+        if (rigid_rows(&d->cf[s]) > 0.f) { for (int q = 0; q < 3; q++) d->rblock[s + q] = (signed char)s; s += 3; }
+        else s++;
+    }
+}
 static void find_cut(FiFrame *n, const FiFrame *p) {
     n->view_ok = n->vchange_ok = n->cut = 0;
     int best = -1, best_n = 0;
@@ -638,6 +661,7 @@ static void match_frames(FiFrame *n, const FiFrame *p) {
     static FiCand *cand; static size_t capc;
     for (int i = 0; i < n->ndraw; i++) { n->match[i] = -1; n->draws[i].vswap = 0; n->draws[i].scroll = 0; }
     draw_kinds(n); cam_ok = 0;
+    for (int i = 0; i < n->ndraw; i++) find_blocks(&n->draws[i]);
     find_cut(n, p);
     if (!p) return;
     find_camera(n, p);
@@ -1045,7 +1069,27 @@ static int place_row(const float *z) {
 }
 /* PWR_FI_WHY=<s>[,<pictures>] (a test): from that time on the test clock, every draw of that many pictures (2) with its
    key, its depth, stencil and write bits, its match and what was done with it */
+static unsigned picstat_rows[96];   /* (PWR_FI_PICSTAT: the picture's world draws' vectors judged jumps, by register) */
 static void fi_why(const FiFrame *n, const FiFrame *p, int i, const char *what) {
+    {   /* PWR_FI_PICSTAT=1 (a test): each picture's world draws (depth-tested) by what was done with them: blended (moved
+           to the moment), the camera alone, as in N (held where the game's frame N has them), the same in both, part
+           blended; and their vectors judged jumps, by register (work/coop/picstat.py reads them) */
+        static int on = -1; static unsigned at = ~0u, c[5]; static double t;
+        if (on < 0) on = getenv("PWR_FI_PICSTAT") != NULL;
+        extern uint32_t pica_regs[];
+        if (on && (pica_regs[0x107] & 1)) {
+            if (at != g_fi_pictures) {
+                if (at != ~0u) {
+                    fprintf(stderr, "fi pic %u at %.2f: %u blended, %u the camera alone, %u as in N, %u the same, %u part blended; jumps:", at, t, c[0], c[1], c[2], c[3], c[4]);
+                    for (int r = 0; r < 96; r++) if (picstat_rows[r]) fprintf(stderr, " c%d=%u", r, picstat_rows[r]);
+                    fputc('\n', stderr);
+                }
+                memset(picstat_rows, 0, sizeof picstat_rows);
+                at = g_fi_pictures; t = fi_t; c[0] = c[1] = c[2] = c[3] = c[4] = 0;
+            }
+            c[!strcmp(what, "blended") ? 0 : !strcmp(what, "part blended, part as in N") ? 4 : strstr(what, "the camera alone") ? 1 : !strcmp(what, "the same") ? 3 : 2]++;
+        }
+    }
     static double from = -2, t0; static int left = 2; static unsigned pic, shown;
     if (from == -2) { const char *e = getenv("PWR_FI_WHY"), *c = e ? strchr(e, ',') : NULL; from = e ? atof(e) : -1; if (c) left = atoi(c + 1); t0 = now_s(); }
     if (from < 0 || left <= 0) return;
@@ -1378,6 +1422,16 @@ void fi_draw_pre(int indexed) {
     const float k = (float)(1.0 - fi_t);
     int blended = 0, jumped = 0;
     memcpy(saved_cf, pica_vs_cf, sizeof saved_cf);
+    /* A place's vectors (a block of three rows that turn and move: find_blocks, the same block in N and N-1) are judged by
+       how far the place is (its move's length: the camera's from the world's middle, a mesh's from the camera), not each
+       number by its own size: a place's x, y or z near 0 (the camera over the Foyer's middle, going up the stairs to the
+       balcony; a mesh in the middle of the view) took any move for a jump, kept as in N while the rest moved on. Most of
+       the world's draws stood still for a game frame and went on with a jump, for a second at a time (2026-12-26, the
+       user's clip, co-op at 20 FPS: "the online co-op had a lot of jitter"); a mesh in the middle of the view did whenever
+       the camera turned past it. Only while the block turns by under 0.2 of its scale a frame (about 11 degrees); a cut
+       stays the frame's (find_cut). (PWR_FI_PLACE_BY_NUMBER=1: as before) */
+    static int by_number = -1; if (by_number < 0) by_number = getenv("PWR_FI_PLACE_BY_NUMBER") != NULL;
+    const FiDraw *dn = &n->draws[i], *dpm = &p->draws[n->match[i]];
     /* In the world a run is judged apart from the vectors beside it that neither draw sets (left by the draws before
        them, in each frame by another): the door's wing sets its place (c20-c22) and the 27 vectors after it are what the
        draw before it left, and as the door went from see-through to solid (the camera starting toward it), the wing was
@@ -1415,6 +1469,16 @@ void fi_draw_pre(int indexed) {
             float d = 0.f, m = 0.f, e = 0.f, pd = 0.f;   /* e: how far its change is from the change the frame before (pd) */
             for (int c = 0; c < 4; c++) { d = fmaxf(d, fabsf(x[c] - y[c])); m = fmaxf(m, fmaxf(fabsf(x[c]), fabsf(y[c]))); }
             if (d == 0.f) break;
+            if (!by_number && dn->rblock[r1] >= 0 && dn->rblock[r1] == dpm->rblock[r1]) {   /* (a place's vector: how far it is) */
+                const int s = dn->rblock[r1];
+                const float ln = rigid_rows(&b[s]), lp = rigid_rows(&a[s]);
+                float turn = 0.f;
+                for (int q = 0; q < 3; q++) turn = fmaxf(turn, fmaxf(fabsf(b[s + q].x - a[s + q].x), fmaxf(fabsf(b[s + q].y - a[s + q].y), fabsf(b[s + q].z - a[s + q].z))));
+                if (ln > 0.f && lp > 0.f && turn < 0.2f * sqrtf(fmaxf(ln, lp))) {
+                    const float tn = b[s].w * b[s].w + b[s + 1].w * b[s + 1].w + b[s + 2].w * b[s + 2].w, tp = a[s].w * a[s].w + a[s + 1].w * a[s + 1].w + a[s + 2].w * a[s + 2].w;
+                    m = fmaxf(m, sqrtf(fmaxf(tn, tp)));
+                }
+            }
             if (!isfinite(d)) broken = 1;
             if (dp) for (int c = 0; c < 4; c++) { e = fmaxf(e, fabsf((y[c] - x[c]) - (&dp[r1].x)[c])); pd = fmaxf(pd, fabsf((&dp[r1].x)[c])); }
             /* (steady: within 40% of its size of the change before, or within half the larger change: a frame the game took
@@ -1423,6 +1487,7 @@ void fi_draw_pre(int indexed) {
             const int camera = (n->draws[i].cam_row && r1 >= ROW_CAM && r1 < ROW_CAM + 3) || (n->back_ok && n->draws[i].cam_second && r1 >= ROW_SECOND && r1 < ROW_SECOND + 3);
             if (!isfinite(d) || (d > 0.4f * (m + 1.f) && !steady && !camera)) {
                 jumps++;
+                if (pica_regs[0x107] & 1) picstat_rows[r1]++;
                 static int hist = -1; static unsigned counts[96], seen; if (hist < 0) hist = getenv("PWR_FI_JUMPS") != NULL;
                 if (hist) { counts[r1]++; if (++seen % 2000 == 0) { fprintf(stderr, "fi jumps by register:"); for (int q = 0; q < 96; q++) if (counts[q]) fprintf(stderr, " c%d=%u", q, counts[q]); fprintf(stderr, "\n"); } }
             }

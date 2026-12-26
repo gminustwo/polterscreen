@@ -105,7 +105,14 @@ static struct {
     Beacon beacons[8]; int nbeacons;
     NetStat ns[MAX_NODES]; double ns_since;
     double last_scan;                       /* the game's last search: the network thread repeats it a while */
+    uint8_t peer_caps[MAX_NODES];           /* host: what each player's copy can do (CAP_*, from its join) */
+    uint8_t host_caps;                      /* player: what the host's copy can do (from its answer) */
 } u;
+
+/* What a copy can do beyond the game, sent at the end of the join and of its answer (copies before 0.0.1y send
+   neither, and take a longer message as they always did). CAP_30FPS: co-op at 30 FPS (uds_coop30) */
+enum { CAP_30FPS = 1 };
+static uint8_t own_caps(void) { static int c = -1; if (c < 0) c = getenv("PWR_LM_COOP20") ? 0 : CAP_30FPS; return (uint8_t)c; }
 
 static double now_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -377,11 +384,14 @@ static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t 
             if (!id) { send_to(from, M_REJECT, NULL, 0); break; }
             memcpy(u.nodes[id - 1], b + 7, NODE_SIZE); put16(u.nodes[id - 1] + 0x20, (uint16_t)id);
             u.peers[id - 1] = *from; u.peer_seen[id - 1] = now_s();
+            u.peer_caps[id - 1] = n > 7 + NODE_SIZE ? b[7 + NODE_SIZE] : 0;
             if (!(le16(u.status + 0x2E) & (1 << (id - 1)))) st_node_added(id);
-            uint8_t body[2 + NETINFO_SIZE + sizeof u.nodes]; put16(body, (uint16_t)id); net_and_nodes(body + 2);
+            uint8_t body[3 + NETINFO_SIZE + sizeof u.nodes]; put16(body, (uint16_t)id); net_and_nodes(body + 2);
+            body[2 + NETINFO_SIZE + sizeof u.nodes] = own_caps();
             send_to(from, M_JOINED, body, sizeof body);
             host_tell_nodes(id);
-            fprintf(stderr, "uds: a player joined as node %d (%d of %d)\n", id, u.status[0x2C], max);
+            fprintf(stderr, "uds: a player joined as node %d (%d of %d)%s\n", id, u.status[0x2C], max,
+                    u.peer_caps[id - 1] & CAP_30FPS ? "" : "; its copy is older than 0.0.1y, or keeps co-op at 20 FPS: co-op runs at the game's 20 FPS");
             signal_h(u.status_event);
             dlp_joined(id);
         }
@@ -393,8 +403,10 @@ static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t 
             memset(u.status, 0, STATUS_SIZE); st_set(US_CLIENT, REASON_ESTABLISHED); put16(u.status + 8, id);
             st_from_nodes();
             u.host = *from; u.host_seen = now_s(); u.join_result = 1;
+            u.host_caps = n > 2 + NETINFO_SIZE + sizeof u.nodes ? b[2 + NETINFO_SIZE + sizeof u.nodes] : 0;
             put16(u.self + 0x20, id);
-            fprintf(stderr, "uds: joined the network as node %u (%d players)\n", id, u.status[0x2C]);
+            fprintf(stderr, "uds: joined the network as node %u (%d players)%s\n", id, u.status[0x2C],
+                    u.host_caps & CAP_30FPS ? "" : "; the host's copy is older than 0.0.1y, or keeps co-op at 20 FPS: co-op runs at the game's 20 FPS");
             signal_h(u.status_event);
         }
         break;
@@ -525,6 +537,23 @@ static void *net_thread(void *arg) {
         pthread_mutex_unlock(&U);
     }
     return NULL;
+}
+
+/* Co-op at 30 FPS: the game drops to 20 in co-op (its frame rate mode 3, made for the 3DS's processor), and its camera
+   moved in steps of a twentieth of a second, which frame interpolation smoothed less than at 30 (2026-12-26, the user:
+   "the online co-op had a lot of jitter"). 1 when this copy is in a network whose other copies all run co-op at 30 too:
+   both sides must (lm/game.cpp keeps 20 otherwise). PWR_LM_COOP20=1: this copy keeps the game's 20, and so its partner */
+int uds_coop30(void) {
+    if (!(own_caps() & CAP_30FPS)) return 0;
+    pthread_mutex_lock(&U);
+    const int st = st_get(); int ok = 0;
+    if (st == US_HOST) {
+        int any = 0; ok = 1;
+        for (int i = 1; i < MAX_NODES; i++) if (u.peer_seen[i] > 0) { any = 1; if (!(u.peer_caps[i] & CAP_30FPS)) ok = 0; }
+        ok = ok && any;
+    } else if (st == US_CLIENT) ok = (u.host_caps & CAP_30FPS) != 0;
+    pthread_mutex_unlock(&U);
+    return ok;
 }
 
 /* ---- online rooms (uds_online.c) ---- */
@@ -813,6 +842,10 @@ static int net_leave(void) {
    and its 5 requests in 5 s never reached the PC, whose log had nothing; the same join a minute later went at once.
    A timeout now says whether the host's announcements still came meanwhile: heard, the requests were lost on their way
    to it) */
+static void send_join(uint8_t type) {   /* (under U) */
+    uint8_t body[8 + NODE_SIZE]; memcpy(body, u.mac, 6); body[6] = type; memcpy(body + 7, u.self, NODE_SIZE); body[7 + NODE_SIZE] = own_caps();
+    send_to(&u.host, M_JOIN, body, sizeof body);
+}
 static int net_join(const uint8_t *ni, uint8_t type) {
     pthread_mutex_lock(&U);
     int k = 0;
@@ -821,8 +854,7 @@ static int net_join(const uint8_t *ni, uint8_t type) {
     if (known) {
         u.host = u.beacons[k].addr; u.join_result = 0;
         memset(u.status, 0, STATUS_SIZE); st_set(US_CONNECTING, REASON_NONE);
-        uint8_t body[7 + NODE_SIZE]; memcpy(body, u.mac, 6); body[6] = type; memcpy(body + 7, u.self, NODE_SIZE);
-        send_to(&u.host, M_JOIN, body, sizeof body);
+        send_join(type);
     }
     const int online = known && uo_is_addr(&u.host);
     pthread_mutex_unlock(&U);
@@ -832,7 +864,7 @@ static int net_join(const uint8_t *ni, uint8_t type) {
         wait_ms(100);
         pthread_mutex_lock(&U); result = u.join_result;
         if (!result && w % (online ? 10 : 5) == (online ? 9 : 4)) {
-            sent++; uint8_t body[7 + NODE_SIZE]; memcpy(body, u.mac, 6); body[6] = type; memcpy(body + 7, u.self, NODE_SIZE); send_to(&u.host, M_JOIN, body, sizeof body); }
+            sent++; send_join(type); }
         pthread_mutex_unlock(&U);
     }
     if (result != 1) {
