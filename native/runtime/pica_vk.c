@@ -1543,7 +1543,9 @@ static void *pipe_worker(void *arg) {
    first time it appears in a session. The pipelines are written most recently used first, at most SEED_KEEP of them;
    the ones this run did not use keep their order from the file, so an effect no longer seen (or a key an older build
    made) falls off the end in time. The file names the vertex shader generator that wrote it (seed_stamp); another
-   generator's is dropped and written again. pica_vk_preload(0) (--preload-shaders=off, the launcher's "Preload shaders") or
+   generator's shaders are generated again from their recipes (2026-12-26, MSRSHD02: the program memory once, each
+   shader's registers; before, the file was dropped, and an update built every effect again in play), so a list also
+   moves between computers (the PC's whole game to a Steam Deck). pica_vk_preload(0) (--preload-shaders=off, the launcher's "Preload shaders") or
    PWR_NO_PRELOAD=1 leaves this out, and the file is left as it is. */
 static int preload_on = 1; static atomic_int seed_dirty;
 void pica_vk_preload(int on) {
@@ -1555,14 +1557,32 @@ void pica_vk_preload(int on) {
 void pica_vk_seed_dirty(void) { atomic_store(&seed_dirty, 1); }
 int pica_vsgen_lookup(VkShaderModule mod, uint64_t *key);
 int pica_vsgen_count(void);
-int pica_vsgen_get(int i, uint64_t *key, const uint32_t **spv, size_t *size);
-VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *spv, size_t size);
+int pica_vsgen_get(int i, uint64_t *key, const uint32_t **spv, size_t *size, int *prog, uint32_t *rec);
+VkShaderModule pica_vsgen_preload(VkDevice dev, uint64_t key, const uint32_t *spv, size_t size, int prog, const uint32_t *rec);
+VkShaderModule pica_vsgen_rebuild(VkDevice dev, uint64_t key, int prog, const uint32_t *rec);
+int pica_vsgen_prog_add(const uint32_t *words);
+int pica_vsgen_prog_count(void);
+const uint32_t *pica_vsgen_prog_words(int i);
 const char *pica_vsgen_build(void);
-#define SEED_MAGIC "MSRSHD01"
+/* MSRSHD02: the stamp, sizeof(PKey), the counts (program memories, vertex shaders, pipelines); the program memories
+   (4224 words each); each vertex shader's key, its program memory's index (-1: none), its recipe's registers and its
+   SPIR-V; the pipelines. MSRSHD01 (to 0.0.1t) had no program memories or recipes. */
+#define SEED_MAGIC "MSRSHD02"
+#define SEED_HEAD 88
+#define SEED_PROG_BYTES ((4096 + 128) * 4)
+#define SEED_VS_HEAD (8 + 4 + 4 * PICA_VSGEN_REC + 4)
 /* the vertex shader generator's source: its saved SPIR-V must come from the same generator. Pipeline keys from another
    build of this file are harmless (make_pipeline builds a key with today's code; an outdated one is just never used),
    so a rebuild no longer drops the file (it did until 2026-11-02, and every effect then compiled again in play). */
-static void seed_stamp(char out[64]) { memset(out, 0, 64); snprintf(out, 64, "%s%s", pica_vsgen_build(), g_vk_rp ? " vk11" : static_ds ? " ds" : ""); }   /* (the 1.1 mode: its own SPIR-V and keys; static_ds: its own keys) */
+static const char *seed_mode(void) { return g_vk_rp ? " vk11" : static_ds ? " ds" : ""; }   /* (the 1.1 mode: its own SPIR-V and keys; static_ds: its own keys) */
+static void seed_stamp(char out[64]) { memset(out, 0, 64); snprintf(out, 64, "%s%s", pica_vsgen_build(), seed_mode()); }
+/* a stamp's mode: another mode's pipeline keys mean other things, its file is not used */
+static const char *stamp_mode(const char *st) {
+    const size_t n = strnlen(st, 64);
+    if (n >= 5 && !memcmp(st + n - 5, " vk11", 5)) return " vk11";
+    if (n >= 3 && !memcmp(st + n - 3, " ds", 3)) return " ds";
+    return "";
+}
 
 typedef struct { uint32_t kind; uint64_t vkey; PKey k; uint64_t used; uint32_t idx; } SeedPipe;   /* (used, idx: for the order; not written) */
 static int seed_cmp(const void *a, const void *b) {
@@ -1620,16 +1640,19 @@ static size_t seed_save(SeedPipe *sp, uint32_t np) {
     nw = keys_once(want, nw);
     FILE *f = fopen("pwr_shaders.bin.tmp", "wb");
     if (!f) { free(want); return 0; }
-    uint32_t pk = sizeof(PKey), nvs = 0; char stamp[64]; seed_stamp(stamp);
-    size_t total = 84 + (size_t)np * (12 + sizeof(PKey));
+    uint32_t pk = sizeof(PKey), nvs = 0, nprog = (uint32_t)pica_vsgen_prog_count(); char stamp[64]; seed_stamp(stamp);
+    size_t total = SEED_HEAD + (size_t)nprog * SEED_PROG_BYTES + (size_t)np * (12 + sizeof(PKey));
     int nc = pica_vsgen_count();
-    for (int i = 0; i < nc; i++) { uint64_t k; const uint32_t *s; size_t n; if (pica_vsgen_get(i, &k, &s, &n) && key_in(want, nw, k)) { nvs++; total += 12 + n; } }
-    fwrite(SEED_MAGIC, 1, 8, f); fwrite(stamp, 1, 64, f); fwrite(&pk, 4, 1, f); fwrite(&nvs, 4, 1, f); fwrite(&np, 4, 1, f);
+    for (int i = 0; i < nc; i++) { uint64_t k; const uint32_t *s; size_t n; int pi; uint32_t rec[PICA_VSGEN_REC]; if (pica_vsgen_get(i, &k, &s, &n, &pi, rec) && key_in(want, nw, k)) { nvs++; total += SEED_VS_HEAD + n; } }
+    fwrite(SEED_MAGIC, 1, 8, f); fwrite(stamp, 1, 64, f); fwrite(&pk, 4, 1, f); fwrite(&nprog, 4, 1, f); fwrite(&nvs, 4, 1, f); fwrite(&np, 4, 1, f);
+    for (uint32_t i = 0; i < nprog; i++) paced_write(pica_vsgen_prog_words((int)i), SEED_PROG_BYTES, f);
     uint32_t written = 0;
     for (int i = 0; i < nc && written < nvs; i++) {
-        uint64_t k; const uint32_t *s; size_t n;
-        if (!pica_vsgen_get(i, &k, &s, &n) || !key_in(want, nw, k)) continue;
-        uint32_t n32 = (uint32_t)n; fwrite(&k, 8, 1, f); fwrite(&n32, 4, 1, f); paced_write(s, n, f); written++;
+        uint64_t k; const uint32_t *s; size_t n; int pi; uint32_t rec[PICA_VSGEN_REC];
+        if (!pica_vsgen_get(i, &k, &s, &n, &pi, rec) || !key_in(want, nw, k)) continue;
+        const int32_t p32 = pi >= 0 && (uint32_t)pi < nprog ? pi : -1;   /* (a program memory newer than the count: SPIR-V only) */
+        uint32_t n32 = (uint32_t)n;
+        fwrite(&k, 8, 1, f); fwrite(&p32, 4, 1, f); fwrite(rec, 4, PICA_VSGEN_REC, f); fwrite(&n32, 4, 1, f); paced_write(s, n, f); written++;
     }
     free(want);
     for (uint32_t i = 0; i < np; i++) { fwrite(&sp[i].kind, 4, 1, f); fwrite(&sp[i].vkey, 8, 1, f); fwrite(&sp[i].k, sizeof sp[i].k, 1, f); }
@@ -1752,45 +1775,102 @@ static void *preload_worker(void *arg) {
     return NULL;
 }
 
+/* another generator's vertex shaders, generated again from their recipes by the seed's threads */
+typedef struct { uint64_t key; int prog; uint32_t rec[PICA_VSGEN_REC]; } SeedVs;
+static SeedVs *rb_list; static int rb_n; static atomic_int rb_next, rb_ok;
+static void *rebuild_worker(void *arg) {
+    (void)arg;
+    for (int i; (i = atomic_fetch_add(&rb_next, 1)) < rb_n;) {
+        if (pica_vsgen_rebuild(dev, rb_list[i].key, rb_list[i].prog, rb_list[i].rec)) atomic_fetch_add(&rb_ok, 1);
+        atomic_fetch_add(&preload_done, 1);
+    }
+    return NULL;
+}
+static int seed_threads(int n) {   /* (all but one of the processor's threads: nothing else runs until they are done; 4 before 2026-12-17) */
+    int cpus = k_cpu_threads() - 1; if (cpus < 4) cpus = 4; if (cpus > 12) cpus = 12;
+    return n > 64 ? cpus : n > 0 ? (n < cpus ? n : cpus) : 0;
+}
+static void run_threads(void *(*fn)(void *), int nt) {
+    pthread_t th[12];
+    for (int i = 0; i < nt; i++) if (pthread_create(&th[i], NULL, fn, NULL)) { nt = i; break; }
+    if (!nt) fn(NULL);
+    for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
+}
+
 static void seed_load(void) {
     FILE *f = fopen("pwr_shaders.bin", "rb");
     if (!f) return;
     double t0 = now_ms();
-    char magic[8], stamp[64], want[64]; uint32_t pk = 0, nvs = 0, np = 0; seed_stamp(want);
-    if (fread(magic, 1, 8, f) != 8 || memcmp(magic, SEED_MAGIC, 8) || fread(stamp, 1, 64, f) != 64 || memcmp(stamp, want, 64)) {
-        fprintf(stderr, "pica_vk: pwr_shaders.bin is from another build: shaders are built when needed and saved again\n");
+    char magic[8], stamp[64], want[64]; uint32_t pk = 0, nprog = 0, nvs = 0, np = 0; seed_stamp(want);
+    if (fread(magic, 1, 8, f) != 8 || fread(stamp, 1, 64, f) != 64) { fclose(f); return; }
+    stamp[63] = 0;
+    if (memcmp(magic, SEED_MAGIC, 8) || strcmp(stamp_mode(stamp), seed_mode())) {
+        fprintf(stderr, "pica_vk: pwr_shaders.bin is from %s: shaders are built when needed and saved again\n",
+                memcmp(magic, SEED_MAGIC, 8) ? "an older build (its shaders without their recipes)" : "another mode of the renderer");
         fclose(f); return;
     }
-    if (fread(&pk, 4, 1, f) != 1 || (pk != sizeof(PKey) && pk != sizeof(PKey30)) ||
-        fread(&nvs, 4, 1, f) != 1 || fread(&np, 4, 1, f) != 1 || nvs > 65536 || np > MAX_PIPES) { fclose(f); return; }
+    const int same = !memcmp(stamp, want, 64);   /* the same generator: its SPIR-V is used */
+    if (fread(&pk, 4, 1, f) != 1 || pk != sizeof(PKey) || fread(&nprog, 4, 1, f) != 1 || fread(&nvs, 4, 1, f) != 1 || fread(&np, 4, 1, f) != 1 ||
+        nprog > 1024 || nvs > 65536 || np > MAX_PIPES) { fclose(f); return; }
+    int *pmap = malloc((nprog ? nprog : 1) * sizeof *pmap); uint32_t *words = malloc(SEED_PROG_BYTES);
+    if (!pmap || !words) { free(pmap); free(words); fclose(f); return; }
+    for (uint32_t i = 0; i < nprog; i++) {
+        if (fread(words, 1, SEED_PROG_BYTES, f) != SEED_PROG_BYTES) { free(pmap); free(words); fclose(f); return; }
+        pmap[i] = pica_vsgen_prog_add(words);
+    }
+    free(words);
     /* the vertex shaders the pipelines use, from the pipelines at the file's end: the others are passed over (key_in) */
-    uint64_t *uses = malloc((np ? np : 1) * sizeof *uses); uint32_t nw = 0, left_out = 0;
-    const long at_vs = ftell(f), rec = (long)(12 + pk);
-    if (!uses || at_vs < 0 || fseek(f, 0, SEEK_END)) { free(uses); fclose(f); return; }
+    uint64_t *uses = malloc((np ? np : 1) * sizeof *uses); uint32_t nw = 0, left_out = 0, lost = 0;
+    const long at_vs = ftell(f), rec_n = (long)(12 + pk);
+    if (!uses || at_vs < 0 || fseek(f, 0, SEEK_END)) { free(uses); free(pmap); fclose(f); return; }
     const long file_size = ftell(f);
     for (uint32_t i = 0; i < np; i++) {
         uint32_t kind; uint64_t vkey;
-        if (fseek(f, file_size - (long)(np - i) * rec, SEEK_SET) || fread(&kind, 4, 1, f) != 1 || fread(&vkey, 8, 1, f) != 1) { free(uses); fclose(f); return; }
+        if (fseek(f, file_size - (long)(np - i) * rec_n, SEEK_SET) || fread(&kind, 4, 1, f) != 1 || fread(&vkey, 8, 1, f) != 1) { free(uses); free(pmap); fclose(f); return; }
         if (kind == 2) uses[nw++] = vkey;
     }
     nw = keys_once(uses, nw);
     atomic_fetch_add(&sv_bytes, (unsigned long long)(file_size > 0 ? file_size : 0));
-    if (fseek(f, at_vs, SEEK_SET)) { free(uses); fclose(f); return; }
+    if (fseek(f, at_vs, SEEK_SET)) { free(uses); free(pmap); fclose(f); return; }
     uint32_t vs_ok = 0;
+    rb_list = malloc((nvs ? nvs : 1) * sizeof *rb_list); rb_n = 0;
+    if (!rb_list) { free(uses); free(pmap); fclose(f); return; }
     for (uint32_t i = 0; i < nvs; i++) {
-        uint64_t k; uint32_t n;
-        if (fread(&k, 8, 1, f) != 1 || fread(&n, 4, 1, f) != 1 || n > (1u << 24)) { free(uses); fclose(f); return; }
-        if (!key_in(uses, nw, k)) { left_out++; if (fseek(f, (long)n, SEEK_CUR)) { free(uses); fclose(f); return; } continue; }
-        uint32_t *s = malloc(n ? n : 4);
-        if (!s || fread(s, 1, n, f) != n) { free(s); free(uses); fclose(f); return; }
-        vs_ok += pica_vsgen_preload(dev, k, s, n) != VK_NULL_HANDLE;
-        free(s);
+        uint64_t k; int32_t pi; uint32_t rec[PICA_VSGEN_REC], n;
+        if (fread(&k, 8, 1, f) != 1 || fread(&pi, 4, 1, f) != 1 || fread(rec, 4, PICA_VSGEN_REC, f) != PICA_VSGEN_REC || fread(&n, 4, 1, f) != 1 || n > (1u << 24)) {
+            free(uses); free(pmap); free(rb_list); rb_list = NULL; fclose(f); return;
+        }
+        const int rp = pi >= 0 && (uint32_t)pi < nprog ? pmap[pi] : -1;
+        if (!key_in(uses, nw, k) || !same) {
+            if (fseek(f, (long)n, SEEK_CUR)) { free(uses); free(pmap); free(rb_list); rb_list = NULL; fclose(f); return; }
+            if (!key_in(uses, nw, k)) left_out++;
+            else if (rp >= 0) { SeedVs *v = &rb_list[rb_n++]; v->key = k; v->prog = rp; memcpy(v->rec, rec, sizeof v->rec); }
+            else lost++;
+            continue;
+        }
+        uint32_t *sp = malloc(n ? n : 4);
+        if (!sp || fread(sp, 1, n, f) != n) { free(sp); free(uses); free(pmap); free(rb_list); rb_list = NULL; fclose(f); return; }
+        vs_ok += pica_vsgen_preload(dev, k, sp, n, rp, rp >= 0 ? rec : NULL) != VK_NULL_HANDLE;
+        free(sp);
     }
-    free(uses);
+    free(uses); free(pmap);
     if (left_out > nvs / 8) {   /* the file written again without them, once */
         atomic_store(&seed_dirty, 1);
         fprintf(stderr, "[disk] pwr_shaders.bin (%.0f MB): %u of its %u vertex shaders are no longer used and go with the next save\n", (double)file_size / 1048576.0, left_out, nvs);
     }
+    const char *was = stage_set(STAGE_GX, "building the saved shaders again (once after an update or a driver update)");
+    preload_t0 = t0; atomic_store(&preload_done, 0); atomic_store(&preload_all, rb_n + (int)np);
+    if (rb_n) {   /* another generator's: generated again, then saved with this one's stamp */
+        const double t1 = now_ms();
+        atomic_store(&rb_next, 0); atomic_store(&rb_ok, 0);
+        const int nt = seed_threads(rb_n);   /* (each a compile of its own: as many threads as there are shaders, to all but one) */
+        run_threads(rebuild_worker, nt);
+        vs_ok += (uint32_t)atomic_load(&rb_ok);
+        atomic_store(&seed_dirty, 1);
+        fprintf(stderr, "pica_vk: pwr_shaders.bin is from another vertex shader generator: %d of its %d shaders generated again from their recipes in %.0f ms (%d threads)%s\n",
+                atomic_load(&rb_ok), rb_n, now_ms() - t1, nt, lost ? "; some had none and are built when needed" : "");
+    } else if (!same && lost) fprintf(stderr, "pica_vk: pwr_shaders.bin is from another vertex shader generator, without recipes: its shaders are built when needed\n");
+    free(rb_list); rb_list = NULL;
     preload_idx = calloc(np ? np : 1, sizeof *preload_idx); preload_n = 0;
     for (uint32_t i = 0; i < np; i++) {
         uint32_t kind; uint64_t vkey; PKey k;
@@ -1804,7 +1884,8 @@ static void seed_load(void) {
             memcpy(k.sc, o.sc, sizeof o.sc); k.ds = o.ds;
         } else if (fread(&k, sizeof k, 1, f) != 1) break;
         if (!light_spec && k.sc[28] && k.sc[32] < 0x80000000u) continue;   /* (a lighting setup built in: not here) */
-        VkShaderModule m = kind == 0 ? vs_mod : kind == 1 ? vsi_mod : pica_vsgen_preload(dev, vkey, NULL, 0);
+        if (kind == 1 && no_interp) continue;   /* the interpreter's: not used here (a PC's list on a Steam Deck) */
+        VkShaderModule m = kind == 0 ? vs_mod : kind == 1 ? vsi_mod : pica_vsgen_preload(dev, vkey, NULL, 0, -1, NULL);
         if (!m) continue;
         k.vs = (uint64_t)(uintptr_t)m;
         /* registered as pipe_get would (not yet ready), then built by the threads below */
@@ -1816,15 +1897,9 @@ static void seed_load(void) {
         preload_idx[preload_n++] = (int)(e - pipes);
     }
     fclose(f);
-    /* (all but one of the processor's threads: nothing else runs until they are done; 4 before 2026-12-17) */
-    int cpus = k_cpu_threads() - 1; if (cpus < 4) cpus = 4; if (cpus > 12) cpus = 12;
-    pthread_t th[12]; int nt = preload_n > 64 ? cpus : preload_n > 0 ? 1 : 0;
-    atomic_store(&preload_next, 0); atomic_store(&preload_done, 0);
-    preload_t0 = t0; atomic_store(&preload_all, preload_n);
-    const char *was = stage_set(STAGE_GX, "building the saved shaders again (once after an update or a driver update)");
-    for (int i = 0; i < nt; i++) if (pthread_create(&th[i], NULL, preload_worker, NULL)) { nt = i; break; }
-    if (!nt) preload_worker(NULL);
-    for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
+    const int nt = preload_n > 64 ? seed_threads(preload_n) : preload_n > 0 ? 1 : 0;
+    atomic_store(&preload_next, 0); atomic_store(&preload_all, rb_n + preload_n);
+    run_threads(preload_worker, nt);
     atomic_store(&preload_all, 0);
     stage_set(STAGE_GX, was);
     free(preload_idx); preload_idx = NULL;
