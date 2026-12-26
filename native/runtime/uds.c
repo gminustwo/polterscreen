@@ -344,6 +344,7 @@ static void beacon_store(const struct sockaddr_in *from, const uint8_t *b) {
     e->addr = *from; memcpy(e->netinfo, b, NETINFO_SIZE); memcpy(e->nodes, b + NETINFO_SIZE, sizeof u.nodes); e->at = now_s();
 }
 static void dlp_joined(int id);
+static void dlp_left(int id);
 static void dlp_message(const uint8_t *b, size_t n);
 static void dlp_tick(double t);
 static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t len) {
@@ -418,6 +419,7 @@ static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t 
         if (st == US_HOST && n >= 2) {
             const uint16_t id = le16(b);
             if (id >= 2 && id <= MAX_NODES && u.peer_seen[id - 1] > 0) {
+                dlp_left(id);
                 u.peer_seen[id - 1] = 0; st_node_removed(id); host_tell_nodes(0);
                 fprintf(stderr, "uds: node %u left\n", id);
                 signal_h(u.status_event);
@@ -858,14 +860,15 @@ static struct {
     uint8_t name[20];                /* the user name it gave (UTF-16) */
     /* the server */
     int srvr_state, max_clients, manual;
-    uint8_t cl[MAX_NODES]; double cl_sent[MAX_NODES];
+    uint8_t cl[MAX_NODES]; double cl_sent[MAX_NODES], cl_joined[MAX_NODES];
     uint8_t pass[9]; int begun;
     /* the fake client */
     int clt_state, scanning, max_titles, title_next;
     DlpTitle titles[8]; int ntitles;
     uint8_t host_mac[6];
-    double last_scan;
+    double last_scan, joined_at;
 } d;
+double input_b_pressed_ago(void), input_touched_ago(void);   /* input.c */
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static int is_dlp_net(const uint8_t *ni) { return be32(ni + 0x10) == DLP_COMM_ID; }
@@ -904,10 +907,33 @@ static void dlp_server_step(void) {   /* (under U) the server's state from its p
 /* (under U) a player joined the server's network (on_message's JOIN) */
 static void dlp_joined(int id) {
     if (d.role != D_SERVER || id < 2 || id > MAX_NODES) return;
-    d.cl[id - 1] = d.manual ? DC_WAITING : DC_ACCEPTED;
+    d.cl[id - 1] = d.manual ? DC_WAITING : DC_ACCEPTED; d.cl_joined[id - 1] = now_s();
     if (!d.manual) { dlp_send(id, DM_ACCEPT, NULL, 0); d.cl_sent[id - 1] = now_s(); }
     fprintf(stderr, "uds: [dlp] a player joined the room as node %d%s\n", id, d.manual ? " (to be accepted)" : "");
     dlp_signal();
+}
+/* (under U) a player's leave message (on_message's LEAVE). Before the host's Start it is their side's cancel (B on their
+   "Preparing..." screen) or their game giving up, and the game here says "An error has occurred and the connection was
+   lost." (2026-12-26: the user's PC hosting, their Steam Deck joined; the PC's log said only "node 2 left", the Deck's
+   nothing; its own line now says whether B was pressed: dlp_client_leaving) */
+static void dlp_left(int id) {
+    if (d.role != D_SERVER || id < 2 || id > MAX_NODES) return;
+    const int c = d.cl[id - 1];
+    if (c != DC_WAITING && c != DC_ACCEPTED) return;
+    fprintf(stderr, "uds: [dlp] node %d left the room %.0f s after joining, before this host's Start: its game closed Download Play "
+                    "(its player canceled, or it gave up), and the game here says the connection was lost\n", id, now_s() - d.cl_joined[id - 1]);
+}
+/* (under U) this copy's game closing Download Play while in a room that has not started: why, as far as this side knows */
+static void dlp_client_leaving(const char *how) {
+    if (st_get() != US_CLIENT || (d.clt_state != 64 && d.clt_state != 5)) return;
+    const double b = input_b_pressed_ago(), t = input_touched_ago();
+    char pressed[96], touched[48] = "";
+    if (b >= 0 && b < 60) snprintf(pressed, sizeof pressed, "B pressed %.1f s before", b);
+    else snprintf(pressed, sizeof pressed, "B not pressed in the last minute");
+    if (t >= 0 && t < 60) snprintf(touched, sizeof touched, ", the touch screen touched %.1f s before", t);
+    strncat(pressed, touched, sizeof pressed - strlen(pressed) - 1);
+    fprintf(stderr, "uds: [dlp] this copy left the room %.0f s after joining, before the host's Start (its game's %s; %s; the host "
+                    "had %s it)\n", now_s() - d.joined_at, how, pressed, d.clt_state == 64 ? "not yet taken" : "taken");
 }
 /* (under U) a DLP message from a link */
 static void dlp_message(const uint8_t *b, size_t n) {
@@ -1121,6 +1147,7 @@ void dlp_fkcl_handle(KThread *t, uint32_t *cmd, KObject *s) {
     case 0x02:   /* Finalize */
         pthread_mutex_lock(&U);
         if (d.clt_state == 9) uo_hold(30);   /* (the host's game network comes next) */
+        dlp_client_leaving("Finalize");
         net_leave(); d.role = D_NONE; d.scanning = 0; d.clt_state = 0;
         pthread_mutex_unlock(&U);
         uds_stop();
@@ -1167,7 +1194,7 @@ void dlp_fkcl_handle(KThread *t, uint32_t *cmd, KObject *s) {
         if (k < 0) { reply(cmd, 1, RES_DLP_NO_DATA); return; }
         fprintf(stderr, "uds: [dlp] joining a room\n");
         const int ok = net_join(ni, 1);
-        pthread_mutex_lock(&U); d.clt_state = ok ? (d.clt_state >= 5 ? d.clt_state : 64) : 1; pthread_mutex_unlock(&U);
+        pthread_mutex_lock(&U); d.clt_state = ok ? (d.clt_state >= 5 ? d.clt_state : 64) : 1; d.joined_at = now_s(); pthread_mutex_unlock(&U);
         reply(cmd, 1, ok ? RES_OK : RES_DLP_TIMEOUT); return;
     }
     case 0x0C: {   /* GetMyStatus -> state, units total, units received, 0, 0 */
@@ -1205,7 +1232,7 @@ void dlp_fkcl_handle(KThread *t, uint32_t *cmd, KObject *s) {
         return;
     }
     case 0x10:   /* StopSession */
-        pthread_mutex_lock(&U); net_leave(); if (d.clt_state != 9) d.clt_state = 1; pthread_mutex_unlock(&U);
+        pthread_mutex_lock(&U); dlp_client_leaving("StopSession"); net_leave(); if (d.clt_state != 9) d.clt_state = 1; pthread_mutex_unlock(&U);
         reply(cmd, 1, RES_OK); return;
     default: {
         static uint32_t seen[32]; static int nseen;

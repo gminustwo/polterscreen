@@ -22,6 +22,10 @@ enum { B_A = 1 << 0, B_B = 1 << 1, B_SELECT = 1 << 2, B_START = 1 << 3, B_RIGHT 
 static pthread_mutex_t I = PTHREAD_MUTEX_INITIALIZER;
 static KObject *shmem, *pad_event;
 static uint32_t keys, prev_buttons;          /* digital buttons from keys */
+/* when the game's B was last pressed, from any device (SDL's ticks, ms; 0: never): uds.c names it when a co-op join is
+   left before its Start, so a log tells a player's cancel from the game giving up (2026-12-26: the user's Deck left a room
+   11 s after joining, and neither log could say why) */
+static Uint64 b_pressed_at, touched_at, prev_touch;   /* (and the touch screen's last touch: a tap on its Back) */
 static uint32_t keys_second;                 /* the same from the keys bound to ZL and ZR: here a second L and R, kept
                                                 apart so letting go of one of two keys on a button leaves it held */
 static int stick_l, stick_r, stick_u, stick_d;   /* the circle pad from keys: bit 0 its bound keys, bit 1 the arrows */
@@ -297,6 +301,14 @@ int input_stick_active(void) {
     return a;
 }
 static uint32_t mouse_buttons(void) { return (mouse_l ? B_R : 0) | (mouse_r ? B_L : 0); }
+double input_b_pressed_ago(void) {
+    pthread_mutex_lock(&I); const Uint64 at = b_pressed_at; pthread_mutex_unlock(&I);
+    return at ? (double)(SDL_GetTicks64() - at) / 1000.0 : -1.0;
+}
+double input_touched_ago(void) {
+    pthread_mutex_lock(&I); const Uint64 at = touched_at; pthread_mutex_unlock(&I);
+    return at ? (double)(SDL_GetTicks64() - at) / 1000.0 : -1.0;
+}
 uint32_t input_buttons(void) { pthread_mutex_lock(&I); uint32_t b = keys | keys_second | pad_keys | mouse_buttons(); pthread_mutex_unlock(&I); return b; }
 
 /* PWR_TEST_TOUCH=<s>:<x>:<y>,...: a test finger on the touch screen (its pixels) from that run time on, going in a
@@ -379,6 +391,9 @@ void input_update(void) {
     wr16(e + 12, (uint32_t)cx); wr16(e + 14, (uint32_t)cy);
     wr32(base + 0x1C, btn); wr16(base + 0x20, (uint32_t)cx); wr16(base + 0x22, (uint32_t)cy);
     wr32(base + 0x10, idx);
+    if (btn & ~prev_buttons & B_B) b_pressed_at = SDL_GetTicks64() | 1;
+    if (td && !prev_touch) touched_at = SDL_GetTicks64() | 1;
+    prev_touch = (Uint64)td;
     prev_buttons = btn;
     /* touch ring */
     uint32_t tb = base + 0xA8, ti = (rd32(tb + 0x10) + 1) & 7;

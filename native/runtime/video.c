@@ -2450,6 +2450,12 @@ int video_frame(void) {
     while (stage_set(STAGE_MAIN, "reading the window's messages (SDL_PollEvent)"), SDL_PollEvent(&e)) {
         stage_set(STAGE_MAIN, "handling a window or controller event");
         if (e.type == SDL_QUIT) return 0;
+        /* the window in front or not: behind another one, SDL keeps controllers' presses from the game (2026-12-26: the
+           user's co-op host on this PC, its partner on a Steam Deck; whether the PC's Start could have counted, the log
+           could not say) */
+        if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST))
+            fprintf(stderr, "[input] the window %s\n", e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED
+                    ? "is in front: controllers' presses count again" : "went behind another: controllers' presses don't reach the game until it's back");
 #ifdef __ANDROID__
         if (e.type == SDL_APP_DIDENTERFOREGROUND) { surface_reset = 1; continue; }   /* a new window surface */
         if (e.type && e.type == lm_android_bottom_event()) { bottom_touch(&e); continue; }   /* the bottom output's touch */

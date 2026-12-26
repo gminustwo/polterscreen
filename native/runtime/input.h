@@ -61,4 +61,6 @@ void input_update(void);                        /* once per VBlank */
 void input_release_all(void);                 /* settings overlay opened: nothing stays held in the game */
 int input_stick_active(void);                   /* circle pad deflected (keys or gamepad): flying, for the auto screen layout */
 uint32_t input_buttons(void);                   /* current digital buttons (HID bit layout: bit 2 = Select, bit 3 = Start) */
+double input_b_pressed_ago(void);              /* seconds since the game's B was last pressed (any device), or -1: never */
+double input_touched_ago(void);                /* ...since the touch screen was last touched (mouse, touchscreen, a pad's touch button) */
 #endif
