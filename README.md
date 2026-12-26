@@ -36,8 +36,9 @@ have been played. The rest of the mansion has not been tried yet.
   controller's letters or your keyboard's keys, as you have them bound.
 - A launcher, a settings menu (F1, or Back + Start on a controller), rebinding, rumble, save states (Back + RB saves, Back + LB
   loads), fast-forward (held), cheats (infinite health, infinite elements, walking twice as fast, no frights when a ghost
-  appears, instant capture, Biff Atlas without the punching bags), a log of every play session, in-game updates, game mods,
-  and texture packs in Azahar's format.
+  appears, instant capture, Biff Atlas without the punching bags), a Boo checklist (the menu's BOOS tab: each of the 50, where
+  it hides and whether your file has caught it), a log of every play session, in-game updates, game mods, and texture packs
+  in Azahar's format.
 - The launcher and the game open in a 16:9 window sized to your display (or fullscreen, with the DISPLAY tab's Fullscreen).
   The menu fills it: its tabs along a bar across the top, the page's rows on the left, what the chosen row does on a card
   at the right.

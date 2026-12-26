@@ -176,6 +176,22 @@ extern "C" int lm_texts_lend(uint32_t number, const char* words, uint32_t saved[
     wr32(e + 12, static_cast<uint32_t>(b.size()));
     return 1;
 }
+// boos.cpp, the game's thread: message `number`'s words as plain text (its codes left out, a new line or page a space) in
+// out; 0: no such message, or no file yet
+extern "C" int lm_texts_plain(uint32_t number, char* out, int cap) {
+    const uint32_t file = Loaded();
+    const uint32_t e = file ? Entry(file, number) : 0;
+    if (!e || cap < 1) return 0;
+    const uint32_t size = std::min<uint32_t>(rd32(e + 12), 4096);
+    std::string s;
+    for (const Token& t : Parse(std::string_view(reinterpret_cast<const char*>(g_mem + static_cast<uint32_t>(file + rd32(e + 8))), size))) {
+        if (!t.code.empty()) { if (t.code[0] == 1 || t.code[0] == 2) s += ' '; if (t.code[0] == 0) break; }
+        else s += t.text;
+    }
+    std::snprintf(out, static_cast<size_t>(cap), "%s", s.c_str());
+    return 1;
+}
+extern "C" uint32_t lm_texts_file(void) { return Loaded(); }   // the message file loaded (its address), or 0
 extern "C" uint32_t lm_texts_kept(void) {
     if (!k_region_state(Area)) k_add_region(Area, AreaSize, 3, 5);
     return Kept;
