@@ -41,7 +41,7 @@ kept. "What's new" opens the release's page.
 Your files
 ----------
 Everything goes in the user folder ("Open the user folder" on the GAME tab): user\ beside
-polterscreen.exe, user/ beside the AppImage on Linux. It holds your saves (native-save/savedata/:
+polterscreen.exe, user/ beside the AppImage on Linux. It holds your saves (native-save/polterscreen/savedata/:
 GC_S00.bin to GC_S02.bin), settings, logs, save states, the native code and its build tools. To bring saves from a 3DS or an emulator, use "Import saves..." and choose the
 folder they are in (a Checkpoint or JKSM backup, or the emulator's folder); your current
 saves are kept in lm/save-backups.
