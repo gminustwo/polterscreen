@@ -277,6 +277,16 @@ float PictureShift() { return (WideWidth() - PicPortrait) / WideWidth(); }   // 
 // the mansion's map in play: its middle in its view (N_Map_00, y down) and its size there
 constexpr float MapX = 1.f, MapY = -9.f, MapW = 164.f, MapH = 128.f, MapScale = .42f;
 
+/* Co-op's partner in the lab while the host chooses where to go: the lab's touch screen holds only a parchment (N_Com2P_00's
+   W_Com2P_00, as large as the touch screen) and "End connection" in its middle (P_ButtonCutOff_00). Drawn over the scene's
+   middle, under "Luigi is deciding where to go." (2026-12-26, the user, from their Steam Deck: "it has the bottom screen
+   present and says end connection. I would think you would want that button and not the bottom screen. and the button is
+   towards the bottom of the screen right?"). The parchment not drawn (Lower) and the button at the view's foot: the whole
+   touch screen moved down, so a click or the controller's cursor finds it there (Touchable, panel_now). The game shows
+   N_Com2P_00 (its own alpha up) only on the partner's side */
+bool PartnerPanel(uint32_t view) { const uint32_t c = Find(view, "N_Com2P_00"); return c && g_mem[c + Alpha] != 0; }
+constexpr float PartnerButtonY = 17.f, PartnerButtonHalf = 22.f;   // the button's middle up from the touch screen's; its plate's half height
+
 PlaceOf Place(uint32_t view, std::string_view name) {
     const float big = P::panel_scale.load(std::memory_order_relaxed);
     for (const std::string_view n : Never) if (name == n) return {false, 0.f, 0.f, 1.f, 1.f, false};
@@ -292,6 +302,7 @@ PlaceOf Place(uint32_t view, std::string_view name) {
         }
         const bool listed = std::any_of(std::begin(Parts), std::end(Parts), [&](const Part& p) { return p.layout == name; });
         if (!listed && Paired(view)) return {true, 0.f, 64.f, .46f, 1.f, false};
+        if (name == "Lb_Labo_B" && PartnerPanel(view)) return {true, 0.f, 120.f - 8.f - PartnerButtonHalf + PartnerButtonY, 1.f, 1.f, false};
         return {true, 0.f, 0.f, 1.f, 1.f, false};
     }
     if (st.open) return {true, 0.f, (1.f - st.opened) * 60.f, big, st.opened, false};
@@ -636,6 +647,7 @@ void Arrange(uint32_t view, std::string_view name) {
         if (const uint32_t p = Find(view, "P_LaboBG_00")) Scale(p, PictureSideW() / s / 320.f, 240.f / s / 240.f);   // its part, top to bottom
         Hide(Find(view, "P_LaboAdd_00"));   // (its glows, the touch screen's size)
     }
+    if (name == "Lb_Labo_B" && PartnerPanel(view)) Hide(Find(view, "W_Com2P_00"));   // (co-op's partner: Place)
     if (name == "Lb_Labo_B") {   // the lab's menu
         /* Only while the lab's menu takes a choice (its "A Confirm" up: flag 0x10 on, as the game shows it): before its list
            comes, and in the lab's scenes (Lb_Event_B, E. Gadd talking), the touch screen kept its empty parchment, and it
@@ -1014,9 +1026,10 @@ void TreeDump(uint32_t pane, int depth, int& left) {
     const uint32_t h = rd32(pane + NameHash), m = rd32(pane);
     std::string n = "?";
     for (const auto& [k, s] : names) if (k == h) n = s;
-    std::fprintf(stderr, "tree: %*s%s (%s) %.0fx%.0f scale %.2f %.2f at %.1f %.1f, shown %d alpha %d\n", depth * 2, "", n.c_str(),
-                 m == PictureMethods ? "picture" : m == TextMethods ? "text" : "other", Rf(pane + Width), Rf(pane + Height),
-                 Rf(pane + ScaleX), Rf(pane + ScaleY), Rf(pane + X), Rf(pane + Y), g_mem[pane + Shown], g_mem[pane + Alpha]);
+    std::fprintf(stderr, "tree: %*s%s (%s) %.0fx%.0f scale %.2f %.2f at %.1f %.1f, shown %d alpha %d (drawn %d), flags %04x\n", depth * 2, "",
+                 n.c_str(), m == PictureMethods ? "picture" : m == TextMethods ? "text" : "other", Rf(pane + Width), Rf(pane + Height),
+                 Rf(pane + ScaleX), Rf(pane + ScaleY), Rf(pane + X), Rf(pane + Y), g_mem[pane + Shown], g_mem[pane + Alpha],
+                 g_mem[pane + WorldAlpha], rd16(pane + Flags));
     const uint32_t count = std::min<uint32_t>(rd32(pane + Children), 400), p = rd32(pane + ChildList);
     if (count && !Mapped(p)) return;
     for (uint32_t i = 0; i < count; i++) TreeDump(rd32(p + 4 * i), depth + 1, left);
@@ -1031,8 +1044,9 @@ void ViewHook(CPU* c) {
     const float k = Squeeze();
     kept.clear(); scaled.clear();
     if (static const char* tree = std::getenv("PWR_LM_TREE"); tree && name == tree) {
-        static int calls;   // (its 20th draw: past its opening animation)
-        if (++calls == 20) { int left = 400; TreeDump(root, 0, left); }
+        static int calls;   // (its 20th draw: past its opening animation; PWR_LM_TREE_EVERY=<n>: and every n-th after)
+        static const int every = [] { const char* e = std::getenv("PWR_LM_TREE_EVERY"); return e ? std::atoi(e) : 0; }();
+        if (++calls == 20 || (every > 0 && calls % every == 0)) { std::fprintf(stderr, "tree: draw %d\n", calls); int left = 400; TreeDump(root, 0, left); }
     }
     if (g_mem[view + Screen] == 0) {
         if (name == "Cm_Hud_T") {
