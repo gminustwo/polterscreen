@@ -219,9 +219,11 @@ static inline int vs_neon(VS *s, uint32_t ins, uint32_t op) {
 }
 #endif
 
-/* run [pc, end) ; returns 1 when END reached */
+/* run [pc, end) ; returns 1 when END reached. Up to 16 nested ranges (calls, IFs, loops), as the GPU's interpreter
+   (shaders/pica_vs.vert) and pica_vsgen.c's dispatcher keep them (2026-12-26: it was 8 here, while most of Luigi's
+   Mansion's programs nest deeper than 8 and the GPU ran them whole) */
 static int vs_run(VS *s, uint32_t pc, uint32_t end, int depth) {
-    if (depth > 8) return 1;
+    if (depth > 16) return 1;
     while (pc < end && pc < 4096) {
         uint32_t ins = prog[pc], op = ins >> 26;
         if (op < 0x20 || (op >= 0x2e)) {

@@ -121,7 +121,10 @@ static int gpu_vs = 1;
    no_interp: a draw whose translated vertex shader (pica_vsgen.c) or its pipeline is not ready yet is shaded on the
    CPU, not by the vertex-shader interpreter on the GPU (pica_vs.vert: a 65,536-step loop over dynamically indexed
    register arrays, a shader old Adreno compilers choke on: #53, an Adreno 640 crashing at the first new draws). Azahar
-   has no GPU interpreter at all. On Android; PWR_VK_GPU_INTERP=1 or 0 forces it either way. */
+   has no GPU interpreter at all. On Android, and on RADV (2026-12-26, the Steam Deck: the interpreter compiles to
+   ~125k instructions with ~18k SGPRs spilled, 1.3-13 s for each pipeline it is in, and each new effect needs one, so
+   a draw that could not skip froze the game for seconds: the file select 9 s, once 112 s; shaded on the CPU, the
+   same file select's pipelines took 0.1 s each). PWR_VK_GPU_INTERP=1 or 0 forces it either way. */
 extern int g_vk_driver_id;   /* video.c */
 extern uint32_t g_vk_driver_version;   /* video.c */
 static int static_ds, no_interp;
@@ -1915,6 +1918,7 @@ static int init(void) {
 #ifdef __ANDROID__
         no_interp = 1;
 #endif
+        if (g_vk_driver_id == VK_DRIVER_ID_MESA_RADV) no_interp = 1;
         if ((e = getenv("PWR_VK_GPU_INTERP"))) no_interp = !atoi(e);
         if (static_ds && !g_vk_rp) fprintf(stderr, "pica_vk: depth and stencil state in the pipelines (not dynamic state)\n");
         if (no_interp) fprintf(stderr, "pica_vk: vertex shaders not yet translated run on the CPU (no GPU interpreter)\n");
