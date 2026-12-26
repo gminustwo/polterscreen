@@ -341,6 +341,10 @@ static int generate_flat(void) {
    call, an IF's halves, a loop's body) is a frame that ends with 0 (the range ran out), 1 (END) or 2 (BREAK). Here each
    such range is a GLSL function with that result, IF/LOOP/CALL are if/for/calls and the registers are globals, which
    the driver inlines into straight code. Programs with deeper nesting than vs_run allows keep the dispatcher.
+   That was 8 until 2026-12-26: 9 of the 11 programs the file select of Luigi's Mansion runs nest deeper (calls, IFs
+   and loops in each other), kept the dispatcher, and on the Steam Deck (RADV) each compiled to ~125k instructions with
+   ~18k SGPRs spilled, 12-13 s a pipeline (~0.1 s on the PC's driver). vs_run, the interpreter and the dispatcher
+   all keep 16 nested ranges, so the structured form does too.
    PWR_VSGEN_FLAT=1: the dispatcher for every program (A/B).
    Forward jumps (2026-12-07): nearly every Super Mario 3D Land program has JMPC/JMPU, and in the dispatcher its vertex
    shaders took ~45 ms of a Steam Deck's GPU per frame (16-18 FPS at 3x and 60 FPS; 11 ms with PWR_VK_CPU_VS=1). vs_run
@@ -365,7 +369,7 @@ static int is_target(const uint16_t *tg, int ntg, uint32_t pc) { for (int k = 0;
 /* the ranges vs_run runs from [start, end) at this depth, into regions[]; -1 when the structured form does not apply */
 static int region_scan(uint32_t start, uint32_t end, int depth) {
     if (start >= end || start >= 4096) return 0;   /* runs nothing: no function */
-    if (depth > 8) { sfail = "nesting deeper than 8"; return -1; }   /* vs_run ends the program there */
+    if (depth > 16) { sfail = "nesting deeper than 16"; return -1; }   /* vs_run ends the program there (the dispatcher's stack holds 16) */
     int i = 0;
     while (i < nregions && !(regions[i].start == start && regions[i].end == end)) i++;
     if (i < nregions) { if (regions[i].depth >= depth) return 0; regions[i].depth = (int8_t)depth; }   /* deeper: its calls too */

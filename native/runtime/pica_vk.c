@@ -121,7 +121,10 @@ static int gpu_vs = 1;
    no_interp: a draw whose translated vertex shader (pica_vsgen.c) or its pipeline is not ready yet is shaded on the
    CPU, not by the vertex-shader interpreter on the GPU (pica_vs.vert: a 65,536-step loop over dynamically indexed
    register arrays, a shader old Adreno compilers choke on: #53, an Adreno 640 crashing at the first new draws). Azahar
-   has no GPU interpreter at all. On Android; PWR_VK_GPU_INTERP=1 or 0 forces it either way. */
+   has no GPU interpreter at all. On Android, and on RADV (2026-12-26, the Steam Deck: the interpreter compiles to
+   ~125k instructions with ~18k SGPRs spilled, 1.3-13 s for each pipeline it is in, and each new effect needs one, so
+   a draw that could not skip froze the game for seconds: the file select 9 s, once 112 s; shaded on the CPU, the
+   same file select's pipelines took 0.1 s each). PWR_VK_GPU_INTERP=1 or 0 forces it either way. */
 extern int g_vk_driver_id;   /* video.c */
 extern uint32_t g_vk_driver_version;   /* video.c */
 static int static_ds, no_interp;
@@ -1424,7 +1427,8 @@ static uint32_t ds_pack(const DsState *s) {
    fixed-function state (sc all 0: the shader reads its configuration from the uniforms), queued ahead of the others when missing;
    while neither is ready the draw is skipped (an object missing for a few frames instead of the game stopping). Skipping is only
    for screen-sized targets (eyes, screens: redrawn every frame) and ones drawn in each of the last 8 frames (shadows, bloom);
-   anything else (the profile list's Mii icon, faces, the signature) may be drawn once and kept, so its draws wait for a
+   anything else (the profile list's Mii icon, faces, the signature) may be drawn once and kept, so its draws take the generic
+   pipeline when that is ready (the same picture) and otherwise wait for a
    pipeline compiled on the spot. Compiled pipelines are kept in
    pwr_pipelines.bin, so this mostly happens the first time an effect appears. PWR_VK_SYNC_PIPES=1: compile every pipeline when
    first needed, as before.
@@ -1880,22 +1884,25 @@ static Pipe *pipe_get(const PKey *k, int sync, int urgent) {
     return e;
 }
 
-/* must: the draw cannot be skipped */
+/* must: the draw cannot be skipped. Its own pipeline when ready, else the generic one for the same fixed-function state
+   (pica.frag with SC_ON = 0 reads the same registers: the same picture), else one compiled on the spot. Until 2026-12-26
+   such a draw compiled its own on the spot even with the generic one ready: on the Steam Deck a pipeline with a
+   translated vertex shader takes ~1 s, and walking about a room the first time stopped the game for 1.2 s at a time
+   (the shadow maps' draws, target 1f040080 in the Foyer). */
 static VkPipeline pipeline_for(PKey k, int must) {
     static int sync_all = -1; if (sync_all < 0) sync_all = getenv("PWR_VK_SYNC_PIPES") != NULL;
-    Pipe *e = pipe_get(&k, sync_all || must, 0);
+    Pipe *e = pipe_get(&k, sync_all, must);   /* (a draw that cannot be skipped: queued first) */
     if (e && atomic_load_explicit(&e->ready, memory_order_acquire)) return e->p;
-    if (e && must) {
-        if (!e->sp) {
-            double t0 = now_ms(); GX_WAIT("compiling a pipeline it needs at once", e->sp = make_pipeline(&k)); bs.pipe_ms += now_ms() - t0; bs.pipes++;
-            if (getenv("PWR_VK_PIPE_TRACE")) fprintf(stderr, "vk: pipeline compiled on the spot for target %08x\n", cur_c ? cur_c->addr : 0);
-        }
+    if (e && e->sp) return e->sp;
+    Pipe *f = NULL;
+    if (k.sc[0] != 0) { PKey g = k; memset(g.sc, 0, sizeof g.sc); f = pipe_get(&g, 0, 1); }   /* not ready yet: the generic one */
+    if (f && atomic_load_explicit(&f->ready, memory_order_acquire)) return f->p;
+    if (e && must) {   /* neither is ready */
+        double t0 = now_ms(); GX_WAIT("compiling a pipeline it needs at once", e->sp = make_pipeline(&k)); bs.pipe_ms += now_ms() - t0; bs.pipes++;
+        if (getenv("PWR_VK_PIPE_TRACE")) fprintf(stderr, "vk: pipeline compiled on the spot for target %08x\n", cur_c ? cur_c->addr : 0);
         return e->sp;
     }
-    if (k.sc[0] == 0) return VK_NULL_HANDLE;   /* a generic pipeline that is still compiling */
-    PKey g = k; memset(g.sc, 0, sizeof g.sc);   /* not ready yet: the generic pipeline for the same fixed-function state */
-    Pipe *f = pipe_get(&g, 0, 1);
-    return f && atomic_load_explicit(&f->ready, memory_order_acquire) ? f->p : VK_NULL_HANDLE;   /* neither: the draw is skipped */
+    return VK_NULL_HANDLE;   /* neither: the draw is skipped */
 }
 
 /* ---------------- init ---------------- */
@@ -1915,6 +1922,7 @@ static int init(void) {
 #ifdef __ANDROID__
         no_interp = 1;
 #endif
+        if (g_vk_driver_id == VK_DRIVER_ID_MESA_RADV) no_interp = 1;
         if ((e = getenv("PWR_VK_GPU_INTERP"))) no_interp = !atoi(e);
         if (static_ds && !g_vk_rp) fprintf(stderr, "pica_vk: depth and stencil state in the pipelines (not dynamic state)\n");
         if (no_interp) fprintf(stderr, "pica_vk: vertex shaders not yet translated run on the CPU (no GPU interpreter)\n");
