@@ -43,6 +43,15 @@ int lm_hdr(float *peak, float *paper);       /* HDR on; its brightness in nits (
    window); *depth the 3DS's 3D slider (0..1), *swap the eyes swapped (the right eye on the left) */
 int lm_stereo(float *depth, int *swap);
 int  lm_settings_save(void);           /* the overlay's player settings back into the settings file; 0 when written */
+/* Co-op (uds.c, uds_online.c; the menu's CO-OP tab): the console's user name as the game reads it (settings.ini player_name,
+   at most 10 characters, as of the start; "Player" when none is given); the hosts a search asks besides this network's
+   (join_address, "host[:port],..."); online rooms: online_mode (0 off, 1 direct first, 2 private relay only),
+   online_public (this copy's rooms listed for everyone), room_code (a room to join; empty: the public rooms show) */
+const char *lm_settings_player_name(void);
+void lm_settings_join_address(char *out, size_t size);
+int  lm_settings_online_mode(void);
+int  lm_settings_online_public(void);
+void lm_settings_room_code(char *out, size_t size);
 const char *lm_settings_file(void);    /* settings.ini */
 
 /* polterscreen's exit code asking the launcher to start it again (the overlay's Restart) */

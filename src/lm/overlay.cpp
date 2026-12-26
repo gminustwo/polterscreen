@@ -1027,6 +1027,7 @@ void Overlay::BuildFrame(std::uint32_t width, std::uint32_t height, void (*new_f
         DrawHint(scale, static_cast<float>(width), static_cast<float>(height));
         DrawFrames(static_cast<float>(width), static_cast<float>(height));
         DrawAmiiboChecks(static_cast<float>(width), static_cast<float>(height));
+        if (!show) DrawCoopNotice(scale, static_cast<float>(width), static_cast<float>(height));
         // (the buttons of the Game Boy Horror's pages beside it went: 2026-12-23, the user: "turn off your helper text in
         // the game when you press select")
     }
@@ -1074,6 +1075,57 @@ void Overlay::DrawHint(float scale, float width, float height) {
     draw->AddText(ImGui::GetFont(), size, pos, IM_COL32(240, 238, 255, static_cast<int>(255 * alpha)),
                   label);
     (void)width;
+}
+
+extern "C" int uds_dlp_phase(void);   // runtime/uds.c: 1 a co-op room open (Create a room), 2 Search for a room
+extern "C" int uds_online_available(void);
+extern "C" int uds_online_room(char* code, size_t n, int* players, int* max);
+
+/// Online co-op's notice under the game's co-op screens (2026-12-25): while a room this copy created waits for its player,
+/// its room code to give a friend; while the game searches for a room, where to type a friend's code. At the view's
+/// bottom, under the game's box (E. Gadd's line is at the top), in the menu's colors.
+void Overlay::DrawCoopNotice(float scale, float width, float height) {
+#ifndef __SWITCH__
+    const int phase = uds_dlp_phase();
+    if (!phase || !uds_online_available()) return;
+    const PlayerSettings& p = GetPlayerSettings();
+    char line[160] = "";
+    char room[8] = "";
+    int players = 0, max = 0;
+    if (phase == 1) {
+        if (!p.online_mode || !uds_online_room(room, sizeof room, &players, &max) || players >= max) return;
+        std::snprintf(line, sizeof line, "Online room code  %s", room);
+    } else if (!p.online_mode) {
+        std::snprintf(line, sizeof line, "Online co-op is off: turn it on in the menu (F1 or Back + Start), CO-OP > Online play.");
+    } else if (p.room_code.empty()) {
+        std::snprintf(line, sizeof line, "To join a friend online, type their room code in the menu (F1 or Back + Start), CO-OP > Room code.");
+    } else {
+        std::snprintf(line, sizeof line, "Looking for online room %s too", p.room_code.c_str());
+    }
+    ImFont* font = ImGui::GetFont();
+    float size = (phase == 1 ? 30.f : 24.f) * scale;
+    ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0.f, line);
+    if (t.x > width * .9f) { size *= width * .9f / t.x; t = font->CalcTextSizeA(size, FLT_MAX, 0.f, line); }
+    const float pad = 14.f * scale, vp = 9.f * scale;
+    const ImVec2 at{(width - t.x) * .5f, height - 26.f * scale - vp - t.y};
+    auto* draw = ImGui::GetForegroundDrawList();
+    const ImVec2 a{at.x - pad, at.y - vp}, b{at.x + t.x + pad, at.y + t.y + vp};
+    const int start = draw->VtxBuffer.Size;
+    draw->AddRectFilled(a, b, Theme::PanelTop, 8.f * scale);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, a, {a.x, b.y}, Theme::Fade(Theme::PanelTop, .92f),
+                                                  Theme::Fade(Theme::PanelBottom, .92f));
+    draw->AddRect(a, b, Theme::Fade(Theme::Accent, .85f), 8.f * scale, 0, 2.f * scale);
+    if (phase == 1) {   // (the code in the flashlight's yellow, as the menu's chosen row)
+        const char* code = std::strstr(line, room);
+        const ImVec2 lead = font->CalcTextSizeA(size, FLT_MAX, 0.f, line, code);
+        draw->AddText(font, size, at, Theme::TextDim, line, code);
+        draw->AddText(font, size, {at.x + lead.x, at.y}, Theme::Chosen, code);
+    } else {
+        draw->AddText(font, size, at, Theme::TextDim, line);
+    }
+#else
+    (void)scale; (void)width; (void)height;
+#endif
 }
 
 extern "C" void lm_view_layout(float w, float h, float top[4]);   // runtime/lm/screen.cpp: the view in the window
@@ -1227,6 +1279,24 @@ static void ChooseToType() {
     if (ImGui::IsItemFocused() && !ImGui::IsItemActive() && !ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(choose, false))
         ImGui::SetKeyboardFocusHere(-1);
 }
+
+/// The player's name field (co-op, as Recomp Force's): at most 10 characters, as a 3DS keeps a user name (whole UTF-8
+/// characters)
+static int LimitName(ImGuiInputTextCallbackData* d) {
+    int chars = 0;
+    for (int at = 0; at < d->BufTextLen; ++at) {
+        if ((static_cast<unsigned char>(d->Buf[at]) & 0xC0) == 0x80) continue;
+        if (chars++ == 10) {
+            d->DeleteChars(at, d->BufTextLen - at);
+            break;
+        }
+    }
+    return 0;
+}
+
+extern "C" int uds_online_available(void);                                   // runtime/uds_online.c: built with WebRTC
+extern "C" int uds_online_room(char* code, size_t n, int* players, int* max);   // the room this copy hosts, its code
+extern "C" void uds_online_status(char* out, size_t n);                      // the room service's last refusal
 
 /// polterscreen: a gamepad combo's capture (Quick save, Quick load) counting down to when it takes what is held. `until`
 /// is on the host's clock (steady_clock, seconds).
@@ -1472,7 +1542,7 @@ ModsSnapshot Overlay::ModsCopy() {
 }
 
 bool Overlay::ModsTabShown() const {
-    return was_visible && (tab == 4 || tab == 5);   // DrawMenu's Mods and Textures
+    return was_visible && (tab == 5 || tab == 6);   // DrawMenu's Mods and Textures
 }
 
 void Overlay::ChangeMods(OverlayAction::Kind kind, int value,
@@ -2017,7 +2087,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     bool emulator_changed = false;
 
     // The last page, REPORT (a bug report sent to GitHub with a session's log): the launcher's, and the game's menu's
-    const int TabCount = l.report_tab ? 10 : 9;
+    const int TabCount = l.report_tab ? 11 : 10;
     if (tab >= TabCount) tab = 0;
     if (phone_code) {   // (the phone's code over the page: DrawPhoneCode)
     } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
@@ -2080,7 +2150,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
     // the page.
     if (requested_tab >= 0) tab = requested_tab;
     {
-        static constexpr const char* names[10] = {"GAME", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "ACHIEVEMENTS", "BOOS", "REPORT"};
+        static constexpr const char* names[11] = {"GAME", "CO-OP", "DISPLAY", "HUD", "CONTROLS", "MODS", "TEXTURES", "CHEATS", "ACHIEVEMENTS", "BOOS", "REPORT"};
         ImDrawList* draw = ImGui::GetWindowDrawList();
         {   // the bar: the panel's night, the theme's line under it with its glow
             const int start = draw->VtxBuffer.Size;
@@ -2109,7 +2179,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
         float px = 19.f * scale, track = 2.5f * scale;
         const float pad = 14.f * scale, h = bar_h - 14.f * scale;
         const float x0 = margin + left_w + 24.f * scale, avail = view.x - margin - right_w - 24.f * scale - x0;
-        float widths[10], total = 0.f;
+        float widths[11], total = 0.f;
         for (int i = 0; i < TabCount; ++i) total += widths[i] = Theme::Measure(Theme::title_font, px, names[i], track);
         if (const float room = avail - TabCount * pad * 2.f; total > room && total > 0.f) {   // (a narrow view: smaller)
             const float k = std::max(.5f, room / total);
@@ -2362,7 +2432,106 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             end_tab_item();
         }
-        if (tab_item("Display", 1)) {
+        if (tab_item("Co-op", 1)) {   // Gooigi's co-op with a second copy (2026-12-25): runtime/uds.c, uds_online.c
+#ifdef __SWITCH__
+            Note("Co-op isn't available in the Switch build.");
+#else
+            Note(uds_online_available()
+                     ? "Play the lab's Play Co-op with a friend as Gooigi: on this network by itself, by the host's address, "
+                       "or online through a room code. Choose Play Co-op in the lab, then Create a room or Search for a room."
+                     : "Play the lab's Play Co-op with a friend as Gooigi: on this network by itself, or by the host's "
+                       "address. Choose Play Co-op in the lab, then Create a room or Search for a room.");
+            {   // The player's name: the one the other player sees. Typed only once chosen (A, Enter or a click): a Steam
+                // Deck's keyboard comes up then; A or Enter keeps it, B or Esc puts it back
+                static char name[64];
+                static bool editing = false;
+                if (!editing) std::snprintf(name, sizeof name, "%s", p.player_name.c_str());
+                row("Player name");
+                ImGui::InputTextWithHint("##playername", "Player", name, sizeof name, ImGuiInputTextFlags_CallbackEdit, LimitName);
+                ChooseToType();
+                default_focus();
+                editing = ImGui::IsItemActive();
+                if (ImGui::IsItemDeactivated()) {
+                    std::string typed = name;
+                    while (!typed.empty() && typed.back() == ' ') typed.pop_back();
+                    while (!typed.empty() && typed.front() == ' ') typed.erase(typed.begin());
+                    if (typed != p.player_name) {
+                        p.player_name = typed;
+                        player_changed = true;
+                    }
+                }
+                Note("The name the other player sees in the co-op menus, up to 10 characters (empty: Player). A change "
+                     "shows from the next room.");
+            }
+            {   // Local play over the internet: the hosts a search asks besides this network's (uds.c)
+                static char addr[256];
+                static bool editing = false;
+                if (!editing) std::snprintf(addr, sizeof addr, "%s", p.join_address.c_str());
+                row("Join address");
+                ImGui::InputTextWithHint("##joinaddress", "the host's address", addr, sizeof addr);
+                ChooseToType();
+                editing = ImGui::IsItemActive();
+                if (ImGui::IsItemDeactivated()) {
+                    std::string typed = addr;
+                    while (!typed.empty() && typed.back() == ' ') typed.pop_back();
+                    while (!typed.empty() && typed.front() == ' ') typed.erase(typed.begin());
+                    if (typed != p.join_address) {
+                        p.join_address = typed;
+                        player_changed = true;
+                    }
+                }
+                Note("Search for a room finds the rooms on this network by itself. To join one over the internet without "
+                     "a room code, type the host's address here (several: separate them with commas). The host's router "
+                     "must forward UDP port 46130 to the host's computer.");
+            }
+            if (uds_online_available()) {   // online rooms through the port's room service: no router setup
+                static const char* const modes[] = {"Off: this network only", "On: direct first, else the relay",
+                                                    "On: private relay"};
+                row("Online play");
+                if (ImGui::Combo("##onlinemode", &p.online_mode, modes, 3)) player_changed = true;
+                Note("Co-op over the internet with no router setup: a room you create gets a code to give your friend. "
+                     "The private relay (Cloudflare's) carries both players' play and keeps your addresses private; "
+                     "direct first connects the two copies straight to each other when it can (each can then see the "
+                     "other's IP address) and may save a little ping. Private relay by default.");
+                if (p.online_mode) {
+                    static char code[16];
+                    static bool editing = false;
+                    if (!editing) std::snprintf(code, sizeof code, "%s", p.room_code.c_str());
+                    row("Room code");
+                    ImGui::InputTextWithHint("##roomcode", "a friend's room code", code, sizeof code, ImGuiInputTextFlags_CharsUppercase);
+                    ChooseToType();
+                    editing = ImGui::IsItemActive();
+                    if (ImGui::IsItemDeactivated()) {
+                        std::string typed;
+                        for (const char* c = code; *c; ++c)
+                            if ((*c >= '0' && *c <= '9') || (*c >= 'A' && *c <= 'Z')) typed += *c;
+                        if (typed != p.room_code) {
+                            p.room_code = typed;
+                            player_changed = true;
+                        }
+                    }
+                    Note("To join a friend's room, type the code their menu shows, then choose Search for a room: their "
+                         "room shows up there. Leave it empty to see the public rooms instead.");
+                    row("Public rooms");
+                    player_changed |= OnOff("List the rooms I create for everyone##onlinepublic", &p.online_public);
+                    Note("On: the rooms you create show up in every player's Search for a room. Off: only a player with "
+                         "the code can join.");
+                    char room[8] = "";
+                    int players = 0, max = 0;
+                    if (uds_online_room(room, sizeof room, &players, &max)) {
+                        row("Your room");
+                        ImGui::Text("%s   (%d of %d players)", room, players, max);
+                        Note("Give this code to the friend you want to play with.");
+                    }
+                    char status[96] = "";
+                    uds_online_status(status, sizeof status);
+                    if (status[0]) Note((std::string("The room service: ") + status + ".").c_str());
+                }
+            }
+#endif
+            end_tab_item();
+        }
+        if (tab_item("Display", 2)) {
             original_note("It shows the 3DS's 5:3 view: widescreen, ultrawide, Fill 16:10 and 4:3 mode wait until it's "
                           "off.");
             if (e.deck_preset) {
@@ -2688,7 +2857,7 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             }
             end_tab_item();
         }
-        if (tab_item("HUD", 2)) {
+        if (tab_item("HUD", 3)) {
             original_note("The HUD and the menus are the game's own, on the touch screen: these rows are for the single "
                           "screen, and wait until it's off.");
             ImGui::BeginDisabled(original);
@@ -2731,19 +2900,19 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             ImGui::EndDisabled();
             end_tab_item();
         }
-        if (tab_item("Controls", 3)) {
+        if (tab_item("Controls", 4)) {
             player_changed |= DrawControls(p, scale, label_width, default_focus);
             end_tab_item();
         }
-        if (tab_item("Mods", 4)) {
+        if (tab_item("Mods", 5)) {
             DrawGameMods(default_focus);
             end_tab_item();
         }
-        if (tab_item("Textures", 5)) {
+        if (tab_item("Textures", 6)) {
             DrawTexturePacks(label_width, default_focus);
             end_tab_item();
         }
-        if (tab_item("Cheats", 6)) {
+        if (tab_item("Cheats", 7)) {
             row("Infinite health");
             player_changed |= OnOff("##health", &p.infinite_health);
             default_focus();
@@ -2766,15 +2935,15 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                  "he gets up, so you can vacuum him without the punching bags.");
             end_tab_item();
         }
-        if (tab_item("Achievements", 7)) {
+        if (tab_item("Achievements", 8)) {
             DrawAchievements(default_focus);
             end_tab_item();
         }
-        if (tab_item("Boos", 8)) {
+        if (tab_item("Boos", 9)) {
             DrawBoos(l.active, default_focus);
             end_tab_item();
         }
-        if (l.report_tab && tab_item("Report", 9)) {
+        if (l.report_tab && tab_item("Report", 10)) {
             if (fresh) {
                 Act(OverlayAction::Kind::LauncherReportLogs);   // (the logs as they are now)
                 report_logs_pending = l.report_logs.empty();     // (the game's menu reads them when the tab first opens)

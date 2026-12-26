@@ -4,7 +4,7 @@
 # Compilers: GCC or Clang (MinGW-w64 on Windows). Needs SDL2, Vulkan headers and loader, glslc.
 cmake_minimum_required(VERSION 3.16)
 project(lm_native C CXX)
-set(LM_NATIVE_VERSION "0.0.1r")   # the launcher shows it; the native code's module.json records it
+set(LM_NATIVE_VERSION "0.0.1s")   # the launcher shows it; the native code's module.json records it
 # Where the launcher looks for newer releases (GitHub owner/repository; its releases must be public): their packages,
 # as tools/package names them, update the installation in place (launcher.cpp). A plain variable, not a cache entry, so an
 # older build folder never keeps another.
@@ -213,7 +213,7 @@ set(LM_NATIVE_SOURCES
   runtime/main.c runtime/frame_interp.c runtime/kernel.c runtime/services.c runtime/sysdata.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c runtime/video.c
   runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/motion.c runtime/ir.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
   runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c
-  runtime/log.c runtime/release.c runtime/soc.c runtime/steam_pads.c runtime/steam_controller.c
+  runtime/log.c runtime/release.c runtime/soc.c runtime/uds.c runtime/uds_online.c runtime/netrelay.cpp runtime/steam_pads.c runtime/steam_controller.c
   runtime/lm/settings.cpp runtime/lm/game.cpp runtime/lm/screen.cpp runtime/lm/ui.cpp runtime/lm/cheats.cpp runtime/lm/camera.cpp runtime/lm/glyphs.cpp runtime/lm/texts.cpp runtime/lm/rumble.cpp
   runtime/lm/textures.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   runtime/lm/ini.cpp runtime/lm/user_move.cpp runtime/lm/mods.cpp runtime/lm/patch.cpp runtime/lm/layered_fs.cpp runtime/lm/overlay_host.cpp
@@ -438,6 +438,23 @@ if (UNIX AND NOT APPLE AND NOT ANDROID AND NOT NINTENDO_SWITCH)
     else()
         message(STATUS "polterscreen: no wayland-scanner, wayland-client or libdrm headers, the leased second display is left out")
     endif()
+endif()
+# Co-op's online rooms (runtime/uds_online.c, netrelay.cpp): libdatachannel over Mbed TLS, static, built by
+# tools/build_netdeps.sh into LM_NETDEPS. Without them the program still builds: co-op then plays on one network or by
+# address only (the menu says so).
+set(LM_NETDEPS "" CACHE PATH "tools/build_netdeps.sh's prefix: co-op's online rooms (empty: left out)")
+if (LM_NETDEPS AND EXISTS "${LM_NETDEPS}/lib/libdatachannel.a")
+  set_source_files_properties(runtime/netrelay.cpp PROPERTIES COMPILE_DEFINITIONS "NET_WEBRTC;RTC_STATIC"
+                              INCLUDE_DIRECTORIES "${LM_NETDEPS}/include")
+  set(LM_NET_LIBS ${LM_NETDEPS}/lib/libdatachannel.a ${LM_NETDEPS}/lib/libjuice.a ${LM_NETDEPS}/lib/libusrsctp.a
+                  ${LM_NETDEPS}/lib/libmbedtls.a ${LM_NETDEPS}/lib/libmbedx509.a ${LM_NETDEPS}/lib/libmbedcrypto.a)
+  if (WIN32)
+    list(APPEND LM_NET_LIBS ws2_32 iphlpapi bcrypt crypt32)
+  endif()
+  target_link_libraries(polterscreen PRIVATE ${LM_NET_LIBS})
+  message(STATUS "co-op online rooms: yes (${LM_NETDEPS})")
+else()
+  message(STATUS "co-op online rooms: no (no LM_NETDEPS: tools/build_netdeps.sh)")
 endif()
 if(WIN32)
   enable_language(RC)

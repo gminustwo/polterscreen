@@ -367,6 +367,7 @@ static void deliver_vblank(void) {   /* under G */
     vblank_given_at = gxs_now(); vblanks_given++;
     if (vblank_held_at) { g_gsp_vblank_late_ns += gxs_now() - vblank_held_at; vblank_held_at = 0; }
     stereo_slider();
+    { extern void uds_shared_page(void); uds_shared_page(); }   /* (uds.c: a state made without them cannot keep zeros) */
     if (shmem && shmem->addr) { take_fb_info(0); take_fb_info(1); }
     push_irq(GSP_IRQ_VBLANK_TOP); push_irq(GSP_IRQ_VBLANK_BOTTOM);
 }
