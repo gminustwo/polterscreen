@@ -289,7 +289,8 @@ static void cfg_block(uint32_t id, uint8_t *out, uint32_t size) {
     }
     case 0x000A0002: out[0] = (uint8_t)lm_settings_language(); return;   /* language: the launcher's (English by default) */
     case 0x000B0000: if (size >= 4) { out[2] = 0; out[3] = (uint8_t)country(); } return;   /* country, no province */
-    case 0x000A0000: { const char *n = "PWR"; for (int i = 0; n[i] && 2u * (uint32_t)i + 1 < size; i++) out[2 * i] = (uint8_t)n[i]; return; }   /* username (UTF-16) */
+    case 0x000A0000: { const char *n = lm_settings_player_name(); for (int i = 0; n[i] && i < 10 && 2u * (uint32_t)i + 1 < size; i++) out[2 * i] = (uint8_t)n[i]; return; }   /* username (UTF-16): the player's name (co-op) */
+    case 0x00090000: { extern uint64_t uds_friend_code_seed(void); const uint64_t s = uds_friend_code_seed(); memcpy(out, &s, size < 8 ? size : 8); return; }   /* local friend code seed: this copy's own (uds.c) */
     case 0x000A0001: if (size >= 2) { out[0] = 1; out[1] = 1; } return;   /* birthday: month, day */
     case 0x00070001: out[0] = 1; return;                               /* sound output: stereo */
     case 0x000F0004: out[0] = 0; return;                               /* model: original 3DS */
@@ -443,6 +444,9 @@ static void nfc_handle(KThread *t, uint32_t *cmd, KObject *s) {
 }
 
 void soc_handle(KThread *t, uint32_t *cmd, KObject *s);   /* soc.c: sockets (a Randovania seed's game connection) */
+void uds_handle(KThread *t, uint32_t *cmd, KObject *s);   /* uds.c: local wireless (co-op) */
+void dlp_srvr_handle(KThread *t, uint32_t *cmd, KObject *s);   /* uds.c: Download Play's server (co-op's host) */
+void dlp_fkcl_handle(KThread *t, uint32_t *cmd, KObject *s);   /* uds.c: Download Play's client for a player with the game */
 void soc_state_loaded(void);
 
 static const Service services[] = {
@@ -476,13 +480,13 @@ static const Service services[] = {
     { "nim:aoc", generic_handle },
     { "qtm:u", generic_handle },
     { "cam:u", generic_handle },
-    { "dlp:FKCL", generic_handle },
-    { "dlp:SRVR", generic_handle },
+    { "dlp:FKCL", dlp_fkcl_handle },
+    { "dlp:SRVR", dlp_srvr_handle },
     { "http:C", generic_handle },
     { "ldr:ro", generic_handle },
     { "mic:u", generic_handle },
     { "news:u", generic_handle },
-    { "nwm::UDS", generic_handle },
+    { "nwm::UDS", uds_handle },
     { "ssl:C", generic_handle },
     { "y2r:u", generic_handle },
     { "pxi:dev", generic_handle },

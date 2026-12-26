@@ -79,6 +79,11 @@ void PlayerSettings::Load(const std::string& path) {
         language = 1;   // English
     }
     flag("discord_presence", discord_presence);
+    player_name = file.String("General", "player_name", player_name);
+    join_address = file.String("General", "join_address", join_address);
+    online_mode = std::clamp(static_cast<int>(file.Number("General", "online_mode", online_mode)), 0, 2);
+    flag("online_public", online_public);
+    room_code = file.String("General", "room_code", room_code);
     flag("original_3ds", original_3ds);
     flag("skip_launcher", skip_launcher);
     flag("custom_video", custom_video);
@@ -136,6 +141,11 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("amiibo_mario", amiibo_mario);
     number("language", language);
     flag("discord_presence", discord_presence);
+    file.SetString("General", "player_name", player_name);
+    file.SetString("General", "join_address", join_address);
+    number("online_mode", online_mode);
+    flag("online_public", online_public);
+    file.SetString("General", "room_code", room_code);
     flag("original_3ds", original_3ds);
     flag("skip_launcher", skip_launcher);
     flag("custom_video", custom_video);
@@ -151,6 +161,24 @@ void PlayerSettings::Save(const std::string& path) const {
 
 namespace {
 std::string settings_path;
+// the console's user name, as co-op shows it: up to 10 characters as a 3DS's (UTF-8 kept whole), spaces trimmed;
+// empty: Player
+std::string CoopName(std::string name) {
+    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!name.empty() && space(name.back())) name.pop_back();
+    std::size_t lead = 0;
+    while (lead < name.size() && space(name[lead])) lead++;
+    name.erase(0, lead);
+    std::size_t cut = 0;
+    int chars = 0;
+    while (cut < name.size() && chars < 10) {
+        cut++;
+        while (cut < name.size() && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) cut++;
+        chars++;
+    }
+    name.resize(cut);
+    return name.empty() ? "Player" : name;
+}
 }
 
 extern "C" int lm_settings_load(const char* path) {
@@ -254,6 +282,31 @@ extern "C" int lm_hdr(float* peak, float* paper) {
 
 extern "C" const char* lm_settings_file(void) {
     return settings_path.c_str();
+}
+
+// the player's name as set now (cfg's user name as the game starts; uds.c's node info at each network: a change shows from
+// the next room). The calling thread's copy
+extern "C" const char* lm_settings_player_name(void) {
+    thread_local std::string name;
+    name = CoopName(LM::GetOverlay().GetPlayerSettings().player_name);
+    return name.c_str();
+}
+
+// co-op (uds.c): the hosts the menu's Join address names, as set now (a change counts from the next search)
+extern "C" void lm_settings_join_address(char* out, size_t size) {
+    if (!size) return;
+    const std::string a = LM::GetOverlay().GetPlayerSettings().join_address;
+    std::snprintf(out, size, "%s", a.c_str());
+}
+
+// online rooms (uds_online.c): 0 off, 1 direct first, 2 relay only; the room listed for everyone; the code of a room to
+// join (empty: the public rooms are shown), as set now
+extern "C" int lm_settings_online_mode(void) { return LM::GetOverlay().GetPlayerSettings().online_mode; }
+extern "C" int lm_settings_online_public(void) { return LM::GetOverlay().GetPlayerSettings().online_public ? 1 : 0; }
+extern "C" void lm_settings_room_code(char* out, size_t size) {
+    if (!size) return;
+    const std::string c = LM::GetOverlay().GetPlayerSettings().room_code;
+    std::snprintf(out, size, "%s", c.c_str());
 }
 
 extern "C" float lm_gyro_scale(void) { return LM::Presentation::gyro.load(std::memory_order_relaxed); }

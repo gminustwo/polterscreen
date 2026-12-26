@@ -1567,6 +1567,7 @@ static void init_config_pages(void) {
     wr32(VA_CONFIG + 0x44, 0x02C00000);       /* SYSMEMALLOC */
     wr32(VA_CONFIG + 0x48, 0x01400000);       /* BASEMEMALLOC */
     wr32(VA_SHARED + 0x04, 1);                /* RUNNING_HW: product */
+    { extern void uds_shared_page(void); uds_shared_page(); }   /* the wireless address and link level (uds.c) */
 }
 
 void k_init(void) {

@@ -24,6 +24,9 @@ have been played. The rest of the mansion has not been tried yet.
   settings); one button opens it whole, and the controller changes its page and floor, zooms, moves the zoomed map and chooses
   ghosts and items. The mouse presses its buttons too.
 - **Aim your way**: the right stick, the mouse, or the gyro of a controller that has one (all four directions).
+- **Co-op with Gooigi** between two computers: the lab's **Play Co-op** on the same network by itself, or over the internet
+  with a room code through a private relay (no router setup, and neither player sees the other's address). See
+  [Playing co-op](#playing-co-op).
 - **30 FPS as the game runs it, or 60, 90, 120 and 144 FPS** by frame interpolation (pictures between the game's frames).
 - **Up to 4K internal resolution** (9x, 2160 lines) and beyond, FSR 1 upscaling, FXAA, anisotropic filtering, video presets;
   Vulkan or OpenGL.
@@ -103,10 +106,29 @@ The settings menu (F1, Back + Start) has these tabs:
   16:10, 4:3 mode, HDR, stereoscopic 3D, FXAA, smooth texture packs, GameCube colors, brightness, contrast and saturation, internal
   resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90, 120, 144), V-Sync, the FPS counter, the menu's size; for
   slower computers, power-saving waits and the graphics API (Vulkan or OpenGL).
+- **CO-OP**: your player name, the host's address for joining over the internet without a room, online play (private
+  relay, direct first, or off), the room code of a friend's room, public rooms, and your own room's code.
 - **HUD**: the HUD shown or hidden, its size, and whether it keeps to the middle 16:9 on ultrawide screens; the map in play (its
   corner, size and opacity, or off); the Game Boy Horror's size and how dark the game behind it is.
 - **CONTROLS**, **MODS** (in `user/mods/game/`), **TEXTURES** (packs in `user/mods/textures/`, preloading, and dumping the game's
   own textures for making packs), **CHEATS**, **ACHIEVEMENTS** and **REPORT** (your session logs, and the bug report form).
+
+## Playing co-op
+
+The 3DS game's co-op needs a second 3DS with its own copy of the game; Polterscreen carries it between two computers, each
+with its own copy of Polterscreen and of the game, over your network or over the internet through room codes.
+
+- **Host:** in the lab, choose **Play Co-op**, then **Create a room**. The room's code shows under the game's box and in the
+  menu (F1 or Back + Start, CO-OP tab): give it to your friend. When their name shows, press **Start**.
+- **Join:** in the menu's CO-OP tab, type the code in **Room code**, close the menu, then in the lab choose **Play Co-op**,
+  **Search for a room**. The host's name shows up there; choose it. You play as Gooigi.
+- **Online play** (CO-OP tab) chooses how: **private relay** (the default: both players' play goes through the relay,
+  and neither sees the other's address), **direct first** (the two computers connect straight to each other when they can,
+  else through the relay; they may see each other's address), or **off** (this network only). **Public rooms** lists the
+  rooms you create for everyone, so a friend can join without the code.
+- On the same network no code is needed: Search for a room finds the host as on a 3DS. **Join address** takes a host's
+  address on another network if you'd rather not use a room (the host's router must forward UDP port 46130).
+- **Player name** (CO-OP tab) is the name the other player sees.
 
 ## Saves
 
@@ -117,7 +139,10 @@ replaces go to `user/lm/save-backups/` first. Save states are in `user/states/` 
 ## Known issues
 
 - Most of the mansion has not been played in Polterscreen yet, its bosses and the results screens among it.
-- Co-op with Gooigi needs a second 3DS in the original, and is not available.
+- Co-op has been played in the lab and the Foyer so far, not yet through the rest of the mansion.
+- On a Steam Deck, the first time something new appears (a room, an effect), the Deck can stop for several seconds while it
+  builds its shaders; in co-op the other player's game then ends the connection. The Deck's frame interpolation (60 FPS and
+  up) is also too slow there for now: play co-op on a Deck at 30 FPS.
 - With OpenGL (graphics without Vulkan 1.3), 60 FPS is the most that keeps up.
 - The save import has not been tried yet.
 
@@ -162,8 +187,9 @@ blended for the faster frame rates.
 ## Build
 
 No dump is needed to build: the program holds nothing from the game. It needs CMake, Ninja, GCC or Clang, SDL2, the Vulkan
-headers and loader, glslc (or glslangValidator), zstd, and libpng with zlib. The version is `LM_NATIVE_VERSION` in
-`native/CMakeLists.txt`.
+headers and loader, glslc (or glslangValidator), zstd, and libpng with zlib; online co-op also needs libdatachannel and its
+libraries, which `tools/build_netdeps.sh <prefix>` builds from pinned sources (pass the prefix as `-DLM_NETDEPS=<prefix>`;
+without it the build has co-op on the same network only). The version is `LM_NATIVE_VERSION` in `native/CMakeLists.txt`.
 
 ### Windows (MSYS2 UCRT64)
 
@@ -203,5 +229,6 @@ the native *Super Mario 3D Land* and *Metroid: Samus Returns* ports: their recom
 
 `native/` is GPL-3.0-or-later (`native/LICENSE`); `src/` and `tools/` are GPL-2.0-or-later (`license.txt`). Dear ImGui, AMD
 FidelityFX FSR 1, RetroAchievements' rcheevos (`externals/rcheevos`) and Project Nayuki's QR Code generator
-(`externals/qrcodegen`) are MIT. *Luigi's Mansion* belongs to
+(`externals/qrcodegen`) are MIT. Online co-op uses libdatachannel and libjuice (MPL 2.0), usrsctp (BSD), plog (MIT) and Mbed
+TLS (Apache 2.0); the packages carry each license beside the program. *Luigi's Mansion* belongs to
 Nintendo; this project contains none of it and is not affiliated with Nintendo.

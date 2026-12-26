@@ -78,6 +78,12 @@ struct PlayerSettings {
     bool amiibo_mario = false;
     int language = 1; ///< One of Languages
     bool discord_presence = true; ///< runtime/lm/discord.cpp
+    // Co-op with a friend over the network (runtime/uds.c, uds_online.c; the menu's CO-OP tab)
+    std::string player_name;  ///< The console's user name as the game reads it, up to 10 characters; empty: "Player"
+    std::string join_address; ///< Hosts a search asks besides this network's, "host[:port],..." (uds.c)
+    int online_mode = 2;      ///< Online rooms (uds_online.c): 0 off, 1 direct first, 2 private relay only (the default)
+    bool online_public = false; ///< This copy's rooms listed for everyone (else joined by their code)
+    std::string room_code;    ///< A friend's room to join, by its code (empty: the public rooms show)
     bool original_3ds = false;    ///< 3DS mode, from the game's next start
     /// (Not the Android app.) Started on its own, the program plays at once, as polterscreen-direct does; the launcher still
     /// opens when the game can't start, a newer release waits, the game crashed or its menu's Quit to the launcher asked.
@@ -545,6 +551,7 @@ private:
     void DrawAmiiboChecks(float width, float height);
     void PackCheckPicture();
     void DrawHint(float scale, float width, float height);
+    void DrawCoopNotice(float scale, float width, float height);
     void DrawFrames(float width, float height);
     void DrawFps(float scale, float width);
     void DrawAchievementToast(float scale, float width);

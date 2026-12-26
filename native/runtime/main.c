@@ -1363,6 +1363,7 @@ int main(int argc, char **argv) {
     video_shutdown();
     lm_discord_stop();   /* the Discord presence cleared */
     lm_report_stop();    /* a bug report under way stopped (lm/launcher.cpp) */
+    { extern void nr_shutdown(void); nr_shutdown(); }   /* co-op's online links closed while their library still stands (netrelay.cpp) */
     recomp_saves_finish();   /* save sync: a save not sent yet goes to the server (a few seconds at most, the window closed) */
 #ifndef _WIN32
     /* Linux and macOS: end here, without exit()'s static destructors. The guest threads, the GX worker and the texture packs'
