@@ -32,7 +32,7 @@
 #include "cpu.h"
 extern "C" uint32_t k_region_state(uint32_t addr);   // kernel.c
 
-extern "C" uint32_t lm_cheats_active(void);   // lm/cheats.cpp
+extern "C" uint32_t lm_cheats_counted(void);   // lm/cheats.cpp
 namespace {
 
 enum class Kind {
@@ -190,7 +190,7 @@ extern "C" void lm_achievements_frame(int mansion) {
         std::memcpy(had, now, sizeof had);
         return;
     }
-    const bool cheating = lm_cheats_active() != 0;   // (in co-op the session's: lm/cheats.cpp)
+    const bool cheating = lm_cheats_counted() != 0;   // (in co-op the session's, game options left out: lm/cheats.cpp)
     for (int i = 0; i < Count; i++) {
         if (now[i] && !had[i]) {
             if (cheating) std::fprintf(stderr, "[achievement] %s happened with a cheat on: not earned\n", List[i].title);

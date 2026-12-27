@@ -63,6 +63,9 @@ struct PlayerSettings {
     int stereo = 0;             ///< Stereoscopic 3D: 0 off, 1 side by side at half width, 2 at full width
     float stereo_depth = 1.f;   ///< The 3DS's 3D slider (StereoDepthMin..StereoDepthMax; 1 its top)
     bool stereo_swap = false;
+    /// A punching bag swung into Biff Atlas (the Rec Room's weightlifter) with the Poltergust hits him as a punched one
+    /// does (lm/cheats.h BiffSwings, a game option, not a cheat); off: only a punched bag, as in the original
+    bool biff_swings = true;
     // Cheats (lm/cheats.h)
     bool infinite_health = false;
     bool infinite_element = false;
