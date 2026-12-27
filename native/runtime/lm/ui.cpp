@@ -156,6 +156,7 @@ struct State {
     bool gallery = false;        // a page of the gallery's (Lb_Gallery*)
     uint32_t dialog = 0;         // the game's box of words over the screen (Cm_Dialog's view)
     bool save = false;           // the save screen (Cm_Save_T, with Cm_FileSelect_B under it)
+    bool files = false;          // the file select (Tl_FileSelect_T, with Cm_FileSelect_B under it)
     uint32_t labo = 0;           // the lab's touch-screen view (Lb_Labo_B: its menu's buttons, Back and Confirm)
     uint32_t message_body = 0;   // the message box's body (Cm_Message: E. Gadd's words and the choices under them)
     uint32_t message_view = 0;
@@ -177,8 +178,9 @@ struct MapFrame { float x, y, w, h, alpha; } map_now{};
 // The top screen's part smaller and moved up, the touch screen's panel (a file's data, what a menu's entry does) and its two button
 // bars under it, without its own backgrounds: the top part's fills the view.
 struct Deck { std::string_view layout; float scale, y; };   // y: the middle, in the view's pixels up from its own
+constexpr float FileDeck = .70f, FileDeckUp = 48.f;   // the file select's top part (FilePictures)
 constexpr Deck Decks[] = {
-    {"Tl_Title_T", 1.f, 0.f}, {"Tl_FileSelect_T", .70f, 48.f}, {"Tl_Option_T", .56f, 56.f}, {"Cm_Save_T", .62f, 52.f}, {"Cm_Pose_T", .56f, 50.f},
+    {"Tl_Title_T", 1.f, 0.f}, {"Tl_FileSelect_T", FileDeck, FileDeckUp}, {"Tl_Option_T", .56f, 56.f}, {"Cm_Save_T", .62f, 52.f}, {"Cm_Pose_T", .56f, 50.f},
     {"Cm_OptionBright", .62f, 44.f},
 };
 // A pane of a layout moved (x, y up, in its parent's pixels) and scaled about its own middle; scale 0: not drawn. Under: the pane
@@ -745,6 +747,104 @@ bool Under(uint32_t root, uint32_t pane) {
     return false;
 }
 
+// Under top only these panes drawn, and the panes they hang from (none of their other parts): the rest hidden, the kept ones
+// shown whatever the game's own fades have them at
+void Only(uint32_t top, const uint32_t* keep, int n, int& left) {
+    const uint32_t count = std::min<uint32_t>(rd32(top + Children), 400), list = rd32(top + ChildList);
+    if (count && !Mapped(list)) return;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t q = rd32(list + 4 * i);
+        if (!Mapped(q) || left-- <= 0) continue;
+        bool kept = false, above = false;
+        for (int j = 0; j < n; j++) { if (keep[j] == q) kept = true; else if (keep[j] && Under(q, keep[j])) above = true; }
+        if (!kept && !above) { Hide(q); continue; }
+        Keep(q + Alpha); g_mem[q + Alpha] = 255;
+        if (above) Only(q, keep, n, left);
+    }
+}
+// a pane's place and size in its view's root's pixels (x, y up from its middle), whatever the panes above it are moved and
+// scaled by
+void PutAt(uint32_t view, uint32_t pane, float x, float y, float size) {
+    uint32_t up[40];
+    int n = 0;
+    for (uint32_t q = rd32(pane + Parent); Mapped(q) && q != view + Root && n < 40; q = rd32(q + Parent)) up[n++] = q;
+    float ox = 0.f, oy = 0.f, sx = 1.f, sy = 1.f;
+    while (n-- > 0) { ox += Rf(up[n] + X) * sx; oy += Rf(up[n] + Y) * sy; sx *= Rf(up[n] + ScaleX); sy *= Rf(up[n] + ScaleY); }
+    const float own_x = Rf(pane + ScaleX), own_y = Rf(pane + ScaleY);
+    if (sx <= 0.f || sy <= 0.f || own_x <= 0.f || own_y <= 0.f) return;
+    Set(pane + X, (x - ox) / sx); Set(pane + Y, (y - oy) / sy);
+    Scale(pane, size / sx / own_x, size / sy / own_y);
+}
+
+/* ---- The file select across the view ----
+   The three files' pictures larger, at the middles of the view's thirds, and under each what the touch screen's box says of
+   that file, in the box's own lettering and the game's own words: each mode's name, how far it got and its money; "B Back"
+   under the first file and "A Confirm" under the last; the box itself not drawn (2026-12-26, the user, with a drawing over the
+   file select: "the bottom screen part can be removed ... you should be able to greatly increase and spread out the file
+   selects. the relevant info from each file can be displayed below and spread accross"). The game has one box, for the file
+   the cursor is on, and a pane of it can be drawn only once a frame (what it draws reaches the GPU from its own memory at the
+   frame's end: drawn again elsewhere, the second draw stood for both), so the three files' lines are three of the touch
+   screen's texts, in the box's lettering (FileWords). Choosing the mansion stays the lab's, as in the game: the box's tabs
+   only showed a mode's record. (PWR_LM_FILES_AS_GAME=1: as the game's, the box under the pictures) */
+constexpr float FilePicY = 28.f;          // the pictures' middle (the view's pixels up from its middle)
+constexpr float FilePic = 128.f, FilePicUp = 11.f;   // a picture (I_Data_00): its width and its middle above its pane's, in its layout
+constexpr float FileSpread = 118.f;       // the layout's own, from one file's pane to the next
+constexpr float FileDataSelectY = -22.f;  // (N_DataSelect_00, the three, in its layout)
+constexpr float FileGap = 16.f;           // between two pictures, at the least
+constexpr float FileLinesTop = -40.f;     // the first line's middle
+constexpr float FileLineHalf = 6.75f;     // half a line, at FileLineScale (a text's lines stand around its pane's middle)
+constexpr float FileLineScale = .62f;     // their lettering's size (the box's: .45 at the 3DS's size)
+constexpr float FileButtonsBack = 8.f, FileButtonsConfirm = 9.7f;   // "B Back" and "A Confirm": their middles left of their panes' (in their layout)
+bool files_ok = true;      // each file's records where the game keeps them (FileLayout)
+int file_lines[3];         // how many lines each file's text has
+/* A file chosen, the game's menu for it (Start Game, Copy Data...: N_MenuSelect_00) comes in beside its picture, which goes left
+   of it as the others go (their N_InOut_00 to nothing), and the header (N_Info_00) goes; Copy Data's "Where do you want to copy
+   to?" (N_DataCopy_00) puts the three where the game has them for it. As either comes, the pictures go back to the game's
+   places and sizes and the chosen file's lines to the middle, under the menu, the others' going with their pictures (where the
+   game's box had the chosen file's alone). From Tl_FileSelect_T's draw, for Cm_FileSelect_B's */
+float file_menu = 0.f;     // how far the game's own places have come back (0 to 1)
+int file_chosen = -1;      // the file it is for (-1: not yet known)
+bool FilesWanted() {
+    static const bool as_game = [] { const char* e = std::getenv("PWR_LM_FILES_AS_GAME"); return e && *e == '1'; }();
+    return !as_game && st.files && !st.bright && !st.save;
+}
+bool FilesAcross() { return FilesWanted() && files_ok; }
+float FileColumn() { return std::min(WideWidth() / 3.f, 200.f); }   // from one file's middle to the next
+float FilePicScale() { return std::clamp((FileColumn() - FileGap) / (FilePic * FileDeck), 1.f, 1.25f); }
+
+// Tl_FileSelect_T's pictures (before its root is made FileDeck and moved up FileDeckUp: ViewHook), from where the game has them
+// (they move with its own animations still)
+void FilePictures(uint32_t view) {
+    uint32_t pics[3];
+    for (int i = 0; i < 3; i++) {
+        const char n[] = {'P', '_', 'D', 'a', 't', 'a', '_', '0', static_cast<char>('0' + i), 0};
+        pics[i] = Find(view, n);
+    }
+    float w = 0.f;   // (the menu, the copy's "Where do you want to copy to?", the header gone: between the two, the game's own)
+    for (const char* n : {"N_MenuSelect_00", "N_DataCopy_00"}) if (const uint32_t q = Find(view, n)) w = std::max(w, g_mem[q + Alpha] / 255.f);
+    if (const uint32_t q = Find(view, "N_Info_00")) w = std::max(w, 1.f - g_mem[q + Alpha] / 255.f);
+    const float across = 1.f - w;
+    if (w <= 0.f) file_chosen = -1;
+    else {   // (the one whose N_InOut_00 stays: while all three are still there, the one already known)
+        int most = -1, best = -1;
+        bool same = true;
+        for (int i = 0; i < 3; i++) {
+            int left = 40;
+            const uint32_t io = pics[i] ? Find(pics[i], Hash("N_InOut_00"), left) : 0;
+            const int a = io ? g_mem[io + Alpha] : -1;
+            if (most >= 0 && a != most) same = false;
+            if (a > most) { most = a; best = i; }
+        }
+        if (!same) file_chosen = best;
+    }
+    file_menu = w;
+    const float f = 1.f + (FilePicScale() - 1.f) * across, col = FileColumn() / FileDeck;
+    if (const uint32_t d = Find(view, "N_DataSelect_00"))
+        Set(d + Y, Rf(d + Y) + ((FilePicY - FileDeckUp) / FileDeck - FilePicUp * f - FileDataSelectY) * across);
+    for (int i = 0; i < 3; i++)
+        if (const uint32_t p = pics[i]) { Set(p + X, Rf(p + X) + static_cast<float>(i - 1) * (col - FileSpread) * across); Scale(p, f, f); }
+}
+
 /* ---- The lab's amiibo entry as a list of the game's own ----
    On the 3DS the entry asks for an amiibo on the NFC reader, which a PC has none of. Here choosing it turns the lab's menu into
    the game's four amiibo functions (lm/amiibo.cpp) in the same box, words, font, glove and sounds: up and down move the game's
@@ -821,16 +921,131 @@ uint32_t Call(CPU* c, uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2
     return r0;
 }
 uint32_t Words(uint32_t pane) { return Mapped(pane) && rd32(pane) == TextMethods ? rd32(pane + Ami::TextObject + Ami::TextMessage) : Ami::None; }
-// a text pane laid out again: from message `number`, or from `words` lent that number
-void Say(CPU* c, uint32_t pane, uint32_t number, const char* words) {
+// a text pane laid out again: from message `number`, or from `words` lent that number; in its own lettering, or font's
+void Say(CPU* c, uint32_t pane, uint32_t number, const char* words, uint32_t font = 0) {
     if (!Mapped(pane) || rd32(pane) != TextMethods || number == Ami::None) return;
     const uint32_t text = pane + Ami::TextObject;
     uint32_t saved[2];
     if (words && !lm_texts_lend(number, words, saved)) return;
-    Call(c, Ami::SetText, text, number, rd32(text + Ami::TextFont), 0);
+    Call(c, Ami::SetText, text, number, font ? font : rd32(text + Ami::TextFont), 0);
     if (words) lm_texts_return(number, saved);
 }
 uint32_t RowText(uint32_t unit, uint32_t i) { return rd32(unit + Ami::Rows + Ami::RowSize * i + Ami::RowText); }
+
+/* Each file's lines (FilesAcross), the game's own words for what its box says of the file the cursor is on (0x244B68): a
+   mode's name (message 0x54 "Mansion", 0x55 the hidden mansion's), how far it got (13 + the area up to the fourth, then 0xA2,
+   0xA3) and its money (with the box's "G", T_Gold_00's), each mode the file has played; a file with none, T_NoData_00's words.
+   From each file's record of each mode: 16 bytes each, the mansion's three at the file select's view - 0x6310 + 0x8C40, the
+   hidden mansion's three 0x30 on (the money at 0, the file at 4, the mode at 5, the area at 6, kept at 0xB).
+   In three of the touch screen's texts: T_NoData_00 (the box's lettering) and the two of the brightness screen's description
+   (Cm_FileSelect_B's too, with no words until that screen opens), spaced as T_NoData_00 and all three lent T_NoData_00's
+   message (a message sets its words' size too: the mansion's name, a tab's, laid them out at three quarters). A text's words
+   take room in its own memory, and the box's others had too little (T_Area_00 and T_DataMode_00: 0xC0 bytes, four lines of 50
+   letters and more showed nothing; T_NoData_00: 0x100, enough for the most a file says here, which goes to the descriptions').
+   Each says its own words again before the game shows it otherwise (FileWordsBack). False: the records are not where they
+   should be (the box as the game has it) */
+constexpr uint32_t FileOwner = 0x6310, FileRecords = 0x8C40, FileRecord = 0x10, FileHidden = 0x30;
+constexpr uint32_t TextCharSpace = 0xAC, TextLineSpace = 0xB0;   // a text object's (its letters' and lines' spacing)
+constexpr const char* FileTexts[3] = {"T_Description_00", "T_Description_01", "T_NoData_00"};
+uint32_t file_text[3];                 // the text each file's lines are in
+uint32_t texts_own[3];                 // FileTexts' own words (their messages), while they say a file's
+uint32_t texts_as[3];                  // the message each was last lent (the game's own words since, when it says another)
+bool texts_blank[3];                   // left saying nothing (they had no words of their own: the descriptions', until the brightness screen)
+bool texts_lent = false;
+std::string Plain(uint32_t number) {
+    char b[256];
+    return number != Ami::None && lm_texts_plain(number, b, sizeof b) ? std::string(b) : std::string();
+}
+bool FileWords(CPU* c, uint32_t view) {
+    const uint32_t records = view - FileOwner + FileRecords;
+    for (uint32_t i = 0; i < 6; i++) {
+        const uint32_t r = records + (i / 3) * FileHidden + (i % 3) * FileRecord;
+        if (!Mapped(r) || g_mem[r + 4] != i % 3 || g_mem[r + 5] != i / 3) {
+            static int told; if (!told++) std::fprintf(stderr, "lm: ui: the file select's records are not where expected (%08x): its box as the game has it\n", r);
+            return false;
+        }
+    }
+    uint32_t texts[3];
+    for (int i = 0; i < 3; i++) if (!(texts[i] = Find(view, FileTexts[i])) || rd32(texts[i]) != TextMethods) return false;
+    for (int i = 0; i < 3; i++) {   // (the game's words, taken before they are lent, or when the game has said others since)
+        const uint32_t w = Words(texts[i]);
+        if (!texts_lent || w != texts_as[i]) texts_own[i] = texts_blank[i] && w == texts_as[i] ? Ami::None : w;
+    }
+    if (texts_own[2] == Ami::None) return false;
+    const std::string gold = Plain(Words(Find(view, "T_Gold_00"))), none = Plain(texts_own[2]);
+    std::string say[3];
+    for (uint32_t f = 0; f < 3; f++) {
+        struct Mode { std::string name, how, money; } modes[2];
+        int n = 0;
+        for (uint32_t m = 0; m < 2; m++) {
+            const uint32_t r = records + m * FileHidden + f * FileRecord;
+            if (!g_mem[r + 0xB]) continue;
+            Mode& d = modes[n++];
+            d.name = Plain(m ? 0x55 : 0x54);
+            const int area = static_cast<int8_t>(g_mem[r + 6]);
+            if (const uint32_t w = area >= 0 && area < 4 ? 13u + static_cast<uint32_t>(area) : area == 4 ? 0xA2u : area == 5 ? 0xA3u : 0u) d.how = Plain(w);
+            d.money = std::to_string(rd32(r));   // (with the game's commas: "60,635,000")
+            for (int at = static_cast<int>(d.money.size()) - 3; at > 0; at -= 3) d.money.insert(static_cast<size_t>(at), ",");
+            if (!gold.empty()) d.money += " " + gold;
+        }
+        // one mode: a line each, as the box; both: each one's name, then how far and its money on one line (four lines)
+        std::string& s = say[f];
+        if (n == 0) s = none;
+        else if (n == 1) s = modes[0].name + '\n' + (modes[0].how.empty() ? "" : modes[0].how + '\n') + modes[0].money;
+        else
+            for (int i = 0; i < 2; i++) s += (i ? "\n" : "") + modes[i].name + '\n' + (modes[i].how.empty() ? "" : modes[i].how + "   ") + modes[i].money;
+        file_lines[f] = 1 + static_cast<int>(std::count(s.begin(), s.end(), '\n'));
+    }
+    // T_NoData_00 for the file that says least, the descriptions' for the others
+    int least = 2;
+    for (int f = 0; f < 2; f++) if (say[f].size() < say[least].size()) least = f;
+    for (int f = 0, d = 0; f < 3; f++) file_text[f] = f == least ? texts[2] : texts[d++];
+    const uint32_t font = rd32(texts[2] + Ami::TextObject + Ami::TextFont);
+    for (int i = 0; i < 2; i++) {
+        Set(texts[i] + Ami::TextObject + TextCharSpace, Rf(texts[2] + Ami::TextObject + TextCharSpace));
+        Set(texts[i] + Ami::TextObject + TextLineSpace, Rf(texts[2] + Ami::TextObject + TextLineSpace));
+    }
+    texts_lent = true;
+    for (int f = 0; f < 3; f++) {
+        const int i = file_text[f] == texts[2] ? 2 : file_text[f] == texts[1] ? 1 : 0;
+        texts_as[i] = texts_own[2];
+        texts_blank[i] = false;
+        Say(c, file_text[f], texts_as[i], say[f].c_str(), font);
+    }
+    return true;
+}
+// FileTexts saying their own words again, before the game shows them otherwise (the brightness screen, the file select as the
+// game has it); not in the draw that shows a file's: the GPU reads a text's letters from its own memory at the frame's end
+void FileWordsBack(CPU* c, uint32_t view) {
+    if (!texts_lent) return;
+    texts_lent = false;
+    for (int i = 0; i < 3; i++)   // (one the game has given words since, as it gave them: the brightness screen's description)
+        if (const uint32_t t = Find(view, FileTexts[i]); t && Words(t) == texts_as[i]) {
+            texts_blank[i] = texts_own[i] == Ami::None;
+            if (texts_blank[i]) Say(c, t, texts_as[i], "");
+            else Say(c, t, texts_own[i], nullptr);
+        }
+}
+// Cm_FileSelect_B at the file select (after Arrange): its three texts alone (FileWords), each file's under its picture, top to
+// top; "B Back" and "A Confirm" under the first and last files
+void FileLayout(CPU* c, uint32_t view) {
+    files_ok = FileWords(c, view);
+    if (!files_ok) { FileWordsBack(c, view); return; }
+    for (const char* n : {"N_Info_03", "N_Description_00"})   // (the file's box and the description's: these texts alone)
+        if (const uint32_t box = Find(view, n)) { Keep(box + Alpha); g_mem[box + Alpha] = 255; int left = 400; Only(box, file_text, 3, left); }
+    const float col = FileColumn(), w = file_menu;
+    for (int f = 0; f < 3; f++) {
+        const bool chosen = f == file_chosen;
+        PutAt(view, file_text[f], static_cast<float>(f - 1) * col * (chosen ? 1.f - w : 1.f), FileLinesTop - FileLineHalf * static_cast<float>(file_lines[f] - 1), FileLineScale);
+        if (!chosen && w > 0.f) { Keep(file_text[f] + Alpha); g_mem[file_text[f] + Alpha] = static_cast<uint8_t>(255.f * (1.f - w)); }
+    }
+    const uint32_t ops = Find(view, "N_ButtonOp_00");
+    const float bs = ops ? Rf(ops + ScaleX) : 0.f;
+    if (bs > 0.f) {
+        if (const uint32_t q = Find(view, "P_ButtonReturn_00")) Set(q + X, Rf(q + X) + (-col / bs + FileButtonsBack) - (-83.f));
+        if (const uint32_t q = Find(view, "P_ButtonDecade_00")) Set(q + X, Rf(q + X) + (col / bs + FileButtonsConfirm) - 83.f);
+    }
+}
 constexpr uint32_t AmiMagic = 0x4C494D41;   // "AMIL"
 void AmiLoad() {
     const uint32_t at = lm_texts_kept();
@@ -1070,6 +1285,7 @@ void ViewHook(CPU* c) {
             Edges(view);
         }
         Arrange(view, name);
+        if (name == "Tl_FileSelect_T" && FilesAcross()) FilePictures(view);
         float scale = 1.f, up = 0.f;
         bool listed = false;
         for (const Deck& d : Decks) if (d.layout == name) { scale = d.scale; up = d.y; listed = true; }
@@ -1109,6 +1325,7 @@ void ViewHook(CPU* c) {
     Scale(root, at.scale * k, at.scale);
     Fade(root, at.alpha);
     Arrange(view, name);
+    if (name == "Cm_FileSelect_B") { if (FilesWanted()) FileLayout(c, view); else FileWordsBack(c, view); }
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
     if (at.map) MapPanel(view, at);
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
@@ -1187,6 +1404,7 @@ void Look() {   // the screens that are up
                 if (name.substr(0, 10) == "Lb_Gallery") s.gallery = true;
                 if (name == "Cm_Dialog") s.dialog = v;
                 if (name == "Cm_Save_T") s.save = true;
+                if (name == "Tl_FileSelect_T") s.files = true;
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
                    stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
                    menu it has the same problem") */
