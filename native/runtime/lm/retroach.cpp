@@ -50,6 +50,9 @@
 #include <unistd.h>
 extern char** environ;
 #endif
+#ifndef _WIN32
+#include <sys/stat.h>   // chmod: the login file only you can read (Android has no spawn.h, but has this)
+#endif
 
 #include "rc_api_runtime.h"
 #include "rc_api_user.h"
