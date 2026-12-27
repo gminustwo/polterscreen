@@ -477,8 +477,7 @@ void PlayerSettings::Publish() const {
     Cheats::enabled = (s.infinite_health ? Cheats::InfiniteHealth : 0u) |
                       (s.infinite_element ? Cheats::InfiniteElement : 0u) |
                       (s.fast_walk ? Cheats::FastWalk : 0u) | (s.no_fright ? Cheats::NoFright : 0u) |
-                      (s.instant_capture ? Cheats::InstantCapture : 0u) | (s.biff_down ? Cheats::BiffDown : 0u) |
-                      (s.biff_swings ? Cheats::BiffSwings : 0u);
+                      (s.instant_capture ? Cheats::InstantCapture : 0u) | (s.biff_swings ? Cheats::BiffSwings : 0u);
 }
 
 Overlay::Overlay() {
@@ -2937,10 +2936,12 @@ void Overlay::DrawMenu(float scale, bool appearing) {
             row("Instant capture");
             player_changed |= OnOff("##capture", &p.instant_capture);
             Note("A ghost the Poltergust 3000 is pulling loses all its health at once and is caught.");
-            row("Biff Atlas without the punching bags");
-            player_changed |= OnOff("##biff", &p.biff_down);
-            Note("Biff Atlas, the weightlifter in the Rec Room, falls down as if a punching bag hit him, and again each time "
-                 "he gets up, so you can vacuum him without the punching bags.");
+            // (2026-12-26, the user: "instead of the biff cheat just add a hint in the cheat box there instead bc it wasn't
+            // obviously you were supposed to hit triangle there"; the game's X, named for the device in use)
+            Section("HINT");
+            Note(ButtonGlyphs::Keys("Biff Atlas, the weightlifter in the Rec Room: stand by a punching bag, facing it with "
+                                    "him on its far side, and press {X} to punch it into him. Three hits knock him down; "
+                                    "then vacuum him up.").c_str());
             end_tab_item();
         }
         if (tab_item("Achievements", 8)) {
