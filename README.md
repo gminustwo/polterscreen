@@ -12,8 +12,8 @@ a button.
 Polterscreen holds nothing from the game. You supply your own decrypted dump of *Luigi's Mansion* (the North American release);
 the launcher builds the native code from it once.
 
-**Status: early.** The title, the menus, the opening, E. Gadd's lab, the training room, the gallery and the mansion's first rooms
-have been played. The rest of the mansion has not been tried yet.
+**Status: early.** The whole game has been played through on Windows, from the opening to King Boo, with all 50 Boos, and
+much of it on a Steam Deck and a Mac. The Hidden Mansion (after the ending) has not been played through yet.
 
 ## Features
 
@@ -143,7 +143,8 @@ replaces go to `user/lm/save-backups/` first. Save states are in `user/states/` 
 
 ## Known issues
 
-- Most of the mansion has not been played in Polterscreen yet, its bosses and the results screens among it.
+- The Hidden Mansion has not been played through in Polterscreen yet.
+- The Android app has not been tried on a phone or tablet yet.
 - Co-op has been played in the lab and the Foyer so far, not yet through the rest of the mansion.
 - On a Steam Deck, the first few seconds in a room whose shaders the Deck hasn't built yet run slower (they are kept for
   the next time). To skip that, copy `pwr_shaders.bin` from beside the program on a PC where you've played further to the
