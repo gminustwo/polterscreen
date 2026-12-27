@@ -39,7 +39,7 @@ have been played. The rest of the mansion has not been tried yet.
   controller's letters or your keyboard's keys, as you have them bound.
 - A launcher, a settings menu (F1, or Back + Start on a controller), rebinding, rumble, save states (Back + RB saves, Back + LB
   loads), fast-forward (held), cheats (infinite health, infinite elements, walking twice as fast, no frights when a ghost
-  appears, instant capture, Biff Atlas without the punching bags), a Boo checklist (the menu's BOOS tab: each of the 50, where
+  appears, instant capture, and a hint for hitting Biff Atlas), a Boo checklist (the menu's BOOS tab: each of the 50, where
   it hides and whether your file has caught it), a log of every play session, in-game updates, game mods, and texture packs
   in Azahar's format.
 - The launcher and the game open in a 16:9 window sized to your display (or fullscreen, with the DISPLAY tab's Fullscreen).
@@ -100,8 +100,9 @@ flashlight's behavior and how Luigi walks are the game's own options (its pause 
 
 The settings menu (F1, Back + Start) has these tabs:
 
-- **GAME**: volume, 3DS mode (from the next start), quick save and load, restart, quit. In the launcher: the game file, the
-  native code, the language, saves import, updates, and the amiibo functions (AMIIBO).
+- **GAME**: volume, 3DS mode (from the next start), punching bags that hit Biff Atlas when swung into him with the
+  Poltergust (on by default; off, only a punched bag hits him, as in the original), quick save and load, restart, quit. In
+  the launcher: the game file, the native code, the language, saves import, updates, and the amiibo functions (AMIIBO).
 - **DISPLAY**: video presets, fullscreen, the display the game opens on (with two or more connected), widescreen, ultrawide, fill
   16:10, 4:3 mode, HDR, stereoscopic 3D, FXAA, smooth texture packs, GameCube colors, brightness, contrast and saturation, internal
   resolution, anisotropic filtering, upscaling, frame rate (30, 60, 90, 120, 144), V-Sync, the FPS counter, the menu's size; for
