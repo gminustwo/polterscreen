@@ -232,6 +232,9 @@ constexpr Part Parts[] = {
     {"Lb_GalleryAchievement_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryAchievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
     {"Lb_GalleryAchievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryAchievement_B", "W_Button_00", 0, 0, 0, "P_ButtonDecide_00"},
     {"Lb_GalleryAchievement_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonDecide_00"}, {"Lb_GalleryAchievement_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonDecide_00"},
+    // a portrait battle's results: the touch screen's backdrop and its glow (over the middle, they hid the top screen's results
+    // under them; the panel of each player's attacks, downs and damage, shown in co-op, stays)
+    {"Mn_BossRetry_B", "I_BG_00", 0, 0, 0}, {"Mn_BossRetry_B", "P_LaboAdd_00", 0, 0, 0},
     // the gallery's portrait: "Back" and "Portrait Battle" without their wooden plates
     {"Lb_GalleryPicture_B", "W_Button_00", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryPicture_B", "W_OperationButton_01__00", 0, 0, 0, "P_ButtonReturn_00"},
     {"Lb_GalleryPicture_B", "W_OperationButton_01__02", 0, 0, 0, "P_ButtonReturn_00"}, {"Lb_GalleryPicture_B", "W_Button_00", 0, 0, 0, "P_ButtonRetry_00"},
@@ -247,7 +250,11 @@ constexpr std::string_view Never[] = {"Lb_Event_B", "Cm_Event_B", "Cm_BlackMask_
                                             that the bottom screen appears. we don't need it to be there at all for this section") */
                                          "Rs_AreaResultGhost_B", "Rs_AreaResultTreasure_B"};
 
-bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name == "Tr_GBHManual_B"; }
+/* The Game Boy Horror's pages: its own (Cm_GBH*), the training's manual, and the portrait battles' (Mn_GBHBossRetry_B: the
+   ghost's name, the mode, the best time and health, on its screen in place of the map). Shown only with it open, there; the
+   battles' page, taken for a touch-screen view of its own, stood over the middle of the fight (2026-12-26, the user's save
+   state in the gallery's battle with Biff Atlas: "when doing the gallery there is lower screen elements on the screen") */
+bool IsGbh(std::string_view name) { return name.substr(0, 6) == "Cm_GBH" || name.substr(0, 6) == "Mn_GBH" || name == "Tr_GBHManual_B"; }
 
 
 // the gallery's achievement list: at the touch screen's own size. Smaller (.92), its rows stood off the cursor once the
@@ -1191,7 +1198,7 @@ void Look() {   // the screens that are up
                 }
                 if (name == "Cm_Hud_T") s.hud = true;
                 else if (name.substr(0, 10) == "Cm_Message") { s.message = true; s.message_body = body; s.message_view = v; }
-                else if (k && name.substr(0, 6) != "Cm_GBH") s.other_lower = true;
+                else if (k && !IsGbh(name)) s.other_lower = true;
             }
         }
         now += "]";
