@@ -158,6 +158,7 @@ struct State {
     uint32_t dialog = 0;         // the game's box of words over the screen (Cm_Dialog's view)
     bool save = false;           // the save screen (Cm_Save_T, with Cm_FileSelect_B under it)
     bool files = false;          // the file select (Tl_FileSelect_T, with Cm_FileSelect_B under it)
+    bool option = false;         // ...its Options (Tl_Option_T, there all along: its N_Option_00 not clear)
     uint32_t labo = 0;           // the lab's touch-screen view (Lb_Labo_B: its menu's buttons, Back and Confirm)
     uint32_t message_body = 0;   // the message box's body (Cm_Message: E. Gadd's words and the choices under them)
     uint32_t message_view = 0;
@@ -559,6 +560,28 @@ float SaveGap(float s) { return (WideWidth() - SaveW * s - FileW * FileScale(s))
 float SaveLeft() { const float s = SaveScale(); return -WideWidth() / 2.f + SaveGap(s) + SaveW * s / 2.f; }
 float SaveRight() { const float s = SaveScale(); return WideWidth() / 2.f - SaveGap(s) - FileW * FileScale(s) / 2.f; }
 
+// ---- the file select's Options on a wide view: side by side too ----
+// As the pause menu's options (2026-12-26, the user at the file select's Options: "the bottom screen parts need to be move to
+// the right side of the screen like we've done for all menus like this"): E. Gadd's photo and the options' box on the left,
+// what the chosen option does (the touch screen's box, its picture in it) on the right, at one scale where the width decides,
+// E. Gadd's banner at the top in the middle (as the movement style's), "B Back" and "A Confirm" higher and larger.
+// (PWR_LM_OPTIONS_STACKED=1: stacked, as before)
+constexpr float OptW = 394.f, OptH = 192.f;   // the photo's frame and the options' box (the top screen's pixels: -201 to 193
+constexpr float OptMidX = -4.f, OptMidY = -27.f;   // across, -123 to 69 up, as the game has them; their middle)
+float OptionScale() {   // the left part's scale side by side, 0: stacked
+    static const bool stacked = [] { const char* e = std::getenv("PWR_LM_OPTIONS_STACKED"); return e && *e == '1'; }();
+    if (stacked || lm_view_aspect() < 1.55f) return 0.f;
+    const float by_height = (MoveTop(0.f) - MoveBottom()) / (OptH + MoveBannerH);   // (the room's height with the banner's)
+    return std::min({(WideWidth() - 3.f * MoveMargin) / (OptW + MoveDescW), by_height, .85f});
+}
+float OptionDescScale(float s) {   // the description: the width the left part leaves, as tall as the room allows
+    return std::min({(WideWidth() - 3.f * MoveMargin - OptW * s) / MoveDescW, (MoveTop(s) - MoveBottom()) / MoveDescH, 1.f});
+}
+float OptionGap(float s) { return (WideWidth() - OptW * s - MoveDescW * OptionDescScale(s)) / 3.f; }
+float OptionLeft() { const float s = OptionScale(); return -WideWidth() / 2.f + OptionGap(s) + OptW * s / 2.f; }
+float OptionRight() { const float s = OptionScale(); return WideWidth() / 2.f - OptionGap(s) - MoveDescW * OptionDescScale(s) / 2.f; }
+bool OptionSide() { return st.files && st.option && !st.bright && OptionScale() > 0.f; }
+
 // The touch screen's description box to (x, y) in the view at scale d, and the options' picture and text in it with it.
 // The buttons higher and larger, as the movement style's.
 void SideBySideLower(uint32_t view, float x, float y, float d, float box_h) {
@@ -628,6 +651,28 @@ void Arrange(uint32_t view, std::string_view name) {
                     Set(p + X, Rf(p + X) + SaveLeft() / s);
                     Set(p + Y, Rf(p + Y) + PauseMidY() / s - (SaveTop + SaveBottom) / 2.f);
                 }
+    }
+    if (name == "Tl_Option_T" && OptionSide()) {   // (its root scaled by OptionScale: ViewHook)
+        const float s = OptionScale();
+        if (const uint32_t p = Find(view, "N_Option_00")) {   // the photo and the options' box: the left part
+            Set(p + X, Rf(p + X) + OptionLeft() / s - OptMidX);
+            Set(p + Y, Rf(p + Y) + MoveMidY(s) / s - OptMidY);
+            if (const uint32_t b = Find(view, "P_MessegeNotes_00")) {   // E. Gadd's banner (under it): top, middle
+                Set(b + X, -Rf(p + X));
+                Set(b + Y, MoveBannerY(s) / s - Rf(p + Y));
+            }
+        }
+    }
+    if (name == "Cm_FileSelect_B" && OptionSide()) {   // what the option does: the right part (after Parts)
+        const float s = OptionScale(), d = OptionDescScale(s);
+        const uint32_t p = Find(view, "N_Description_00"), w = Find(view, "W_Description_00");
+        if (p && w && Rf(p + ScaleX) > 0.f) {   // (its box's middle there: the box is a child, away from its pane's own)
+            const float was = Rf(p + ScaleX);
+            Set(p + X, OptionRight() - Rf(w + X) * d);
+            Set(p + Y, MoveMidY(s) - Rf(w + Y) * d);
+            Scale(p, d / was, d / was);
+        }
+        ButtonsUp(view);
     }
     if (name == "Cm_FileSelect_B" && st.save && !st.bright) {   // (after Parts: the stack's place and size)
         if (const float s = SaveScale(); s > 0.f) {
@@ -1249,6 +1294,7 @@ void ViewHook(CPU* c) {
         if (name == "Tr_Traning_T" && st.move_style) if (const float s = MoveScale(); s > 0.f) { scale = s; up = 0.f; }   // (side by side: Arrange)
         if (name == "Cm_Pose_T" && st.pause && !st.bright) if (const float s = PauseScale(); s > 0.f) { scale = s; up = 0.f; }
         if (name == "Cm_Save_T" && st.save) if (const float s = SaveScale(); s > 0.f) { scale = s; up = 0.f; }
+        if (name == "Tl_Option_T" && OptionSide()) { scale = OptionScale(); up = 0.f; }
         if (scale != 1.f || std::fabs(k - 1.f) > 1e-4f) {
             int left = 2000;
             if (name == "Rs_Wipe_T") Wipe(view, k * scale, scale);
@@ -1281,7 +1327,7 @@ void ViewHook(CPU* c) {
     Scale(root, at.scale * k, at.scale);
     Fade(root, at.alpha);
     Arrange(view, name);
-    if (name == "Cm_FileSelect_B" && FilesWanted()) FileBand(view);
+    if (name == "Cm_FileSelect_B" && FilesWanted() && !st.option) FileBand(view);   // (the Options' L and R are its pages)
     if (at.map) for (const char* n : {"N_Location_00", "N_Button_00", "I_MatWhite_04"}) Hide(Find(view, n));
     if (at.map) MapPanel(view, at);
     { int left = 2000; Clips(root, at.scale * k, at.scale, left); }
@@ -1361,6 +1407,7 @@ void Look() {   // the screens that are up
                 if (name == "Cm_Dialog") s.dialog = v;
                 if (name == "Cm_Save_T") s.save = true;
                 if (name == "Tl_FileSelect_T") s.files = true;
+                if (name == "Tl_Option_T") { const uint32_t o = Find(v, "N_Option_00"); s.option = o && g_mem[o + Alpha] != 0; }
                 /* (N_Info_00: the styles or the lights and the note under them; the light's choice came next and stayed
                    stacked when this looked for the movement's N_Move_00 alone: the user, "as soon as you get to the next
                    menu it has the same problem") */
