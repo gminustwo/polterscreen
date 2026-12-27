@@ -42,6 +42,7 @@ typedef int socklen_t;
 #define INVALID_SOCKET (-1)
 typedef int SOCKET;
 #endif
+#include <stdatomic.h>
 #include "kernel.h"
 #include "runtime.h"
 #include "lm/lm.h"
@@ -110,9 +111,11 @@ static struct {
 } u;
 
 /* What a copy can do beyond the game, sent at the end of the join and of its answer (copies before 0.0.1y send
-   neither, and take a longer message as they always did). CAP_30FPS: co-op at 30 FPS (uds_coop30) */
-enum { CAP_30FPS = 1 };
-static uint8_t own_caps(void) { static int c = -1; if (c < 0) c = getenv("PWR_LM_COOP20") ? 0 : CAP_30FPS; return (uint8_t)c; }
+   neither, and take a longer message as they always did). CAP_30FPS: co-op at 30 FPS (uds_coop30). CAP_CHEATS: the
+   player's copy takes the host's cheats for the session, which the host's answer carries (0.0.1z; below) */
+enum { CAP_30FPS = 1, CAP_CHEATS = 2 };
+static uint8_t own_caps(void) { static int c = -1; if (c < 0) c = (getenv("PWR_LM_COOP20") ? 0 : CAP_30FPS) | CAP_CHEATS; return (uint8_t)c; }
+
 
 static double now_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -280,6 +283,30 @@ static void host_tell_nodes(int except) {   /* (under U) every player the player
 /* ---- the status (under U) ---- */
 static void st_set(int status, int reason) { put32(u.status, (uint32_t)status); put32(u.status + 4, (uint32_t)reason); }
 static int st_get(void) { return (int)le32(u.status); }
+/* Co-op's cheats: the host's, the same on both copies for the whole session. Each copy plays the whole game itself
+   from both players' presses (a packet a frame each way), so a cheat on in one copy and off in the other parts them:
+   2026-12-26, the user's PC (host) turned instant capture off at 18:18:30, their Mac kept it on, and from 18:18:38 the
+   two loaded rooms at different moments ("the mac got out of sync with windows"). The host takes its cheats as they
+   are when a player joins and sends them in its answer; the player's copy uses them; a cheat changed on either copy
+   during the session waits until it ends (a change can't reach both on the same frame, and fast walk alone would part
+   them in a few). -1: no session (each copy's own cheats). lm/cheats.cpp asks lm_coop_cheats each time it looks. */
+extern uint32_t lm_cheats_own(void);   /* lm/cheats.cpp: this copy's own, from its settings */
+static _Atomic int64_t coop_cheats = -1;
+long long lm_coop_cheats(void) { return (long long)atomic_load_explicit(&coop_cheats, memory_order_relaxed); }
+static void cheats_lock(uint32_t flags, const char *whose) {
+    if (atomic_exchange(&coop_cheats, (int64_t)flags) == (int64_t)flags) return;
+    fprintf(stderr, "[state] co-op: cheats %#x for the session (%s); a change on either copy waits until it ends\n", flags, whose);
+}
+static void cheats_unlock(void) {   /* (under U, or with the network thread stopped) */
+    if (atomic_exchange(&coop_cheats, -1) < 0) return;
+    fprintf(stderr, "[state] co-op: the session is over: this copy's own cheats again (%#x)\n", lm_cheats_own());
+}
+static void cheats_check(void) {   /* (under U) each turn of the network thread: no session left, no lock */
+    const int st = st_get();
+    int any = 0;
+    if (st == US_HOST) for (int i = 1; i < MAX_NODES; i++) any |= u.peer_seen[i] > 0;
+    if (!(st == US_HOST && any) && st != US_CLIENT && st != US_SPECTATOR && st != US_CONNECTING) cheats_unlock();
+}
 static void st_node_added(int id) {
     uint16_t bm = le16(u.status + 0x2E), ch = le16(u.status + 0xA);
     bm |= (uint16_t)(1 << (id - 1)); ch |= (uint16_t)(1 << (id - 1));
@@ -386,12 +413,15 @@ static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t 
             u.peers[id - 1] = *from; u.peer_seen[id - 1] = now_s();
             u.peer_caps[id - 1] = n > 7 + NODE_SIZE ? b[7 + NODE_SIZE] : 0;
             if (!(le16(u.status + 0x2E) & (1 << (id - 1)))) st_node_added(id);
-            uint8_t body[3 + NETINFO_SIZE + sizeof u.nodes]; put16(body, (uint16_t)id); net_and_nodes(body + 2);
+            if (lm_coop_cheats() < 0) cheats_lock(lm_cheats_own(), "this host's own");
+            uint8_t body[7 + NETINFO_SIZE + sizeof u.nodes]; put16(body, (uint16_t)id); net_and_nodes(body + 2);
             body[2 + NETINFO_SIZE + sizeof u.nodes] = own_caps();
+            put32(body + 3 + NETINFO_SIZE + sizeof u.nodes, (uint32_t)lm_coop_cheats());
             send_to(from, M_JOINED, body, sizeof body);
             host_tell_nodes(id);
-            fprintf(stderr, "uds: a player joined as node %d (%d of %d)%s\n", id, u.status[0x2C], max,
-                    u.peer_caps[id - 1] & CAP_30FPS ? "" : "; its copy is older than 0.0.1y, or keeps co-op at 20 FPS: co-op runs at the game's 20 FPS");
+            fprintf(stderr, "uds: a player joined as node %d (%d of %d)%s%s\n", id, u.status[0x2C], max,
+                    u.peer_caps[id - 1] & CAP_30FPS ? "" : "; its copy is older than 0.0.1y, or keeps co-op at 20 FPS: co-op runs at the game's 20 FPS",
+                    u.peer_caps[id - 1] & CAP_CHEATS ? "" : "; its copy is older than 0.0.1z and keeps its own cheats: have the same on both, or the game parts");
             signal_h(u.status_event);
             dlp_joined(id);
         }
@@ -404,9 +434,11 @@ static void on_message(const struct sockaddr_in *from, const uint8_t *m, size_t 
             st_from_nodes();
             u.host = *from; u.host_seen = now_s(); u.join_result = 1;
             u.host_caps = n > 2 + NETINFO_SIZE + sizeof u.nodes ? b[2 + NETINFO_SIZE + sizeof u.nodes] : 0;
+            if (n >= 7 + NETINFO_SIZE + sizeof u.nodes) cheats_lock(le32(b + 3 + NETINFO_SIZE + sizeof u.nodes), "the host's");
             put16(u.self + 0x20, id);
-            fprintf(stderr, "uds: joined the network as node %u (%d players)%s\n", id, u.status[0x2C],
-                    u.host_caps & CAP_30FPS ? "" : "; the host's copy is older than 0.0.1y, or keeps co-op at 20 FPS: co-op runs at the game's 20 FPS");
+            fprintf(stderr, "uds: joined the network as node %u (%d players)%s%s\n", id, u.status[0x2C],
+                    u.host_caps & CAP_30FPS ? "" : "; the host's copy is older than 0.0.1y, or keeps co-op at 20 FPS: co-op runs at the game's 20 FPS",
+                    n >= 7 + NETINFO_SIZE + sizeof u.nodes ? "" : "; the host's copy is older than 0.0.1z and sends no cheats: this copy keeps its own, have the same on both, or the game parts");
             signal_h(u.status_event);
         }
         break;
@@ -506,7 +538,7 @@ static void *net_thread(void *arg) {
         }
         uo_poll();
         const double t = now_s();
-        pthread_mutex_lock(&U); dlp_tick(t); pthread_mutex_unlock(&U);
+        pthread_mutex_lock(&U); dlp_tick(t); cheats_check(); pthread_mutex_unlock(&U);
         if (t - last_ping < 1.0) continue;
         last_ping = t;
         pthread_mutex_lock(&U);
@@ -605,6 +637,7 @@ static void net_close(void) {
     if (u.sock == INVALID_SOCKET || u.sock == 0) return;
     u.running = 0;
     pthread_join(u.thread, NULL);
+    cheats_unlock();
     delay_stop();
     CLOSESOCK(u.sock); u.sock = INVALID_SOCKET;
 }

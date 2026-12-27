@@ -38,6 +38,14 @@
 #include "cpu.h"
 extern "C" uint32_t k_region_state(uint32_t addr);   // kernel.c
 
+extern "C" long long lm_coop_cheats(void);   // uds.c: co-op's cheats for the session (the host's), or -1
+// this copy's own cheats (its settings) and the ones that apply: in co-op the session's, the same on both copies
+extern "C" uint32_t lm_cheats_own(void) { return LM::Cheats::enabled.load(std::memory_order_relaxed); }
+extern "C" uint32_t lm_cheats_active(void) {
+    const long long coop = lm_coop_cheats();
+    return coop >= 0 ? static_cast<uint32_t>(coop) : lm_cheats_own();
+}
+
 namespace {
 namespace C = LM::Cheats;
 constexpr GameAddr Players{0x49E6C4}, Params{0x49E560};
@@ -49,7 +57,7 @@ std::atomic<int> health_now{-1}, health_most{0};
 
 float Rf(uint32_t a) { float f; std::memcpy(&f, g_mem + a, 4); return f; }
 void Wf(uint32_t a, float f) { std::memcpy(g_mem + a, &f, 4); }
-bool On(uint32_t flag) { return (C::enabled.load(std::memory_order_relaxed) & flag) != 0; }
+bool On(uint32_t flag) { return (lm_cheats_active() & flag) != 0; }
 
 // the player (0 Luigi, 1 Gooigi) that `object` is, or -1
 int PlayerOf(uint32_t object) {
