@@ -17,7 +17,7 @@ enum Flag : u32 {
     FastWalk = 1 << 2,        ///< Luigi walks twice as fast
     NoFright = 1 << 3,        ///< Luigi doesn't flinch when a ghost appears
     InstantCapture = 1 << 4,  ///< A ghost in the Poltergust's pull loses all its health at once
-    BiffDown = 1 << 5,        ///< Biff Atlas goes down as a punching bag's last hit would put him, each time he is up
+    // (1 << 5: 0.0.1o-0.0.1af's Biff Atlas cheat, taken out for a hint on the CHEATS tab)
     BiffSwings = 1 << 6,      ///< A punching bag swung into Biff Atlas hits him as a punched one does (a game option, on by default)
 };
 

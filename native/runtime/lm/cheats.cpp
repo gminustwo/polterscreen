@@ -141,12 +141,10 @@ void BooHook(CPU* c) {
 // whether a punching bag hit him: one of the room's three bags (records at 0x4C3C60, 0x20 each: where it is, then +0x18 its
 // swing, a hit while 14 < swing < 24) within 200 across of his body. A hit counts on his +0x234: short of the byte at
 // 0x494381 (3) it staggers him (state 11), the last knocks him down (12, the barbell dropped), the state the Poltergust can
-// take him in (12 to 4 once it pulls him, 6 caught; 13 when he gets away). With the cheat his update (0x171338, the table's
-// +0x20) runs, in those states, with the first bag's record as a bag swinging into him from 100 away on the far side from
-// Luigi and the hits one short: the game's own last hit, so he goes down, then lies dazed (12 to 4, about 4 s), there to
-// be caught, no punching bag needed; the record is put back after. He is knocked toward Luigi: away from him, as the
-// room's own bags knock him, the barbell he drops lies between them. (2026-12-25, the user: "add in some cheat for this one boss ghost to get him to
-// become suckable").
+// take him in (12 to 4 once it pulls him, 6 caught; 13 when he gets away). His update is 0x171338 (the table's +0x20).
+// (0.0.1o-0.0.1af had a cheat that knocked him down without the bags; 2026-12-26, the user: "instead of the biff cheat just
+// add a hint in the cheat box there instead bc it wasn't obviously you were supposed to hit triangle there": the CHEATS tab
+// says how to punch a bag, overlay.cpp)
 constexpr GameAddr BiffUpdate{0x171338}, BiffClass{0x45F4E8}, Bags{0x4C3C60}, BiffParams{0x494380};
 constexpr uint32_t StateNext = 0xC, StateNow = 0xE, BiffHits = 0x234, HitsNeeded = 1, BagSwing = 0x18, BagSize = 0x20;
 constexpr uint32_t GhostBody = 0xB08, Place = 0x4C;
@@ -209,35 +207,17 @@ void BiffHook(CPU* c) {
         if (hits > hits_had) std::fprintf(stderr, "[state] Biff Atlas: hit %d of %u\n", hits, g_mem[BiffParams + HitsNeeded]);
         hits_had = hits;
     }
-    const bool down = On(C::BiffDown);
-    if (!down && !On(C::BiffSwings)) return;
+    if (!On(C::BiffSwings)) return;
     const int now = static_cast<int16_t>(rd16(b + StateNow)), next = static_cast<int16_t>(rd16(b + StateNext));
     const bool can_hit = next == -1 && (now == 2 || now == 3 || (now >= 8 && now <= 10));
     const uint32_t ghost = rd32(b + 4), body = k_region_state(ghost) ? rd32(ghost + GhostBody) : 0u;
     if (!k_region_state(body)) return;
-    const float x = Rf(body + Place), y = Rf(body + Place + 4), z = Rf(body + Place + 8);
-    if (!down) {
-        const int bag = SwungBag(b, x, z, can_hit);
-        if (bag < 0) return;
-        const uint32_t r = Bags + static_cast<uint32_t>(bag) * BagSize, was = rd32(r + BagSwing);
-        wr32(r + BagSwing, PunchedSwing);
-        inside = true; lm_run_now(c); inside = false;
-        wr32(r + BagSwing, was);
-        return;
-    }
-    const uint32_t luigi = rd32(Players);
-    if (!can_hit || luigi < 0x100000 + Summary || !k_region_state(luigi)) return;
-    float dx = x - Rf(luigi - Summary + Place), dz = z - Rf(luigi - Summary + Place + 8);
-    const float d = std::sqrt(dx * dx + dz * dz);
-    if (d > 1.f) { dx /= d; dz /= d; } else { dx = 0.f; dz = 1.f; }
-    uint8_t was[BagSize];
-    std::memcpy(was, g_mem + Bags, BagSize);
-    Wf(Bags, x + dx * 100.f); Wf(Bags + 4, y); Wf(Bags + 8, z + dz * 100.f);
-    wr32(Bags + BagSwing, 20);
-    const uint32_t need = g_mem[BiffParams + HitsNeeded];
-    if (need > 0 && g_mem[b + BiffHits] + 1u < need) g_mem[b + BiffHits] = static_cast<uint8_t>(need - 1);
+    const int bag = SwungBag(b, Rf(body + Place), Rf(body + Place + 8), can_hit);
+    if (bag < 0) return;
+    const uint32_t r = Bags + static_cast<uint32_t>(bag) * BagSize, was = rd32(r + BagSwing);
+    wr32(r + BagSwing, PunchedSwing);
     inside = true; lm_run_now(c); inside = false;
-    std::memcpy(g_mem + Bags, was, BagSize);
+    wr32(r + BagSwing, was);
 }
 
 void Hook(GameAddr at, uint32_t first, void (*fn)(CPU*), const char* what) {

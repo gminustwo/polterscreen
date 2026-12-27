@@ -69,7 +69,6 @@ void PlayerSettings::Load(const std::string& path) {
     flag("fast_walk", fast_walk);
     flag("no_fright", no_fright);
     flag("instant_capture", instant_capture);
-    flag("biff_down", biff_down);
     flag("biff_swings", biff_swings);
     flag("amiibo_luigi", amiibo_luigi);
     flag("amiibo_boo", amiibo_boo);
@@ -135,7 +134,6 @@ void PlayerSettings::Save(const std::string& path) const {
     flag("fast_walk", fast_walk);
     flag("no_fright", no_fright);
     flag("instant_capture", instant_capture);
-    flag("biff_down", biff_down);
     flag("biff_swings", biff_swings);
     flag("amiibo_luigi", amiibo_luigi);
     flag("amiibo_boo", amiibo_boo);
