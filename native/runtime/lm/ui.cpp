@@ -840,7 +840,9 @@ constexpr float FileDataSelectY = -22.f;  // (N_DataSelect_00, the three, in its
 constexpr float FileGap = 16.f;           // between two pictures, at the least
 constexpr float FileBandY = -64.f;        // the band's middle (between the pictures and the buttons)
 constexpr float FileBandSize = .62f;      // its pieces' size (the box's: .45 at the 3DS's size)
-constexpr float FileButtonsSize = 1.3f, FileButtonsIn = .75f;   // "B Back" and "A Confirm": larger, a column's three quarters out
+constexpr float FileButtonsSize = 1.3f, FileButtonsIn = .55f, FileButtonsUp = 10.f;   // "B Back" and "A Confirm": larger,
+    // a little over half a column out, up a little (2026-12-26, the user's luigi6.png: "moved a little more to the center and
+    // up more. not as dramatic i made it in the picture"; they were three quarters out, at the stack's height)
 constexpr float FileButtonsBack = 8.f, FileButtonsConfirm = 9.7f;   // their middles left of their panes' (in their layout)
 /* A file chosen, the game's menu for it (Start Game, Copy Data...: N_MenuSelect_00) comes in beside its picture, which goes left
    of it as the others go (their N_InOut_00 to nothing), and the header (N_Info_00) goes; Copy Data's "Where do you want to copy
@@ -955,8 +957,16 @@ void FileBand(uint32_t view) {
     const float bs = ops ? Rf(ops + ScaleX) : 0.f;
     if (bs > 0.f) {
         const float out = col * FileButtonsIn / bs;
-        if (const uint32_t q = Find(view, "P_ButtonReturn_00")) { Set(q + X, Rf(q + X) + (-out + FileButtonsBack * FileButtonsSize) - (-83.f)); Scale(q, FileButtonsSize, FileButtonsSize); }
-        if (const uint32_t q = Find(view, "P_ButtonDecade_00")) { Set(q + X, Rf(q + X) + (out + FileButtonsConfirm * FileButtonsSize) - 83.f); Scale(q, FileButtonsSize, FileButtonsSize); }
+        if (const uint32_t q = Find(view, "P_ButtonReturn_00")) {
+            Set(q + X, Rf(q + X) + (-out + FileButtonsBack * FileButtonsSize) - (-83.f));
+            Set(q + Y, Rf(q + Y) + FileButtonsUp / bs);
+            Scale(q, FileButtonsSize, FileButtonsSize);
+        }
+        if (const uint32_t q = Find(view, "P_ButtonDecade_00")) {
+            Set(q + X, Rf(q + X) + (out + FileButtonsConfirm * FileButtonsSize) - 83.f);
+            Set(q + Y, Rf(q + Y) + FileButtonsUp / bs);
+            Scale(q, FileButtonsSize, FileButtonsSize);
+        }
     }
 }
 
