@@ -477,7 +477,8 @@ void PlayerSettings::Publish() const {
     Cheats::enabled = (s.infinite_health ? Cheats::InfiniteHealth : 0u) |
                       (s.infinite_element ? Cheats::InfiniteElement : 0u) |
                       (s.fast_walk ? Cheats::FastWalk : 0u) | (s.no_fright ? Cheats::NoFright : 0u) |
-                      (s.instant_capture ? Cheats::InstantCapture : 0u) | (s.biff_down ? Cheats::BiffDown : 0u);
+                      (s.instant_capture ? Cheats::InstantCapture : 0u) | (s.biff_down ? Cheats::BiffDown : 0u) |
+                      (s.biff_swings ? Cheats::BiffSwings : 0u);
 }
 
 Overlay::Overlay() {
@@ -2319,6 +2320,13 @@ void Overlay::DrawMenu(float scale, bool appearing) {
                      "It needs the Discord app open on this computer.");
             }
 #endif
+            // (2026-12-26, the user: "make it easier to hit biff by default ... like if you get a good swing going it
+            // registers a hit on him": lm/cheats.cpp BiffHook)
+            row("Punching bags hit when swung");
+            player_changed |= OnOff("##biffswings", &p.biff_swings);
+            Note("A punching bag in the Rec Room that you swing into Biff Atlas with the Poltergust 3000 hits him, as a "
+                 "punched one does. Off: only a punched bag hits him, as in the original game (walk up to a bag and press X). "
+                 "On by default.");
             if (l.active) {   // (the launcher's only: the last of its GAME tab's settings, closed by a line)
                 // The game's four amiibo functions without an amiibo (lm/amiibo.cpp; 2026-12-22, the user: "add in the luigi's
                 // mansion amiibo support function ... just have the functions work as options in the launcher")
