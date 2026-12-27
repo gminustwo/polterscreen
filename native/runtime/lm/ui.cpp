@@ -774,7 +774,27 @@ void Touchable(uint32_t pane, const PlaceOf& at, float k, int& left) {
     for (uint32_t i = 0; i < n; i++) Touchable(rd32(p + 4 * i), at, k, left);
 }
 
-std::vector<uint32_t> moved;   // the touch screen's views drawn elsewhere this frame
+/* The block of the game's heap that holds an address (its header; 0: none found). A block in use has 'UD' at its head, its
+   size, and the blocks before and after it in the heap's list, which name it back: a header left behind in freed memory is
+   named by none */
+struct Block { uint32_t head = 0, size = 0; };
+bool InUse(const Block& b) {
+    if (!b.head || !Mapped(b.head) || rd16(b.head) != 0x5544 || rd32(b.head + 4) != b.size) return false;
+    const uint32_t before = rd32(b.head + 8), after = rd32(b.head + 12);
+    if (!before && !after) return false;
+    return (!before || (Mapped(before) && rd32(before + 12) == b.head)) && (!after || (Mapped(after) && rd32(after + 8) == b.head));
+}
+Block BlockOf(uint32_t at) {
+    constexpr uint32_t Header = 0x10, Far = 0x10000;   // (the furthest seen: 0x6414, the gallery's rematch page)
+    for (uint32_t h = (at & ~3u) - Header; h > at - Far && Mapped(h); h -= 4) {
+        if (rd16(h) != 0x5544) continue;
+        const Block b{h, rd32(h + 4)};
+        if (b.size > at - h - Header && InUse(b)) return b;
+    }
+    return {};
+}
+struct Moved { uint32_t view; Block block; };
+std::vector<Moved> moved;   // the touch screen's views drawn elsewhere this frame, and the memory each is in
 
 // runs the game's function at the hook's address, as called
 void Run(CPU* c) {
@@ -1362,7 +1382,7 @@ void ViewHook(CPU* c) {
     g_mem[context + 0x1018] = screen;
     if (name == "Lb_Labo_B") AmiButtons(view, at, k);
     PutBack();
-    moved.push_back(view);
+    moved.push_back({view, BlockOf(view)});
     if (!at.map) {
         int left = 2000;
         Touchable(root, at, k, left);
@@ -1511,8 +1531,12 @@ void CollectHook(CPU* c) {
     Return(c);
 }
 
-// a view still among the screens the game has up (its manager's bodies' lists), not one closed and freed since it was drawn
-bool Alive(uint32_t view) {
+/* a view still up, not one closed and freed since it was drawn: among the screens the game has up (its manager's bodies'
+   lists), or in the same block of the heap still. The lists have only a body's own views: the Game Boy Horror's pages, tabs
+   and box, and the gallery's rematch page, are kept by the body's content (with the lists alone, 0.0.1r to 0.0.1, their
+   buttons stayed where the panel is drawn: the map's zoom and floors answered no touch; 2026-12-27, the user's save) */
+bool Alive(uint32_t view, const Block& block) {
+    if (InUse(block)) return true;
     const uint32_t head = Manager + 0xC8;
     int n = 0;
     for (uint32_t b = rd32(head); b != head && Mapped(b) && n < 40; b = rd32(b), n++) {
@@ -1536,9 +1560,9 @@ void UpdateHook(CPU* c) {
     if (inside) return;
     inside = true;
     const CPU at = *c;
-    for (const uint32_t view : moved) {
+    for (const auto& [view, block] : moved) {
         if (!Mapped(view)) continue;
-        if (!Alive(view)) {
+        if (!Alive(view, block)) {
             static int told;
             if (told++ < 20) std::fprintf(stderr, "lm: ui: a view closed since its draw (%08x), left alone\n", view);
             continue;
