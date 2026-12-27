@@ -61,12 +61,16 @@ have been played. The rest of the mansion has not been tried yet.
 ## Play
 
 1. Download the newest release for your system from
-   [Releases](https://github.com/gminustwo/polterscreen/releases/latest): the Windows zip or the Linux AppImage (Steam Deck too).
+   [Releases](https://github.com/gminustwo/polterscreen/releases/latest): the Windows zip, the Linux AppImage (Steam Deck too),
+   the macOS zip (Apple Silicon) or the Android APK.
 2. Unpack it anywhere you can write to. Your saves, settings and logs go in a `user` folder beside the program (beside the
-   AppImage on Linux).
+   AppImage on Linux; on a Mac in `~/Library/Application Support/polterscreen`, or in a `user` folder you make beside
+   `polterscreen.app`). The Mac app is not notarized: the first time, choose **Open Anyway** in System Settings, Privacy &
+   Security.
 3. Start `polterscreen.exe` (or the AppImage). In the launcher's GAME tab, choose your decrypted dump of **Luigi's Mansion**, the
    North American release: a `.3ds`, `.cci`, `.cxi` or `.zcci` file. The launcher checks it and builds the native code (a few
-   minutes, once).
+   minutes, once). On Android, **Browse...** copies the game file into the app; the native code is built on a PC (**Build for
+   Android** on its GAME tab), and **Import the native code...** takes the `recomp-android` folder it makes.
 4. Press **Play**. `polterscreen-direct.exe`, which the launcher writes beside the program, starts the game without the launcher;
    so does **Skip the launcher**.
 
@@ -166,6 +170,8 @@ problem per issue. What to have at hand:
   - Windows: `user\logs` next to `polterscreen.exe` (or `%LOCALAPPDATA%\polterscreen\user\logs` if that folder can't be written)
   - Steam Deck / Linux: `user/logs` beside the AppImage (or `~/.local/share/polterscreen/user/logs` if that folder can't be
     written)
+  - macOS: `~/Library/Application Support/polterscreen/user/logs` (or `user/logs` beside `polterscreen.app`)
+  - Android: `Android/data/io.github.gminustwo.polterscreen/files/user/logs` (over USB from a PC)
 
   It lists your settings, your PC, the frame rate every 30 seconds, the screens you went through, and what the game was doing in a
   freeze or a crash. Your home folder is written as `%USERPROFILE%` or `~`, so you can attach it as it is.
@@ -209,8 +215,8 @@ cmake -S native -B build -G Ninja && cmake --build build
 LINUXDEPLOY=<linuxdeploy AppImage> bash tools/package/appimage.sh build   # -> dist/polterscreen-<version>-x86_64.AppImage
 ```
 
-The Android (`native/android`), macOS and Switch parts come from the ports this one is built on and have not been tried with this
-game yet.
+The macOS app is built with `tools/package/macos.sh` on a Mac. The Android app (`native/android`) builds, but has not been tried on
+a phone or tablet yet; the Switch part, from the ports this one is built on, has not been tried with this game.
 
 ### The native code by hand
 

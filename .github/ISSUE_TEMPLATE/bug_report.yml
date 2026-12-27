@@ -58,6 +58,8 @@ body:
         It's in the `logs` folder of your user folder (**Open the user folder** in the launcher opens it):
         - **Windows**: `user\logs` next to `polterscreen.exe` (or `%LOCALAPPDATA%\polterscreen\user\logs` if that folder can't be written)
         - **Steam Deck / Linux**: `user/logs` beside the AppImage (or `~/.local/share/polterscreen/user/logs` if that folder can't be written)
+        - **macOS**: `~/Library/Application Support/polterscreen/user/logs` (or `user/logs` beside `polterscreen.app`)
+        - **Android**: `Android/data/io.github.gminustwo.polterscreen/files/user/logs` (over USB from a PC)
 
         A later start writes a newer log and never overwrites this one. It lists your settings, your PC, the frame rate every 30 seconds, the screens you went through, and what the game was doing in a freeze or a crash. Your home folder is written as `%USERPROFILE%` or `~`, so you can attach it as it is.
       placeholder: "Drop polterscreen_<date>_<time>.log here"
