@@ -485,9 +485,7 @@ static void watchdog_start(void) {
 /* The log (stderr, a file) is buffered and written every 2 s with the stats: unbuffered, each line cost milliseconds of
    writes (about 19 ms for the 2 s stats) on the thread that runs VBlank, a 26 ms frame and a catch-up frame every 2 s
    at 144 FPS (2026-11-02). It still reaches the file on exit, abort() and a crash. */
-/* Windows: main has returned and the C runtime's exit is under way. Its static destructors run while the game's threads
-   still execute (Linux and Android leave with _exit instead, main): one of them can then fault in the recompiled code's
-   lookup (dispatch.cpp, its tables gone), which the log does not report, as before the crash report existed. */
+/* Windows: the log's last line written, the process ends (main): a fault after that (the threads cut off) is not reported */
 #ifdef _WIN32
 static volatile int g_teardown;
 static void log_flush_on_abort(int sig) { (void)sig; fprintf(stderr, "native: aborted\n"); stages_print(); fflush(stderr); log_crash_sync(); }
@@ -1370,7 +1368,7 @@ int main(int argc, char **argv) {
     /* Linux and macOS: end here, without exit()'s static destructors. The guest threads, the GX worker and the texture packs'
        PNG workers are still running, and glibc's pthread_cond_destroy waits for the waiters of a condition variable:
        the PNG workers' (lm/textures.cpp) never left, so the game never exited once its window closed or Restart was
-       chosen (2026-11-03, Steam Deck: the launcher waited for it). Windows' runtime does not wait there. */
+       chosen (2026-11-03, Steam Deck: the launcher waited for it). Windows ends the same way below. */
     { extern void dsp_close_wav(void); dsp_close_wav(); }   /* PWR_DSP_WAV's header (atexit) */
     log_finish(how);   /* the log's last line (log.c) */
     fflush(NULL);
@@ -1382,8 +1380,18 @@ int main(int argc, char **argv) {
     _exit(g_exit > 0 ? g_exit : 0);
 #endif
 #ifdef _WIN32
+    /* Windows too ends here, without the C runtime's exit: its static destructors ran while the game's threads still ran,
+       and the program ended in an access violation (0xC0000005) every time its window was closed, after up to 10 s with a
+       texture pack in memory; the launcher waiting for it took that for the game failing and opened its window, so the
+       program never ended and Steam kept it running (2026-12-26, the user: "when i X out of of the window steam doesn't
+       fully close the program"; launcher.log: "the game ended (-1073741819)"). Ended at once instead, as Linux's _exit,
+       and past the libraries' own ends too (DLL detach, after the other threads are cut off wherever they were): the
+       saves are the game's own, written as it went; the shader caches are saved above; the log is complete. */
+    { extern void dsp_close_wav(void); dsp_close_wav(); }   /* PWR_DSP_WAV's header (atexit) */
     log_finish(how);   /* the log's last line (log.c) */
     g_teardown = 1;   /* (log_flush_on_crash) */
+    fflush(NULL);
+    TerminateProcess(GetCurrentProcess(), (UINT)(g_exit > 0 ? g_exit : 0));
 #else
     (void)how;
 #endif
