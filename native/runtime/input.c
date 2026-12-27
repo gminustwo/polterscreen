@@ -104,7 +104,8 @@ void input_cpp(float *x, float *y, int *zl, int *zr) {
     if (r * k > 1.f) k = 1.f / r;
     *x = fx * k; *y = fy * k;
     if (!*x && !*y) { *x = mouse_x; *y = mouse_y; }
-    const uint32_t b = keys | keys_second | pad_keys;
+    uint32_t b = keys | keys_second | pad_keys;
+    b &= ~lm_ui_withhold(b);   /* (the file select's tabs: lm/ui.cpp) */
     *zl = (b & B_ZL) != 0; *zr = (b & B_ZR) != 0;
     pthread_mutex_unlock(&I);
 }
@@ -376,6 +377,7 @@ void input_update(void) {
     /* the Game Boy Horror's touch buttons on the controller (lm/ui.cpp), and a test's finger */
     if (lm_ui_input(&btn, &cx, &cy, &ix, &iy)) { td = 1; tx = ix; ty = iy; }
     else if (test_touch(&ix, &iy)) { td = 1; tx = ix; ty = iy; }
+    btn &= ~lm_ui_withhold(btn);   /* (the file select's tabs: lm/ui.cpp) */
     btn &= ~(uint32_t)(B_ZL | B_ZR | B_GBH);   /* (the Circle Pad Pro's, and the port's own) */
     if (cx > 0x28) btn |= B_CRIGHT;
     if (cx < -0x28) btn |= B_CLEFT;
