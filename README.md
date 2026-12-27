@@ -13,7 +13,7 @@ Polterscreen holds nothing from the game. You supply your own decrypted dump of 
 the launcher builds the native code from it once.
 
 **Status: early.** The whole game has been played through on Windows, from the opening to King Boo, with all 50 Boos, and
-much of it on a Steam Deck and a Mac. The Hidden Mansion (after the ending) has not been played through yet.
+parts of it on a Steam Deck and a Mac. The Hidden Mansion (after the ending) has not been played through yet.
 
 ## Features
 
